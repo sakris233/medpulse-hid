@@ -1,22 +1,46 @@
 package com.bletyper.app;
 
-import android.util.Base64;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
+import com.bletyper.app.ai.AiProtocol;
+import com.bletyper.app.ai.AsrResult;
+import com.bletyper.app.ai.ConnectionTestResult;
+import com.bletyper.app.ai.DiarizedSegment;
+import com.bletyper.app.ai.MedicalPromptBuilder;
+import com.bletyper.app.ai.OcrResult;
+import com.bletyper.app.media.WavSplitter;
+import com.bletyper.app.model.ApiProviderPreset;
+import com.bletyper.app.model.TextRedactor;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Local privacy de-identification + OpenAI-compatible SSE medical record generator + Vision OCR client.
+ * Multi-provider clinical AI client supporting:
+ * - DeepSeek official Chat / ASR ({@code /v1/tools/asr}) / OCR ({@code /v1/tools/ocr})
+ * - OpenAI-compatible Chat / ASR ({@code /audio/transcriptions}) / Vision OCR ({@code /chat/completions})
+ * - One-click connectivity probe ({@link #testConnection})
+ * - LLM speaker diarization ({@link #diarizeTranscript})
+ * - Wave 0 {@link TextRedactor} privacy rules and {@code {{待核:...}}} yellow-mark contract
+ * - Full backward compatibility with existing {@code MainActivity} callers.
  */
 public class AiMedicalClient {
+
+    private static final int CONNECT_TIMEOUT_MS = 15000;
+    private static final int READ_TIMEOUT_MS = 90000;
+    private static final int PROBE_CONNECT_TIMEOUT_MS = 10000;
+    private static final int PROBE_READ_TIMEOUT_MS = 15000;
+
+    private static volatile boolean maskPhoneAndIdDefault = true;
 
     public interface StreamCallback {
         void onDelta(String chunk);
@@ -29,33 +53,421 @@ public class AiMedicalClient {
         void onError(String message);
     }
 
+    public interface AsrCallback {
+        void onSuccess(AsrResult result);
+        void onError(String message);
+    }
+
+    public interface MultiChunkAsrCallback {
+        void onChunkProgress(int completedChunks, int totalChunks, String chunkText);
+        void onSuccess(String fullTranscript, long totalDurationMs);
+        void onError(String message);
+    }
+
+    public interface DiarizationCallback {
+        void onSuccess(List<DiarizedSegment> segments, String formattedText);
+        void onError(String message);
+    }
+
+    public interface ConnectionTestCallback {
+        void onResult(ConnectionTestResult result);
+    }
+
+    public static boolean isMaskPhoneAndIdEnabled() {
+        return maskPhoneAndIdDefault;
+    }
+
+    public static void setMaskPhoneAndIdEnabled(boolean enabled) {
+        maskPhoneAndIdDefault = enabled;
+    }
+
+    /**
+     * Applies Wave 0 {@link TextRedactor} rules using the current global {@code maskPhoneAndId} toggle.
+     * Patient name, bed number, and admission number are ALWAYS preserved verbatim.
+     */
     public static String deidentify(String text) {
-        if (text == null) return "";
-        String out = text;
-        out = out.replaceAll("(?<!\\d)1[3-9]\\d{9}(?!\\d)", "[手机号已脱敏]");
-        out = out.replaceAll("(?<!\\d)\\d{17}[\\dXx](?!\\d)", "[身份证已脱敏]");
-        out = out.replaceAll("(患者|姓名[:：]?)([\\u4e00-\\u9fa5]{2,4})(?=[，,。\\s男女人])", "$1XXX");
-        return out;
+        return deidentify(text, maskPhoneAndIdDefault);
     }
 
-    public static String buildCustomPrompt(String templateName, String templateFormat,
-                                           String genMode, String combinedNotes) {
-        String safeNotes = deidentify(combinedNotes);
-        String modeHint;
-        if ("润色纠错".equals(genMode)) {
-            modeHint = "请对以下病历草稿进行医学术语规范化润色与逻辑纠错，保持原意不编造数值，并按下方模板标题整理输出：";
-        } else if ("模板填空".equals(genMode)) {
-            modeHint = "请严格逐项按照下方自定义模板的结构进行填空，未提及的项目保留「待补充」或「未查」，不要增删模板标题：";
-        } else {
-            modeHint = "请根据医生口述、检验检查 OCR 与补充要点，按《病历书写基本规范》展开成完整流畅的医疗文书，并严格遵循下方模板段落格式，不要虚构未提供的检查数值：";
+    public static String deidentify(String text, boolean maskPhoneAndId) {
+        if (text == null) {
+            return "";
         }
-        return "你是一名三级医院资深住院医师，正在书写《" + templateName + "》。\n"
-                + modeHint + "\n"
-                + "如提供了本患者已归档的历史病历（如入院记录或近期病程），必须保持诊断、病史时间线与诊疗口径高度一致，不得前后矛盾。\n\n"
-                + "【目标模板格式】\n" + templateFormat + "\n\n"
-                + "【临床素材（已脱敏）】\n" + safeNotes;
+        return TextRedactor.redact(text, maskPhoneAndId);
     }
 
+    /**
+     * Backward-compatible prompt builder delegating to {@link MedicalPromptBuilder}.
+     */
+    public static String buildCustomPrompt(
+            String templateName,
+            String templateFormat,
+            String genMode,
+            String combinedNotes) {
+        return MedicalPromptBuilder.buildCustomPrompt(
+                templateName, templateFormat, genMode, combinedNotes, maskPhoneAndIdDefault);
+    }
+
+    // ==================== Connectivity Test ====================
+
+    public static void testConnection(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            ConnectionTestCallback cb) {
+        new Thread(() -> {
+            ConnectionTestResult result = testConnectionSync(preset, overrideBaseUrl, overrideChatModel, apiKey);
+            if (cb != null) {
+                cb.onResult(result);
+            }
+        }, "AiConnTest").start();
+    }
+
+    public static ConnectionTestResult testConnectionSync(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey) {
+        long startNs = System.nanoTime();
+        ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+        String trimmedKey = apiKey == null ? "" : apiKey.trim();
+        if (trimmedKey.isEmpty()) {
+            return ConnectionTestResult.fail(0L, 0, "", "请先填写 API Key");
+        }
+        AiProtocol.HttpRequestSpec modelsReq = AiProtocol.buildModelsProbeRequest(p, overrideBaseUrl);
+        if (modelsReq.url.isEmpty() || !modelsReq.url.startsWith("http")) {
+            return ConnectionTestResult.fail(0L, 0, modelsReq.url, "请先填写有效的 API Base URL");
+        }
+
+        try {
+            HttpResponse modelsResp = executeHttp(modelsReq, trimmedKey, PROBE_CONNECT_TIMEOUT_MS, PROBE_READ_TIMEOUT_MS);
+            long latencyMs = elapsedMs(startNs);
+            if (modelsResp.code >= 200 && modelsResp.code < 300) {
+                return ConnectionTestResult.ok(
+                        latencyMs,
+                        modelsResp.code,
+                        modelsReq.url,
+                        "连接成功（" + p.displayName + " · " + latencyMs + " ms）");
+            }
+            if (modelsResp.code == 404 || modelsResp.code == 405) {
+                // Fallback to minimal max_tokens=1 chat completion probe for endpoints without /models
+                AiProtocol.HttpRequestSpec chatReq = AiProtocol.buildChatProbeRequest(p, overrideBaseUrl, overrideChatModel);
+                long chatStartNs = System.nanoTime();
+                HttpResponse chatResp = executeHttp(chatReq, trimmedKey, PROBE_CONNECT_TIMEOUT_MS, PROBE_READ_TIMEOUT_MS);
+                long chatLatencyMs = elapsedMs(chatStartNs);
+                if (chatResp.code >= 200 && chatResp.code < 300) {
+                    return ConnectionTestResult.ok(
+                            chatLatencyMs,
+                            chatResp.code,
+                            chatReq.url,
+                            "连接成功（" + p.displayName + " · " + chatLatencyMs + " ms）");
+                }
+                return ConnectionTestResult.fail(
+                        chatLatencyMs,
+                        chatResp.code,
+                        chatReq.url,
+                        AiProtocol.formatHttpError(chatResp.code, chatResp.body));
+            }
+            return ConnectionTestResult.fail(
+                    latencyMs,
+                    modelsResp.code,
+                    modelsReq.url,
+                    AiProtocol.formatHttpError(modelsResp.code, modelsResp.body));
+        } catch (Exception e) {
+            return ConnectionTestResult.fail(elapsedMs(startNs), 0, modelsReq.url, AiProtocol.formatNetworkError(e));
+        }
+    }
+
+    // ==================== ASR (DeepSeek / OpenAI-compatible) ====================
+
+    public static void transcribeAudio(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideAsrModel,
+            String apiKey,
+            byte[] wavBytes,
+            AsrCallback cb) {
+        new Thread(() -> {
+            try {
+                AsrResult result = transcribeAudioSync(preset, overrideBaseUrl, overrideAsrModel, apiKey, wavBytes);
+                if (cb != null) {
+                    cb.onSuccess(result);
+                }
+            } catch (Exception e) {
+                if (cb != null) {
+                    cb.onError(e.getMessage() != null ? e.getMessage() : "语音转写失败");
+                }
+            }
+        }, "AiAsr").start();
+    }
+
+    public static AsrResult transcribeAudioSync(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideAsrModel,
+            String apiKey,
+            byte[] wavBytes) throws IOException {
+        ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+        String trimmedKey = requireApiKey(apiKey);
+        List<byte[]> chunks = WavSplitter.splitBytes(wavBytes);
+        List<String> texts = new ArrayList<>();
+        long totalDurationMs = 0L;
+        boolean hasDuration = false;
+        String lastRaw = "";
+
+        for (int i = 0; i < chunks.size(); i++) {
+            String filename = chunks.size() == 1 ? "recording.wav" : String.format("recording_part%02d.wav", i + 1);
+            AiProtocol.HttpRequestSpec req = AiProtocol.buildAsrRequest(
+                    p, overrideBaseUrl, overrideAsrModel, chunks.get(i), filename, null);
+            HttpResponse resp = executeHttp(req, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+            if (resp.code < 200 || resp.code >= 300) {
+                throw new IOException(AiProtocol.formatHttpError(resp.code, resp.body));
+            }
+            AsrResult chunkRes = AiProtocol.parseAsrResponse(resp.body);
+            texts.add(chunkRes.text);
+            lastRaw = chunkRes.rawResponse;
+            if (chunkRes.durationMs >= 0) {
+                totalDurationMs += chunkRes.durationMs;
+                hasDuration = true;
+            }
+        }
+        String joined = WavSplitter.joinTranscripts(texts);
+        return new AsrResult(joined, hasDuration ? totalDurationMs : WavSplitter.getDurationMs(wavBytes), lastRaw);
+    }
+
+    /**
+     * Automatically splits a local 16kHz PCM WAV file (strictly &lt;= 110s / 7.5 MiB per chunk),
+     * transcribes chunks sequentially with progress callbacks, and cleans up temporary split parts.
+     */
+    public static void transcribeAudioFile(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideAsrModel,
+            String apiKey,
+            File wavFile,
+            MultiChunkAsrCallback cb) {
+        new Thread(() -> {
+            File tempSplitDir = null;
+            List<File> partFiles = null;
+            try {
+                if (wavFile == null || !wavFile.exists()) {
+                    throw new IOException("录音文件不存在");
+                }
+                ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+                String trimmedKey = requireApiKey(apiKey);
+
+                tempSplitDir = new File(wavFile.getParentFile(), "chunks_" + System.currentTimeMillis());
+                partFiles = WavSplitter.splitFile(wavFile, tempSplitDir);
+                int total = partFiles.size();
+                List<String> transcripts = new ArrayList<>(total);
+                long totalDurationMs = 0L;
+
+                for (int i = 0; i < total; i++) {
+                    File part = partFiles.get(i);
+                    byte[] partBytes = readAllBytes(part);
+                    AiProtocol.HttpRequestSpec req = AiProtocol.buildAsrRequest(
+                            p, overrideBaseUrl, overrideAsrModel, partBytes, part.getName(), null);
+                    HttpResponse resp = executeHttp(req, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+                    if (resp.code < 200 || resp.code >= 300) {
+                        throw new IOException(AiProtocol.formatHttpError(resp.code, resp.body));
+                    }
+                    AsrResult chunkRes = AiProtocol.parseAsrResponse(resp.body);
+                    transcripts.add(chunkRes.text);
+                    long dur = chunkRes.durationMs >= 0 ? chunkRes.durationMs : WavSplitter.getDurationMs(part);
+                    totalDurationMs += dur;
+                    if (cb != null) {
+                        cb.onChunkProgress(i + 1, total, chunkRes.text);
+                    }
+                }
+                String full = WavSplitter.joinTranscripts(transcripts);
+                if (cb != null) {
+                    cb.onSuccess(full, totalDurationMs);
+                }
+            } catch (Exception e) {
+                if (cb != null) {
+                    cb.onError(e instanceof IOException ? e.getMessage() : AiProtocol.formatNetworkError(e));
+                }
+            } finally {
+                if (partFiles != null) {
+                    for (File f : partFiles) {
+                        if (f != null && f.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            f.delete();
+                        }
+                    }
+                }
+                if (tempSplitDir != null && tempSplitDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tempSplitDir.delete();
+                }
+            }
+        }, "AiAsrFile").start();
+    }
+
+    // ==================== Speaker Diarization ====================
+
+    public static void diarizeTranscript(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String rawTranscript,
+            DiarizationCallback cb) {
+        new Thread(() -> {
+            try {
+                List<DiarizedSegment> segments = diarizeTranscriptSync(
+                        preset, overrideBaseUrl, overrideChatModel, apiKey, rawTranscript);
+                if (cb != null) {
+                    cb.onSuccess(segments, DiarizedSegment.formatTranscript(segments));
+                }
+            } catch (Exception e) {
+                if (cb != null) {
+                    cb.onError(e.getMessage() != null ? e.getMessage() : "医患角色标注失败");
+                }
+            }
+        }, "AiDiarize").start();
+    }
+
+    public static List<DiarizedSegment> diarizeTranscriptSync(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String rawTranscript) throws IOException {
+        if (rawTranscript == null || rawTranscript.trim().isEmpty()) {
+            return new ArrayList<>();
+        }
+        ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+        String trimmedKey = requireApiKey(apiKey);
+        String url = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
+        String model = (overrideChatModel != null && !overrideChatModel.trim().isEmpty())
+                ? overrideChatModel.trim()
+                : p.chatModel;
+
+        String bodyJson = AiProtocol.buildChatRequestBody(
+                model,
+                MedicalPromptBuilder.buildDiarizationSystemPrompt(),
+                MedicalPromptBuilder.buildDiarizationUserPrompt(rawTranscript, maskPhoneAndIdDefault),
+                false,
+                0.1,
+                null);
+        AiProtocol.HttpRequestSpec req = new AiProtocol.HttpRequestSpec(
+                "POST", url, "application/json; charset=utf-8", bodyJson.getBytes(StandardCharsets.UTF_8));
+        HttpResponse resp = executeHttp(req, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+        if (resp.code < 200 || resp.code >= 300) {
+            throw new IOException(AiProtocol.formatHttpError(resp.code, resp.body));
+        }
+        String content = AiProtocol.parseChatCompletionContent(resp.body);
+        return AiProtocol.parseDiarizationResponse(content, rawTranscript);
+    }
+
+    // ==================== Medical Record Streaming Generation ====================
+
+    /**
+     * Provider-aware clinical record SSE streaming generator enforcing the {@code {{待核:...}}} contract,
+     * Wave 0 {@link TextRedactor}, and explicit admission/first-course/course-continuation modes.
+     */
+    public static void generateRecordStream(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String templateName,
+            String templateFormat,
+            MedicalPromptBuilder.GenerationMode generationMode,
+            boolean includeFirstCourse,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId,
+            StreamCallback cb) {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+                String trimmedKey = apiKey == null ? "" : apiKey.trim();
+                String urlStr = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
+                if (urlStr.isEmpty() || !urlStr.startsWith("http")) {
+                    if (cb != null) cb.onError("请先在「设置」中填写 API Base URL");
+                    return;
+                }
+                if (trimmedKey.isEmpty()) {
+                    if (cb != null) cb.onError("请先在「设置」中填写你的 API Key");
+                    return;
+                }
+                String model = (overrideChatModel != null && !overrideChatModel.trim().isEmpty())
+                        ? overrideChatModel.trim()
+                        : p.chatModel;
+                if (model == null || model.trim().isEmpty()) {
+                    if (cb != null) cb.onError("请先在「设置」中填写病历生成模型名");
+                    return;
+                }
+
+                String systemPrompt = MedicalPromptBuilder.buildSystemPrompt(generationMode, includeFirstCourse);
+                String userPrompt = MedicalPromptBuilder.buildUserPrompt(
+                        templateName, templateFormat, generationMode, includeFirstCourse,
+                        combinedNotes, historyContext, maskPhoneAndId);
+                String bodyJson = AiProtocol.buildChatRequestBody(model, systemPrompt, userPrompt, true, 0.25, null);
+
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("Authorization", "Bearer " + trimmedKey);
+
+                byte[] payload = bodyJson.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                    os.flush();
+                }
+
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                if (code < 200 || code >= 300) {
+                    if (cb != null) cb.onError(AiProtocol.formatHttpError(code, readSmallStream(is)));
+                    return;
+                }
+
+                StringBuilder full = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        String trimmed = line.trim();
+                        if (!trimmed.startsWith("data:")) {
+                            continue;
+                        }
+                        String data = trimmed.substring(5).trim();
+                        if ("[DONE]".equals(data)) {
+                            break;
+                        }
+                        String delta = AiProtocol.parseSseDelta(data);
+                        if (!delta.isEmpty()) {
+                            full.append(delta);
+                            if (cb != null) cb.onDelta(delta);
+                        }
+                    }
+                }
+                if (full.length() == 0) {
+                    if (cb != null) cb.onError("模型未返回文本，请检查模型名或额度");
+                } else {
+                    if (cb != null) cb.onComplete(full.toString());
+                }
+            } catch (Exception e) {
+                if (cb != null) cb.onError(AiProtocol.formatNetworkError(e));
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }, "AiGenerateStream").start();
+    }
+
+    /**
+     * Backward-compatible streaming entry point kept for existing {@code MainActivity} callers.
+     */
     public static void generateStream(
             String baseUrl,
             String model,
@@ -65,82 +477,78 @@ public class AiMedicalClient {
             String genMode,
             String combinedNotes,
             StreamCallback cb) {
+        ApiProviderPreset preset = AiProtocol.inferPresetByBaseUrl(baseUrl);
+        MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.fromLegacy(genMode, templateName);
+        generateRecordStream(
+                preset,
+                baseUrl,
+                model,
+                apiKey,
+                templateName,
+                templateFormat,
+                mode,
+                false,
+                combinedNotes,
+                null,
+                maskPhoneAndIdDefault,
+                cb);
+    }
+
+    // ==================== OCR (DeepSeek /v1/tools/ocr & OpenAI Vision Chat) ====================
+
+    public static void recognizeImageOcr(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideVisionModel,
+            String apiKey,
+            String ocrType,
+            byte[] jpegBytes,
+            OcrCallback cb) {
         new Thread(() -> {
-            HttpURLConnection conn = null;
             try {
-                String cleanBase = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
-                if (cleanBase.isEmpty()) { cb.onError("请先在「设置」中填写 API Base URL"); return; }
-                if (apiKey == null || apiKey.trim().isEmpty()) { cb.onError("请先在「设置」中填写你的 API Key"); return; }
-
-                URL url = new URL(cleanBase + "/chat/completions");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(90000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-
-                JSONObject body = new JSONObject();
-                body.put("model", model.trim());
-                body.put("stream", true);
-                body.put("temperature", 0.25);
-                JSONArray msgs = new JSONArray();
-                JSONObject userMsg = new JSONObject();
-                userMsg.put("role", "user");
-                userMsg.put("content", buildCustomPrompt(templateName, templateFormat, genMode, combinedNotes));
-                msgs.put(userMsg);
-                body.put("messages", msgs);
-
-                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(payload);
-                    os.flush();
+                OcrResult res = recognizeImageOcrSync(
+                        preset, overrideBaseUrl, overrideVisionModel, apiKey, ocrType, jpegBytes);
+                String prefix = (ocrType != null && !ocrType.trim().isEmpty()) ? ("【" + ocrType.trim() + "】") : "";
+                if (cb != null) {
+                    cb.onSuccess(prefix + res.text);
                 }
-
-                int code = conn.getResponseCode();
-                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-                if (code < 200 || code >= 300) {
-                    cb.onError("接口返回 HTTP " + code + "：" + readSmallStream(is));
-                    return;
-                }
-
-                StringBuilder full = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        line = line.trim();
-                        if (!line.startsWith("data:")) continue;
-                        String data = line.substring(5).trim();
-                        if (data.equals("[DONE]")) break;
-                        try {
-                            JSONObject j = new JSONObject(data);
-                            JSONArray choices = j.optJSONArray("choices");
-                            if (choices != null && choices.length() > 0) {
-                                JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
-                                if (delta != null) {
-                                    String content = delta.optString("content", "");
-                                    if (!content.isEmpty()) {
-                                        full.append(content);
-                                        cb.onDelta(content);
-                                    }
-                                }
-                            }
-                        } catch (Exception ignored) {}
-                    }
-                }
-                if (full.length() == 0) cb.onError("模型未返回文本，请检查模型名或额度");
-                else cb.onComplete(full.toString());
             } catch (Exception e) {
-                cb.onError("请求失败：" + e.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
+                if (cb != null) {
+                    cb.onError(e.getMessage() != null ? e.getMessage() : "OCR 识别失败");
+                }
             }
-        }).start();
+        }, "AiOcr").start();
+    }
+
+    public static OcrResult recognizeImageOcrSync(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideVisionModel,
+            String apiKey,
+            String ocrType,
+            byte[] jpegBytes) throws IOException {
+        ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+        String trimmedKey = requireApiKey(apiKey);
+        AiProtocol.HttpRequestSpec req;
+        try {
+            req = AiProtocol.buildOcrRequest(p, overrideBaseUrl, overrideVisionModel, ocrType, jpegBytes, "capture.jpg", null);
+        } catch (IllegalArgumentException e) {
+            throw new IOException(e.getMessage(), e);
+        }
+        HttpResponse resp = executeHttp(req, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+        if (resp.code < 200 || resp.code >= 300) {
+            throw new IOException(AiProtocol.formatHttpError(resp.code, resp.body));
+        }
+        try {
+            return AiProtocol.parseOcrResponse(p.ocrMode, resp.body);
+        } catch (IllegalStateException e) {
+            throw new IOException(e.getMessage(), e);
+        }
     }
 
     /**
-     * Multimodal Vision OCR for lab reports, imaging reports, or external medical records.
+     * Backward-compatible OCR entry point kept for existing {@code MainActivity} callers.
+     * Automatically routes DeepSeek URLs to {@code POST /v1/tools/ocr} and validates vision models for OpenAI mode.
      */
     public static void recognizeImageOcr(
             String baseUrl,
@@ -149,217 +557,180 @@ public class AiMedicalClient {
             String ocrType,
             byte[] jpegBytes,
             OcrCallback cb) {
-        new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                String cleanBase = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
-                if (cleanBase.isEmpty() || apiKey == null || apiKey.trim().isEmpty()) {
-                    cb.onError("请先在「设置」中填写 API Key（智谱 glm-4v-flash 免费支持拍单 OCR）");
-                    return;
-                }
-                String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
-                String ocrPrompt;
-                if ("数值检验单".equals(ocrType)) {
-                    ocrPrompt = "请精准识别这张医院化验/检验单上的所有项目名称、数值、单位及异常箭头(↑/↓)，"
-                            + "自动忽略患者姓名/住院号等个人隐私，按简洁的一行医学摘要格式输出（重点突出异常项）。";
-                } else if ("图文检查报告".equals(ocrType)) {
-                    ocrPrompt = "请识别这张医学影像/心电图/超声等检查报告的「检查所见」与「检查提示/印象」，"
-                            + "忽略患者隐私信息，输出规范简洁的辅助检查摘要。";
-                } else {
-                    ocrPrompt = "请识别这张外院病历或带药清单中的核心诊断、病史要点与用药名称/剂量，"
-                            + "忽略患者姓名和联系方式，整理为简洁的临床要点。";
-                }
-
-                JSONArray contentArr = new JSONArray();
-                JSONObject textPart = new JSONObject();
-                textPart.put("type", "text");
-                textPart.put("text", ocrPrompt);
-                contentArr.put(textPart);
-
-                JSONObject imgPart = new JSONObject();
-                imgPart.put("type", "image_url");
-                JSONObject imgUrl = new JSONObject();
-                imgUrl.put("url", "data:image/jpeg;base64," + b64);
-                imgPart.put("image_url", imgUrl);
-                contentArr.put(imgPart);
-
-                JSONObject userMsg = new JSONObject();
-                userMsg.put("role", "user");
-                userMsg.put("content", contentArr);
-
-                JSONObject body = new JSONObject();
-                body.put("model", visionModel.trim());
-                body.put("temperature", 0.1);
-                body.put("messages", new JSONArray().put(userMsg));
-
-                URL url = new URL(cleanBase + "/chat/completions");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-
-                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(payload);
-                    os.flush();
-                }
-
-                int code = conn.getResponseCode();
-                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-                String resp = readSmallStream(is);
-                if (code < 200 || code >= 300) {
-                    cb.onError("OCR 返回 HTTP " + code + "：" + resp);
-                    return;
-                }
-                JSONObject j = new JSONObject(resp);
-                String text = j.getJSONArray("choices").getJSONObject(0)
-                        .getJSONObject("message").optString("content", "").trim();
-                if (text.isEmpty()) cb.onError("未识别出有效文字，请拍清晰一点重试");
-                else cb.onSuccess("【" + ocrType + "】" + text);
-            } catch (Exception e) {
-                cb.onError("OCR 识别失败：" + e.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-        }).start();
+        ApiProviderPreset preset = AiProtocol.inferPresetByBaseUrl(baseUrl);
+        recognizeImageOcr(preset, baseUrl, visionModel, apiKey, ocrType, jpegBytes, cb);
     }
 
-    /**
-     * Extract reusable structured medical record template headings from sample text using LLM.
-     */
+    // ==================== Template Extraction ====================
+
+    public static void extractTemplateFromText(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideModel,
+            String apiKey,
+            String sampleText,
+            OcrCallback cb) {
+        new Thread(() -> {
+            try {
+                ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+                String trimmedKey = requireApiKey(apiKey);
+                String url = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
+                String model = (overrideModel != null && !overrideModel.trim().isEmpty())
+                        ? overrideModel.trim()
+                        : p.chatModel;
+                String prompt = MedicalPromptBuilder.buildTemplateExtractionFromTextPrompt(
+                        sampleText, maskPhoneAndIdDefault);
+                String bodyJson = AiProtocol.buildChatRequestBody(model, null, prompt, false, 0.1, null);
+                AiProtocol.HttpRequestSpec req = new AiProtocol.HttpRequestSpec(
+                        "POST", url, "application/json; charset=utf-8", bodyJson.getBytes(StandardCharsets.UTF_8));
+                HttpResponse resp = executeHttp(req, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+                if (resp.code < 200 || resp.code >= 300) {
+                    throw new IOException(AiProtocol.formatHttpError(resp.code, resp.body));
+                }
+                String text = AiProtocol.parseChatCompletionContent(resp.body).trim();
+                if (text.isEmpty()) {
+                    throw new IOException("未能提取出模板结构");
+                }
+                if (cb != null) cb.onSuccess(text);
+            } catch (Exception e) {
+                if (cb != null) cb.onError(e instanceof IOException ? e.getMessage() : AiProtocol.formatNetworkError(e));
+            }
+        }, "AiExtractTplText").start();
+    }
+
     public static void extractTemplateFromText(
             String baseUrl,
             String model,
             String apiKey,
             String sampleText,
             OcrCallback cb) {
-        new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                String cleanBase = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
-                if (cleanBase.isEmpty() || apiKey == null || apiKey.trim().isEmpty()) {
-                    cb.onError("请先在「设置」中填写 API Key");
-                    return;
-                }
-                String safeSample = deidentify(sampleText);
-                String prompt = "请分析下面这份病历范文或表单文字，剔除所有具体患者内容，只提取可复用的标准病历段落标题。\n"
-                        + "要求：每行只输出一个带中文方括号的标题，例如：\n【主诉】\n【现病史】\n【既往史】\n"
-                        + "不要输出编号、不要输出解释、不要保留患者具体病情。\n\n原文如下：\n" + safeSample;
-
-                JSONObject body = new JSONObject();
-                body.put("model", model.trim());
-                body.put("temperature", 0.1);
-                body.put("messages", new JSONArray().put(
-                        new JSONObject().put("role", "user").put("content", prompt)));
-
-                URL url = new URL(cleanBase + "/chat/completions");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-
-                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) { os.write(payload); os.flush(); }
-
-                int code = conn.getResponseCode();
-                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-                String resp = readSmallStream(is);
-                if (code < 200 || code >= 300) {
-                    cb.onError("提取失败 HTTP " + code + "：" + resp);
-                    return;
-                }
-                JSONObject j = new JSONObject(resp);
-                String text = j.getJSONArray("choices").getJSONObject(0)
-                        .getJSONObject("message").optString("content", "").trim();
-                if (text.isEmpty()) cb.onError("未能提取出模板结构");
-                else cb.onSuccess(text);
-            } catch (Exception e) {
-                cb.onError("AI 提取模板失败：" + e.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-        }).start();
+        ApiProviderPreset preset = AiProtocol.inferPresetByBaseUrl(baseUrl);
+        extractTemplateFromText(preset, baseUrl, model, apiKey, sampleText, cb);
     }
 
-    /**
-     * Extract reusable medical record template headings directly from a photographed paper/screen form.
-     */
+    public static void extractTemplateFromImage(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideVisionModel,
+            String overrideChatModel,
+            String apiKey,
+            byte[] jpegBytes,
+            OcrCallback cb) {
+        new Thread(() -> {
+            try {
+                ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+                if (p.ocrMode == ApiProviderPreset.OcrMode.DEEPSEEK_TOOLS_OCR) {
+                    OcrResult ocr = recognizeImageOcrSync(p, overrideBaseUrl, overrideVisionModel, apiKey, "模板提取", jpegBytes);
+                    extractTemplateFromText(p, overrideBaseUrl, overrideChatModel, apiKey, ocr.text, cb);
+                    return;
+                }
+                OcrResult res = recognizeImageOcrSync(p, overrideBaseUrl, overrideVisionModel, apiKey, "模板提取", jpegBytes);
+                if (cb != null) cb.onSuccess(res.text);
+            } catch (Exception e) {
+                if (cb != null) cb.onError(e instanceof IOException ? e.getMessage() : AiProtocol.formatNetworkError(e));
+            }
+        }, "AiExtractTplImg").start();
+    }
+
     public static void extractTemplateFromImage(
             String baseUrl,
             String visionModel,
             String apiKey,
             byte[] jpegBytes,
             OcrCallback cb) {
-        new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                String cleanBase = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
-                if (cleanBase.isEmpty() || apiKey == null || apiKey.trim().isEmpty()) {
-                    cb.onError("请先在「设置」中填写 API Key（推荐智谱 glm-4v-flash 免费）");
-                    return;
-                }
-                String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
-                String prompt = "这是一张医院病历表单或病历模板图片。请识别图片中的病历栏目/段落标题，"
-                        + "剔除任何患者个人隐私和具体病情内容，每行输出一个带【】的标题（例如【主诉】\\n【现病史】），不要输出其他解释。";
+        ApiProviderPreset preset = AiProtocol.inferPresetByBaseUrl(baseUrl);
+        extractTemplateFromImage(preset, baseUrl, visionModel, preset.chatModel, apiKey, jpegBytes, cb);
+    }
 
-                JSONArray contentArr = new JSONArray();
-                contentArr.put(new JSONObject().put("type", "text").put("text", prompt));
-                contentArr.put(new JSONObject().put("type", "image_url")
-                        .put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + b64)));
+    // ==================== Internal HTTP Helpers ====================
 
-                JSONObject body = new JSONObject();
-                body.put("model", visionModel.trim());
-                body.put("temperature", 0.1);
-                body.put("messages", new JSONArray().put(
-                        new JSONObject().put("role", "user").put("content", contentArr)));
+    private static final class HttpResponse {
+        final int code;
+        final String body;
 
-                URL url = new URL(cleanBase + "/chat/completions");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+        HttpResponse(int code, String body) {
+            this.code = code;
+            this.body = body != null ? body : "";
+        }
+    }
 
-                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) { os.write(payload); os.flush(); }
-
-                int code = conn.getResponseCode();
-                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-                String resp = readSmallStream(is);
-                if (code < 200 || code >= 300) {
-                    cb.onError("识图失败 HTTP " + code + "：" + resp);
-                    return;
-                }
-                JSONObject j = new JSONObject(resp);
-                String text = j.getJSONArray("choices").getJSONObject(0)
-                        .getJSONObject("message").optString("content", "").trim();
-                if (text.isEmpty()) cb.onError("未识别出模板栏目");
-                else cb.onSuccess(text);
-            } catch (Exception e) {
-                cb.onError("拍照提取模板失败：" + e.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
+    private static HttpResponse executeHttp(
+            AiProtocol.HttpRequestSpec req,
+            String apiKey,
+            int connectTimeoutMs,
+            int readTimeoutMs) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(req.url);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod(req.method);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            if (req.contentType != null && !req.contentType.isEmpty()) {
+                conn.setRequestProperty("Content-Type", req.contentType);
             }
-        }).start();
+            if ("POST".equalsIgnoreCase(req.method) || "PUT".equalsIgnoreCase(req.method)) {
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(req.body.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(req.body);
+                    os.flush();
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            return new HttpResponse(code, readStream(is, 256 * 1024));
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static String requireApiKey(String apiKey) throws IOException {
+        String trimmed = apiKey == null ? "" : apiKey.trim();
+        if (trimmed.isEmpty()) {
+            throw new IOException("请先在「设置」中填写 API Key");
+        }
+        return trimmed;
+    }
+
+    private static long elapsedMs(long startNs) {
+        return Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
     }
 
     private static String readSmallStream(InputStream is) {
-        if (is == null) return "";
+        return readStream(is, 8192);
+    }
+
+    private static String readStream(InputStream is, int maxChars) {
+        if (is == null) {
+            return "";
+        }
         try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null && sb.length() < 4000) sb.append(line);
+            char[] buf = new char[2048];
+            int n;
+            while ((n = br.read(buf)) >= 0 && sb.length() < maxChars) {
+                int toAppend = Math.min(n, maxChars - sb.length());
+                sb.append(buf, 0, toAppend);
+            }
             return sb.toString();
         } catch (Exception e) {
             return "";
         }
+    }
+
+    private static byte[] readAllBytes(File file) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.min(file.length(), 16 * 1024 * 1024));
+        byte[] buf = new byte[16 * 1024];
+        try (FileInputStream fis = new FileInputStream(file)) {
+            int n;
+            while ((n = fis.read(buf)) >= 0) {
+                baos.write(buf, 0, n);
+            }
+        }
+        return baos.toByteArray();
     }
 }

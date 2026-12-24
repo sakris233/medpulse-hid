@@ -9,7 +9,14 @@ $testsDir = "$appDir\tests"
 
 # Pure Java directories with zero android.* dependencies (easy to extend in future waves)
 $pureJavaDirs = @(
-    "$appDir\src\com\bletyper\app\model"
+    "$appDir\src\com\bletyper\app\model",
+    "$appDir\src\com\bletyper\app\ai"
+)
+
+# Individual pure Java files inside mixed packages (strictly zero android.* imports)
+$pureJavaFiles = @(
+    "$appDir\src\com\bletyper\app\media\WavSplitter.java",
+    "$appDir\src\com\bletyper\app\ble\WorkSessionState.java"
 )
 
 if (Test-Path $outDir) {
@@ -21,6 +28,11 @@ $javaFiles = @()
 foreach ($dir in $pureJavaDirs) {
     if (Test-Path $dir) {
         $javaFiles += Get-ChildItem -Path $dir -Recurse -Filter "*.java" | Sort-Object FullName | ForEach-Object { Resolve-Path -Relative $_.FullName }
+    }
+}
+foreach ($file in $pureJavaFiles) {
+    if (Test-Path $file) {
+        $javaFiles += Resolve-Path -Relative $file
     }
 }
 if (-not (Test-Path $testsDir)) {

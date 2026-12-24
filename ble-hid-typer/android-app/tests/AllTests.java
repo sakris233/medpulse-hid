@@ -34,6 +34,7 @@ public final class AllTests {
         run("ApiProviderPreset order, DeepSeek official, and lookup", AllTests::testApiProviderPresetContracts);
         run("TextRedactor preserves clinical identity and toggles masking", AllTests::testTextRedactorContracts);
         run("ThemePalette tokens, accents, and ARGB parsing", AllTests::testThemePaletteContracts);
+        Wave1ATests.registerAll(AllTests::run);
 
         int total = passed + failed;
         System.out.println("========================================");
