@@ -3,20 +3,37 @@ package com.bletyper.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.bletyper.app.model.ClinicalDoc;
+import com.bletyper.app.model.PatientRecord;
+import com.bletyper.app.model.YellowMarkEngine;
+import com.bletyper.app.store.DischargePurgePolicy;
+import com.bletyper.app.store.ImportMode;
+import com.bletyper.app.store.LocalBackupCodec;
+import com.bletyper.app.store.TemplateCatalogLogic;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Local JSON persistence for patient lifecycle (inpatient / discharged / recall),
  * medical record timeline (overwrite & new), custom templates, and auto-saved draft.
+ *
+ * <p>The existing nested models and methods are kept intact for MainActivity. Wave 1B lifecycle,
+ * backup and template operations delegate to the pure Java store package so their behavior is
+ * covered without Android in the unit-test runner.</p>
  */
 public class PatientStore {
+    public static final String PREF_THEME_ACCENT_ID = "theme_accent_id";
+    public static final String PREF_MASK_PHONE_AND_ID = "mask_phone_and_id";
+    public static final String DEFAULT_THEME_ACCENT_ID = "clinical_blue";
 
     public static class DocRecord {
         public String id;
@@ -24,13 +41,24 @@ public class PatientStore {
         public String time;
         public String type;
         public String text;
+        public long createdAtMs;
+        public long updatedAtMs;
+        public int pendingYellowCount;
 
         public DocRecord(String id, String date, String time, String type, String text) {
+            this(id, date, time, type, text, System.currentTimeMillis(), System.currentTimeMillis());
+        }
+
+        public DocRecord(String id, String date, String time, String type, String text,
+                         long createdAtMs, long updatedAtMs) {
             this.id = (id == null || id.isEmpty()) ? ("d_" + System.nanoTime()) : id;
-            this.date = date;
-            this.time = time;
-            this.type = type;
-            this.text = text;
+            this.date = date != null ? date : "";
+            this.time = time != null ? time : "";
+            this.type = type != null ? type : "";
+            this.text = text != null ? text : "";
+            this.createdAtMs = Math.max(0L, createdAtMs);
+            this.updatedAtMs = Math.max(this.createdAtMs, updatedAtMs);
+            this.pendingYellowCount = YellowMarkEngine.countPending(this.text);
         }
     }
 
@@ -42,9 +70,17 @@ public class PatientStore {
         public String age = "";
         public String admNo = "";
         public String diag = "";
+        public String phone = "";
         public boolean discharged = false;
         public String dischargeDate = "";
+        public long createdAtMs;
+        public long dischargedAtMs;
+        public String draftText = "";
         public List<DocRecord> docs = new ArrayList<>();
+
+        public Patient() {
+            this.createdAtMs = System.currentTimeMillis();
+        }
 
         public String displayLabel() {
             StringBuilder sb = new StringBuilder();
@@ -60,22 +96,56 @@ public class PatientStore {
     }
 
     public static class CustomTemplate {
+        public String id;
         public String name;
+        public String department;
+        /** New canonical field. */
+        public String content;
+        /** Legacy field used by the existing template list UI. */
         public String format;
+        public long createdAtMs;
+        public long updatedAtMs;
 
         public CustomTemplate(String name, String format) {
-            this.name = name;
-            this.format = format;
+            this("tpl_" + UUID.randomUUID(), name, TemplateCatalogLogic.DEFAULT_DEPARTMENT,
+                    format, System.currentTimeMillis(), System.currentTimeMillis(), false);
+        }
+
+        public CustomTemplate(String id, String name, String department, String content,
+                              long createdAtMs, long updatedAtMs, boolean validate) {
+            this.id = id != null && !id.trim().isEmpty() ? id.trim() : "tpl_" + UUID.randomUUID();
+            this.name = name != null ? name : "";
+            this.department = department != null && !department.trim().isEmpty()
+                    ? department : TemplateCatalogLogic.DEFAULT_DEPARTMENT;
+            this.content = content != null ? content : "";
+            this.format = this.content;
+            this.createdAtMs = Math.max(0L, createdAtMs);
+            this.updatedAtMs = Math.max(this.createdAtMs, updatedAtMs);
+            if (validate) {
+                TemplateCatalogLogic.validateCreateFields(this.name, this.department, this.content);
+            }
+        }
+
+        public void syncLegacyFields() {
+            if ((content == null || content.trim().isEmpty()) && format != null && !format.trim().isEmpty()) {
+                content = format;
+            }
+            format = content != null ? content : "";
+            if (department == null || department.trim().isEmpty()) {
+                department = TemplateCatalogLogic.DEFAULT_DEPARTMENT;
+            }
         }
     }
 
     private final SharedPreferences prefs;
     public final List<Patient> patients = new ArrayList<>();
     public final List<CustomTemplate> templates = new ArrayList<>();
+    private volatile boolean dirty;
 
     public PatientStore(Context ctx) {
         prefs = ctx.getSharedPreferences("clinical_folder_store", Context.MODE_PRIVATE);
         load();
+        refreshDischargeRetention(System.currentTimeMillis());
     }
 
     public static String todayDateLabel() {
@@ -90,12 +160,68 @@ public class PatientStore {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
     }
 
-    public List<Patient> getByStatus(boolean discharged) {
+    public boolean isDirty() {
+        return dirty;
+    }
+
+    /**
+     * Lists patients after applying discharge retention. This is the single list path used by the
+     * existing MainActivity and automatically persists any migration or deletion.
+     */
+    public synchronized List<Patient> getByStatus(boolean discharged) {
+        return getByStatus(discharged, System.currentTimeMillis());
+    }
+
+    public synchronized List<Patient> getByStatus(boolean discharged, long nowMs) {
+        refreshDischargeRetention(nowMs);
         List<Patient> out = new ArrayList<>();
         for (Patient p : patients) {
             if (p.discharged == discharged) out.add(p);
         }
         return out;
+    }
+
+    /**
+     * Runs a deterministic startup/list retention scan. Legacy discharged timestamps are migrated
+     * to {@code nowMs}, and only already-expired records are removed.
+     */
+    public synchronized DischargePurgePolicy.PurgeResult refreshDischargeRetention(long nowMs) {
+        DischargePurgePolicy.PurgeResult result = performRetentionScan(nowMs);
+        if (result.dirty || dirty) {
+            persist(true);
+        }
+        return result;
+    }
+
+    public DischargePurgePolicy.PurgeResult scanDischargeRetention(long nowMs) {
+        return refreshDischargeRetention(nowMs);
+    }
+
+    private DischargePurgePolicy.PurgeResult performRetentionScan(long nowMs) {
+        int migrated = 0;
+        List<String> deletedIds = new ArrayList<>();
+        for (int i = patients.size() - 1; i >= 0; i--) {
+            Patient patient = patients.get(i);
+            if (patient == null) continue;
+            if (patient.discharged && patient.dischargedAtMs <= 0L) {
+                patient.dischargedAtMs = nowMs;
+                migrated++;
+            }
+            boolean expired = patient.discharged
+                    && patient.dischargedAtMs > 0L
+                    && patient.dischargedAtMs <= nowMs
+                    && nowMs - patient.dischargedAtMs >= DischargePurgePolicy.RETENTION_MS;
+            if (!expired) continue;
+            deletedIds.add(patient.id);
+            if (patient.docs != null) patient.docs.clear();
+            patient.draftText = "";
+            patients.remove(i);
+        }
+        Collections.reverse(deletedIds);
+        DischargePurgePolicy.PurgeResult result =
+                new DischargePurgePolicy.PurgeResult(deletedIds, migrated);
+        if (result.dirty) dirty = true;
+        return result;
     }
 
     /**
@@ -140,9 +266,31 @@ public class PatientStore {
         return prefs.getString("draft_body", "");
     }
 
+    public String getThemeAccentId() {
+        return prefs.getString(PREF_THEME_ACCENT_ID, DEFAULT_THEME_ACCENT_ID);
+    }
+
+    public boolean getMaskPhoneAndId() {
+        return prefs.getBoolean(PREF_MASK_PHONE_AND_ID, false);
+    }
+
+    public boolean isMaskPhoneAndIdEnabled() {
+        return getMaskPhoneAndId();
+    }
+
+    public void savePreferences(String themeAccentId, boolean maskPhoneAndId) {
+        String accent = themeAccentId == null || themeAccentId.trim().isEmpty()
+                ? DEFAULT_THEME_ACCENT_ID : themeAccentId.trim();
+        prefs.edit()
+                .putString(PREF_THEME_ACCENT_ID, accent)
+                .putBoolean(PREF_MASK_PHONE_AND_ID, maskPhoneAndId)
+                .apply();
+    }
+
     private void load() {
         patients.clear();
         templates.clear();
+        dirty = false;
 
         String pJson = prefs.getString("patients_json", "");
         if (!pJson.isEmpty()) {
@@ -158,24 +306,34 @@ public class PatientStore {
                     p.age = o.optString("age", "");
                     p.admNo = o.optString("admNo", "");
                     p.diag = o.optString("diag", "");
+                    p.phone = o.optString("phone", "");
                     p.discharged = o.optBoolean("discharged", false);
                     p.dischargeDate = o.optString("dischargeDate", "");
+                    p.createdAtMs = o.optLong("createdAtMs", 0L);
+                    p.dischargedAtMs = o.optLong("dischargedAtMs", 0L);
+                    p.draftText = o.optString("draftText", "");
                     JSONArray da = o.optJSONArray("docs");
                     if (da != null) {
                         for (int j = 0; j < da.length(); j++) {
                             JSONObject d = da.getJSONObject(j);
+                            long created = d.optLong("createdAtMs", 0L);
+                            long updated = d.optLong("updatedAtMs", created);
                             p.docs.add(new DocRecord(
                                     d.optString("id", "d_" + i + "_" + j),
                                     d.optString("date", ""),
                                     d.optString("time", ""),
                                     d.optString("type", ""),
-                                    d.optString("text", "")
+                                    d.optString("text", ""),
+                                    created,
+                                    updated
                             ));
                         }
                     }
                     patients.add(p);
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                patients.clear();
+            }
         }
 
         if (patients.isEmpty()) {
@@ -195,69 +353,425 @@ public class PatientStore {
         String tJson = prefs.getString("templates_json", "");
         if (!tJson.isEmpty()) {
             try {
-                JSONArray arr = new JSONArray(tJson);
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.getJSONObject(i);
-                    templates.add(new CustomTemplate(
-                            o.optString("name", "自定义模板"),
-                            o.optString("format", "")
-                    ));
+                List<TemplateCatalogLogic.CustomTemplate> loaded =
+                        TemplateCatalogLogic.decodeCustomTemplates(tJson);
+                long now = System.currentTimeMillis();
+                for (TemplateCatalogLogic.CustomTemplate t : loaded) {
+                    templates.add(new CustomTemplate(t.id, t.name, t.department, t.content,
+                            t.createdAtMs > 0L ? t.createdAtMs : now,
+                            t.updatedAtMs > 0L ? t.updatedAtMs : now, false));
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                templates.clear();
+            }
         }
 
         if (templates.isEmpty()) {
-            templates.add(new CustomTemplate("入院记录",
-                    "【主诉】\n【现病史】\n【既往史】\n【体格检查】\n【辅助检查】\n【初步诊断】\n【诊疗计划】"));
-            templates.add(new CustomTemplate("首次病程记录",
-                    "【病例特点】\n【拟诊讨论与诊断依据】\n【鉴别诊断】\n【诊疗计划】"));
-            templates.add(new CustomTemplate("日常病程记录",
-                    "【今日查房情况】\n【辅助检查回报】\n【诊疗调整意见】"));
-            templates.add(new CustomTemplate("出院记录",
-                    "【入院情况】\n【诊疗经过】\n【出院情况】\n【出院诊断】\n【出院医嘱】"));
+            addDefaultTemplate("入院记录",
+                    "【主诉】\n【现病史】\n【既往史】\n【体格检查】\n【辅助检查】\n【初步诊断】\n【诊疗计划】");
+            addDefaultTemplate("首次病程记录",
+                    "【病例特点】\n【拟诊讨论与诊断依据】\n【鉴别诊断】\n【诊疗计划】");
+            addDefaultTemplate("日常病程记录",
+                    "【今日查房情况】\n【辅助检查回报】\n【诊疗调整意见】");
+            addDefaultTemplate("出院记录",
+                    "【入院情况】\n【诊疗经过】\n【出院情况】\n【出院诊断】\n【出院医嘱】");
         }
     }
 
-    public void save() {
+    private void addDefaultTemplate(String name, String content) {
+        templates.add(new CustomTemplate(name, content));
+    }
+
+    /** Legacy save entry point. It also enforces discharge migration/retention before writing. */
+    public synchronized void save() {
+        long nowMs = System.currentTimeMillis();
+        performRetentionScan(nowMs);
+        persist(false);
+    }
+
+    private void persist(boolean synchronous) {
         try {
-            JSONArray pa = new JSONArray();
-            for (Patient p : patients) {
-                JSONObject o = new JSONObject();
-                o.put("id", p.id);
-                o.put("bed", p.bed);
-                o.put("name", p.name);
-                o.put("sex", p.sex);
-                o.put("age", p.age);
-                o.put("admNo", p.admNo);
-                o.put("diag", p.diag);
-                o.put("discharged", p.discharged);
-                o.put("dischargeDate", p.dischargeDate);
-                JSONArray da = new JSONArray();
-                for (DocRecord d : p.docs) {
-                    JSONObject dobj = new JSONObject();
-                    dobj.put("id", d.id);
-                    dobj.put("date", d.date);
-                    dobj.put("time", d.time);
-                    dobj.put("type", d.type);
-                    dobj.put("text", d.text);
-                    da.put(dobj);
+            long nowMs = System.currentTimeMillis();
+            String patientJson = serializePatients(patients, nowMs);
+            String templateJson = serializeTemplates(nowMs);
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString("patients_json", patientJson)
+                    .putString("templates_json", templateJson);
+            if (synchronous) {
+                if (!editor.commit()) {
+                    dirty = true;
+                    return;
                 }
-                o.put("docs", da);
-                pa.put(o);
+            } else {
+                editor.apply();
             }
+            dirty = false;
+        } catch (Exception e) {
+            dirty = true;
+        }
+    }
 
-            JSONArray ta = new JSONArray();
-            for (CustomTemplate t : templates) {
-                JSONObject o = new JSONObject();
-                o.put("name", t.name);
-                o.put("format", t.format);
-                ta.put(o);
+    private static String serializePatients(List<Patient> source, long nowMs) throws Exception {
+        JSONArray array = new JSONArray();
+        for (Patient p : source) {
+            if (p == null) continue;
+            if (p.id == null || p.id.trim().isEmpty()) p.id = "p_" + UUID.randomUUID();
+            if (!p.discharged) {
+                p.dischargedAtMs = 0L;
+            } else if (p.dischargedAtMs <= 0L) {
+                p.dischargedAtMs = nowMs;
             }
+            JSONObject object = new JSONObject();
+            object.put("id", p.id);
+            object.put("bed", safe(p.bed));
+            object.put("name", safe(p.name));
+            object.put("sex", safe(p.sex));
+            object.put("age", safe(p.age));
+            object.put("admNo", safe(p.admNo));
+            object.put("diag", safe(p.diag));
+            object.put("phone", safe(p.phone));
+            object.put("discharged", p.discharged);
+            object.put("dischargeDate", safe(p.dischargeDate));
+            object.put("createdAtMs", Math.max(0L, p.createdAtMs));
+            object.put("dischargedAtMs", Math.max(0L, p.dischargedAtMs));
+            object.put("draftText", safe(p.draftText));
+            JSONArray docs = new JSONArray();
+            if (p.docs != null) {
+                for (DocRecord d : p.docs) {
+                    if (d == null) continue;
+                    JSONObject item = new JSONObject();
+                    item.put("id", d.id);
+                    item.put("date", safe(d.date));
+                    item.put("time", safe(d.time));
+                    item.put("type", safe(d.type));
+                    item.put("text", safe(d.text));
+                    item.put("createdAtMs", Math.max(0L, d.createdAtMs));
+                    item.put("updatedAtMs", Math.max(0L, d.updatedAtMs));
+                    docs.put(item);
+                }
+            }
+            object.put("docs", docs);
+            array.put(object);
+        }
+        return array.toString();
+    }
 
-            prefs.edit()
-                    .putString("patients_json", pa.toString())
-                    .putString("templates_json", ta.toString())
-                    .apply();
-        } catch (Exception ignored) {}
+    private String serializeTemplates(long nowMs) throws Exception {
+        JSONArray array = new JSONArray();
+        for (CustomTemplate template : templates) {
+            if (template == null) continue;
+            ensureTemplateMetadata(template, nowMs);
+            JSONObject object = new JSONObject();
+            object.put("id", template.id);
+            object.put("name", template.name);
+            object.put("department", template.department);
+            object.put("content", template.content);
+            object.put("format", template.format);
+            object.put("createdAtMs", template.createdAtMs);
+            object.put("updatedAtMs", template.updatedAtMs);
+            array.put(object);
+        }
+        return array.toString();
+    }
+
+    /**
+     * Exports patients, documents, drafts, custom templates and safe UI preferences. API keys are
+     * not part of this store or the backup schema and are never included.
+     */
+    public synchronized String exportBackupJson(long nowMs) {
+        refreshDischargeRetention(nowMs);
+        List<PatientRecord> modernPatients = new ArrayList<>();
+        for (Patient patient : patients) {
+            modernPatients.add(toPatientRecord(patient));
+        }
+        List<TemplateCatalogLogic.CustomTemplate> customTemplates = toLogicTemplates(nowMs);
+        com.bletyper.app.store.BackupPayload payload =
+                new com.bletyper.app.store.BackupPayload();
+        payload.schemaVersion = LocalBackupCodec.SCHEMA_VERSION;
+        payload.exportedAtMs = nowMs;
+        payload.patients = modernPatients;
+        payload.customTemplates = customTemplates;
+        payload.preferences = new com.bletyper.app.store.BackupPayload.Preferences(
+                getThemeAccentId(), getMaskPhoneAndId());
+        return LocalBackupCodec.encode(payload);
+    }
+
+    /**
+     * Validates and imports a backup in one committed SharedPreferences write. Invalid input does
+     * not change patients, templates or preferences in memory or on disk.
+     */
+    public synchronized LocalBackupCodec.ImportResult importBackupJson(
+            String json, ImportMode mode, long nowMs) {
+        LocalBackupCodec.BackupPayload payload = LocalBackupCodec.decode(json);
+        if (mode == null) {
+            throw new IllegalArgumentException("Import mode must not be null");
+        }
+
+        List<PatientRecord> modernWorking = new ArrayList<>();
+        for (Patient patient : patients) {
+            modernWorking.add(toPatientRecord(patient));
+        }
+        LocalBackupCodec.ImportResult result = LocalBackupCodec.importPayload(
+                modernWorking, payload, mode, nowMs);
+
+        List<Patient> candidatePatients = new ArrayList<>(modernWorking.size());
+        for (PatientRecord record : modernWorking) {
+            candidatePatients.add(toLegacyPatient(record));
+        }
+
+        List<TemplateCatalogLogic.CustomTemplate> existingTemplates = toLogicTemplates(nowMs);
+        List<TemplateCatalogLogic.CustomTemplate> candidateLogicTemplates =
+                LocalBackupCodec.mergeCustomTemplates(
+                        existingTemplates, payload.customTemplates, mode, nowMs);
+        List<CustomTemplate> candidateTemplates = new ArrayList<>(candidateLogicTemplates.size());
+        for (TemplateCatalogLogic.CustomTemplate template : candidateLogicTemplates) {
+            candidateTemplates.add(new CustomTemplate(template.id, template.name,
+                    template.department, template.content, template.createdAtMs,
+                    template.updatedAtMs, false));
+        }
+
+        try {
+            String patientJson = serializePatients(candidatePatients, nowMs);
+            String templateJson = TemplateCatalogLogic.encodeCustomTemplates(candidateLogicTemplates);
+            String accent = payload.preferences.themeAccentId;
+            boolean mask = payload.preferences.maskPhoneAndId;
+            boolean committed = prefs.edit()
+                    .putString("patients_json", patientJson)
+                    .putString("templates_json", templateJson)
+                    .putString(PREF_THEME_ACCENT_ID, accent)
+                    .putBoolean(PREF_MASK_PHONE_AND_ID, mask)
+                    .commit();
+            if (!committed) {
+                throw new IllegalStateException(
+                        "Failed to persist backup import; existing local data was left unchanged");
+            }
+            patients.clear();
+            patients.addAll(candidatePatients);
+            templates.clear();
+            templates.addAll(candidateTemplates);
+            dirty = false;
+            return result;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to serialize backup import atomically", e);
+        }
+    }
+
+    public synchronized LocalBackupCodec.ImportResult importBackupJson(
+            String json, LocalBackupCodec.ImportMode mode, long nowMs) {
+        if (mode == null) {
+            throw new IllegalArgumentException("Import mode must not be null");
+        }
+        return importBackupJson(json,
+                mode == LocalBackupCodec.ImportMode.MERGE ? ImportMode.MERGE : ImportMode.REPLACE,
+                nowMs);
+    }
+
+    public synchronized List<PatientRecord> getPatientRecords() {
+        refreshDischargeRetention(System.currentTimeMillis());
+        List<PatientRecord> result = new ArrayList<>(patients.size());
+        for (Patient patient : patients) result.add(toPatientRecord(patient));
+        return result;
+    }
+
+    public List<PatientRecord> getAllPatientRecords() {
+        return getPatientRecords();
+    }
+
+    public synchronized PatientRecord getPatientRecord(String id) {
+        refreshDischargeRetention(System.currentTimeMillis());
+        if (id == null) return null;
+        for (Patient patient : patients) {
+            if (id.equals(patient.id)) return toPatientRecord(patient);
+        }
+        return null;
+    }
+
+    /** Wave 2 bridge for writing a pure Java PatientRecord through the existing persistence. */
+    public synchronized void upsertPatientRecord(PatientRecord record) {
+        if (record == null || record.id == null || record.id.trim().isEmpty()) {
+            throw new IllegalArgumentException("PatientRecord id must not be empty");
+        }
+        Patient replacement = toLegacyPatient(record);
+        for (int i = 0; i < patients.size(); i++) {
+            if (record.id.equals(patients.get(i).id)) {
+                patients.set(i, replacement);
+                save();
+                return;
+            }
+        }
+        patients.add(replacement);
+        save();
+    }
+
+    public CustomTemplate createCustomTemplate(String name, String department, String content) {
+        TemplateCatalogLogic.validateCreateFields(name, department, content);
+        long now = System.currentTimeMillis();
+        CustomTemplate template = new CustomTemplate("tpl_" + UUID.randomUUID(), name.trim(),
+                department.trim(), content, now, now, false);
+        templates.add(template);
+        save();
+        return template;
+    }
+
+    public CustomTemplate createCustomTemplate(String name, String content) {
+        return createCustomTemplate(name, TemplateCatalogLogic.DEFAULT_DEPARTMENT, content);
+    }
+
+    public CustomTemplate updateCustomTemplate(String id, String name, String department,
+                                               String content) {
+        CustomTemplate existing = findCustomTemplateById(id);
+        if (existing == null) return null;
+        TemplateCatalogLogic.validateCreateFields(name, department, content);
+        existing.name = name.trim();
+        existing.department = department.trim();
+        existing.content = content;
+        existing.format = content;
+        existing.updatedAtMs = Math.max(existing.createdAtMs, System.currentTimeMillis());
+        save();
+        return existing;
+    }
+
+    public CustomTemplate updateCustomTemplate(String id, String name, String content) {
+        CustomTemplate existing = findCustomTemplateById(id);
+        if (existing == null) return null;
+        ensureTemplateMetadata(existing, System.currentTimeMillis());
+        return updateCustomTemplate(id, name, existing.department, content);
+    }
+
+    public boolean deleteCustomTemplate(String id) {
+        if (id == null) return false;
+        for (int i = 0; i < templates.size(); i++) {
+            if (id.equals(templates.get(i).id)) {
+                templates.remove(i);
+                save();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public CustomTemplate findCustomTemplateById(String id) {
+        if (id == null) return null;
+        for (CustomTemplate template : templates) {
+            if (id.equals(template.id)) return template;
+        }
+        return null;
+    }
+
+    public CustomTemplate getCustomTemplateById(String id) {
+        return findCustomTemplateById(id);
+    }
+
+    public CustomTemplate createTemplate(String name, String department, String content) {
+        return createCustomTemplate(name, department, content);
+    }
+
+    public CustomTemplate updateTemplate(String id, String name, String department, String content) {
+        return updateCustomTemplate(id, name, department, content);
+    }
+
+    public boolean deleteTemplate(String id) {
+        return deleteCustomTemplate(id);
+    }
+
+    private void ensureTemplateMetadata(CustomTemplate template, long nowMs) {
+        template.syncLegacyFields();
+        if (template.id == null || template.id.trim().isEmpty()) {
+            template.id = "tpl_" + UUID.randomUUID();
+        }
+        if (template.createdAtMs <= 0L) template.createdAtMs = nowMs;
+        if (template.updatedAtMs < template.createdAtMs) template.updatedAtMs = template.createdAtMs;
+        TemplateCatalogLogic.validateCreateFields(template.name, template.department, template.content);
+    }
+
+    private List<TemplateCatalogLogic.CustomTemplate> toLogicTemplates(long nowMs) {
+        List<TemplateCatalogLogic.CustomTemplate> result = new ArrayList<>(templates.size());
+        for (CustomTemplate template : templates) {
+            if (template == null) continue;
+            String id = template.id == null || template.id.trim().isEmpty()
+                    ? "tpl_" + UUID.randomUUID() : template.id.trim();
+            String department = template.department == null || template.department.trim().isEmpty()
+                    ? TemplateCatalogLogic.DEFAULT_DEPARTMENT : template.department.trim();
+            String content = template.content != null && !template.content.trim().isEmpty()
+                    ? template.content : safe(template.format);
+            long created = template.createdAtMs > 0L ? template.createdAtMs : nowMs;
+            long updated = Math.max(created, template.updatedAtMs);
+            result.add(new TemplateCatalogLogic.CustomTemplate(id, template.name, department,
+                    content, created, updated, false));
+        }
+        return result;
+    }
+
+    public static PatientRecord toPatientRecord(Patient patient) {
+        PatientRecord record = new PatientRecord();
+        if (patient == null) return record;
+        record.id = safe(patient.id);
+        record.bedNo = safe(patient.bed);
+        record.name = safe(patient.name);
+        record.gender = safe(patient.sex);
+        record.age = safe(patient.age);
+        record.admNo = safe(patient.admNo);
+        record.phone = safe(patient.phone);
+        record.diagnosis = safe(patient.diag);
+        record.status = patient.discharged
+                ? PatientRecord.STATUS_DISCHARGED : PatientRecord.STATUS_ADMITTED;
+        record.createdAtMs = Math.max(0L, patient.createdAtMs);
+        record.dischargedAtMs = patient.discharged ? Math.max(0L, patient.dischargedAtMs) : 0L;
+        record.draftText = safe(patient.draftText);
+        record.records = new ArrayList<>();
+        if (patient.docs != null) {
+            for (DocRecord legacy : patient.docs) {
+                if (legacy == null) continue;
+                int pending = YellowMarkEngine.countPending(legacy.text);
+                ClinicalDoc doc = new ClinicalDoc(legacy.id, safe(legacy.type), safe(legacy.type),
+                        safe(legacy.text), Math.max(0L, legacy.createdAtMs),
+                        Math.max(0L, legacy.updatedAtMs), pending);
+                doc.date = safe(legacy.date);
+                doc.time = safe(legacy.time);
+                doc.legacyType = safe(legacy.type);
+                record.records.add(doc);
+            }
+        }
+        return record;
+    }
+
+    public static Patient toLegacyPatient(PatientRecord record) {
+        Patient patient = new Patient();
+        if (record == null) return patient;
+        patient.id = safe(record.id);
+        patient.bed = safe(record.bedNo);
+        patient.name = safe(record.name);
+        patient.sex = safe(record.gender);
+        patient.age = safe(record.age);
+        patient.admNo = safe(record.admNo);
+        patient.diag = safe(record.diagnosis);
+        patient.phone = safe(record.phone);
+        patient.discharged = record.isDischarged();
+        patient.dischargedAtMs = patient.discharged ? record.dischargedAtMs : 0L;
+        patient.createdAtMs = Math.max(0L, record.createdAtMs);
+        patient.draftText = safe(record.draftText);
+        patient.docs = new ArrayList<>();
+        if (record.records != null) {
+            for (ClinicalDoc doc : record.records) {
+                if (doc == null) continue;
+                String type = doc.legacyType != null && !doc.legacyType.isEmpty()
+                        ? doc.legacyType : (!doc.docType.isEmpty() ? doc.docType : doc.title);
+                patient.docs.add(new DocRecord(doc.id, safe(doc.date), safe(doc.time), safe(type),
+                        safe(doc.content), Math.max(0L, doc.createdAtMs),
+                        Math.max(0L, doc.updatedAtMs)));
+            }
+        }
+        if (patient.discharged && (patient.dischargeDate == null || patient.dischargeDate.isEmpty())
+                && patient.dischargedAtMs > 0L) {
+            patient.dischargeDate = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                    .format(new Date(patient.dischargedAtMs));
+        }
+        return patient;
+    }
+
+    private static String safe(String value) {
+        return value != null ? value : "";
     }
 }

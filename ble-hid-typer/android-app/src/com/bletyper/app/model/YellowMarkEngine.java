@@ -1,6 +1,7 @@
 package com.bletyper.app.model;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -12,6 +13,7 @@ import java.util.Objects;
 public final class YellowMarkEngine {
     public static final String MARKER_PREFIX = "{{待核:";
     public static final String MARKER_SUFFIX = "}}";
+    public static final int DEFAULT_PENDING_SNIPPET_LIMIT = 3;
 
     private YellowMarkEngine() {
     }
@@ -63,6 +65,67 @@ public final class YellowMarkEngine {
         @Override
         public String toString() {
             return "Segment{text='" + text + "', pending=" + pending + ", pendingIndex=" + pendingIndex + '}';
+        }
+    }
+
+    /** Result of the pre-typing guard, including the plain text that is safe to type. */
+    public static final class TypingGuardResult {
+        public final boolean canSendDirectly;
+        public final int pendingCount;
+        public final List<String> pendingSnippets;
+        public final String cleanText;
+
+        public TypingGuardResult(boolean canSendDirectly, int pendingCount,
+                                 List<String> pendingSnippets, String cleanText) {
+            this.canSendDirectly = canSendDirectly;
+            this.pendingCount = Math.max(0, pendingCount);
+            this.pendingSnippets = Collections.unmodifiableList(new ArrayList<>(pendingSnippets));
+            this.cleanText = cleanText != null ? cleanText : "";
+        }
+
+        public boolean isCanSendDirectly() {
+            return canSendDirectly;
+        }
+
+        public boolean canSendDirectly() {
+            return canSendDirectly;
+        }
+
+        public int getPendingCount() {
+            return pendingCount;
+        }
+
+        public List<String> getPendingSnippets() {
+            return pendingSnippets;
+        }
+
+        public String getCleanText() {
+            return cleanText;
+        }
+    }
+
+    /** Aggregate counters intended for the dashboard and Wave 2 patient list. */
+    public static final class Statistics {
+        public final int admittedTotal;
+        public final int docsWithPendingMarks;
+        public final int totalPendingYellowMarks;
+
+        public Statistics(int admittedTotal, int docsWithPendingMarks, int totalPendingYellowMarks) {
+            this.admittedTotal = admittedTotal;
+            this.docsWithPendingMarks = docsWithPendingMarks;
+            this.totalPendingYellowMarks = totalPendingYellowMarks;
+        }
+
+        public int getAdmittedTotal() {
+            return admittedTotal;
+        }
+
+        public int getDocsWithPendingMarks() {
+            return docsWithPendingMarks;
+        }
+
+        public int getTotalPendingYellowMarks() {
+            return totalPendingYellowMarks;
         }
     }
 
@@ -187,5 +250,79 @@ public final class YellowMarkEngine {
      */
     public static String stripMarkersForTyping(String text) {
         return confirmAll(text);
+    }
+
+    /**
+     * Checks content immediately before BLE typing. Pending markers are reported to the caller, and
+     * {@link TypingGuardResult#cleanText} is always safe plain text with marker wrappers removed.
+     */
+    public static TypingGuardResult checkBeforeTyping(String content) {
+        return checkBeforeTyping(content, DEFAULT_PENDING_SNIPPET_LIMIT);
+    }
+
+    public static TypingGuardResult checkBeforeTyping(String content, int maxSnippets) {
+        List<Segment> segments = parseSegments(content);
+        int pendingCount = 0;
+        int limit = Math.max(0, maxSnippets);
+        List<String> snippets = new ArrayList<>(Math.min(limit, DEFAULT_PENDING_SNIPPET_LIMIT));
+        StringBuilder clean = new StringBuilder(content != null ? content.length() : 0);
+        for (Segment segment : segments) {
+            clean.append(segment.getText());
+            if (segment.isPending()) {
+                pendingCount++;
+                if (snippets.size() < limit) {
+                    snippets.add(segment.getText());
+                }
+            }
+        }
+        return new TypingGuardResult(pendingCount == 0, pendingCount, snippets, clean.toString());
+    }
+
+    /**
+     * Aggregates admitted patient count, documents containing pending marks, and all pending marks
+     * in document bodies and drafts. Pending counts are recomputed from content so stale cached
+     * {@code pendingYellowCount} values cannot skew the result.
+     */
+    public static Statistics aggregateStatistics(Collection<PatientRecord> patients) {
+        if (patients == null || patients.isEmpty()) {
+            return new Statistics(0, 0, 0);
+        }
+        int admitted = 0;
+        int docsWithPending = 0;
+        int totalPending = 0;
+        for (PatientRecord patient : patients) {
+            if (patient == null) {
+                continue;
+            }
+            if (!patient.isDischarged()) {
+                admitted++;
+            }
+            if (patient.records != null) {
+                for (ClinicalDoc doc : patient.records) {
+                    if (doc == null) continue;
+                    int pending = countPending(doc.content);
+                    if (pending > 0) {
+                        docsWithPending++;
+                        totalPending += pending;
+                    }
+                }
+            }
+            totalPending += countPending(patient.draftText);
+        }
+        return new Statistics(admitted, docsWithPending, totalPending);
+    }
+
+    public static Statistics aggregateStatistics(PatientRecord... patients) {
+        if (patients == null || patients.length == 0) {
+            return new Statistics(0, 0, 0);
+        }
+        List<PatientRecord> list = new ArrayList<>(patients.length);
+        Collections.addAll(list, patients);
+        return aggregateStatistics(list);
+    }
+
+    /** Alias used by dashboard code. */
+    public static Statistics statistics(Collection<PatientRecord> patients) {
+        return aggregateStatistics(patients);
     }
 }

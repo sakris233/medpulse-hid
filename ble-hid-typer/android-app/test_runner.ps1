@@ -9,7 +9,8 @@ $testsDir = "$appDir\tests"
 
 # Pure Java directories with zero android.* dependencies (easy to extend in future waves)
 $pureJavaDirs = @(
-    "$appDir\src\com\bletyper\app\model"
+    "$appDir\src\com\bletyper\app\model",
+    "$appDir\src\com\bletyper\app\store"
 )
 
 if (Test-Path $outDir) {
@@ -38,22 +39,32 @@ $sourcesFile = "$outDir\sources.txt"
 $normalizedSources = $javaFiles | ForEach-Object { ($_ -replace '\\', '/') }
 [System.IO.File]::WriteAllLines((Join-Path (Get-Location).Path $sourcesFile), $normalizedSources, (New-Object System.Text.UTF8Encoding($false)))
 
-Write-Host "[1/2] Compiling $($javaFiles.Count) pure Java source/test files (zero Android SDK)..."
+Write-Host "[1/3] Compiling $($javaFiles.Count) pure Java source/test files (zero Android SDK)..."
 & javac --release 11 -encoding UTF-8 -d $outDir "@$sourcesFile"
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAIL: javac compilation failed with exit code $LASTEXITCODE"
     exit $LASTEXITCODE
 }
 
-Write-Host "[2/2] Running pure Java unit tests..."
+Write-Host "[2/3] Running Wave 0 regression tests (AllTests)..."
 & java "-Dfile.encoding=UTF-8" -cp $outDir com.bletyper.app.tests.AllTests
-$testExitCode = $LASTEXITCODE
-$sw.Stop()
+$allTestsExitCode = $LASTEXITCODE
 
-if ($testExitCode -ne 0) {
-    Write-Host ("FAIL: Unit tests failed with exit code {0} ({1:N2}s)" -f $testExitCode, $sw.Elapsed.TotalSeconds)
-    exit $testExitCode
+if ($allTestsExitCode -ne 0) {
+    $sw.Stop()
+    Write-Host ("FAIL: AllTests failed with exit code {0} ({1:N2}s)" -f $allTestsExitCode, $sw.Elapsed.TotalSeconds)
+    exit $allTestsExitCode
 }
 
-Write-Host ("SUCCESS: Pure Java unit tests passed ({0:N2}s)" -f $sw.Elapsed.TotalSeconds)
+Write-Host "[3/3] Running Wave 1B storage/template/yellow tests (Wave1BTests)..."
+& java "-Dfile.encoding=UTF-8" -cp $outDir com.bletyper.app.tests.Wave1BTests
+$wave1BExitCode = $LASTEXITCODE
+$sw.Stop()
+
+if ($wave1BExitCode -ne 0) {
+    Write-Host ("FAIL: Wave1BTests failed with exit code {0} ({1:N2}s)" -f $wave1BExitCode, $sw.Elapsed.TotalSeconds)
+    exit $wave1BExitCode
+}
+
+Write-Host ("SUCCESS: AllTests and Wave1BTests passed ({0:N2}s)" -f $sw.Elapsed.TotalSeconds)
 exit 0
