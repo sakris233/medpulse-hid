@@ -110,20 +110,63 @@ public final class DocTabView {
         return etSourceBody != null ? etSourceBody.getText().toString() : "";
     }
 
+    public void onActivePatientChanged(PatientStore.Patient p) {
+        editingDocId = null;
+        String nextText = (p != null && p.draftText != null) ? p.draftText : "";
+        if (nextText.isEmpty() && p != null && p.docs != null && !p.docs.isEmpty()) {
+            PatientStore.DocRecord latest = p.docs.get(0);
+            if (latest != null && YellowMarkEngine.hasPending(latest.text)) {
+                editingDocId = latest.id;
+                nextText = latest.text;
+            }
+        }
+        syncingText = true;
+        if (etSourceBody != null) {
+            etSourceBody.setText(nextText);
+        }
+        syncingText = false;
+        coordinator.getSession().setDraftTextClean(nextText);
+        reviewMode = YellowMarkEngine.hasPending(nextText) || reviewMode;
+        renderYellowReview();
+        updateEditorModeUi();
+        updateByteCounter();
+    }
+
+    public void flushActiveBodyToPatient(PatientStore.Patient p) {
+        if (p == null || etSourceBody == null) return;
+        String cur = etSourceBody.getText().toString();
+        if (editingDocId != null) {
+            for (PatientStore.DocRecord d : p.docs) {
+                if (editingDocId.equals(d.id)) {
+                    d.text = cur;
+                    d.updatedAtMs = System.currentTimeMillis();
+                    d.pendingYellowCount = YellowMarkEngine.countPending(cur);
+                    p.draftText = "";
+                    return;
+                }
+            }
+        }
+        p.draftText = cur;
+    }
+
     public void setBodyText(String text) {
+        setBodyText(text, false);
+    }
+
+    public void setBodyText(String text, boolean persistImmediately) {
         String safe = text != null ? text : "";
         syncingText = true;
         etSourceBody.setText(safe);
         syncingText = false;
         coordinator.getSession().setDraftText(safe);
-        saveDraftToActivePatient(safe);
+        saveBodyToActivePatient(safe, persistImmediately);
         renderYellowReview();
         updateByteCounter();
     }
 
     public void appendBodyText(String text) {
         String cur = getCurrentBodyText();
-        setBodyText(cur.isEmpty() ? text : (cur + "\n" + text));
+        setBodyText(cur.isEmpty() ? text : (cur + "\n" + text), false);
     }
 
     public void appendNotesText(String text) {
@@ -134,8 +177,14 @@ public final class DocTabView {
     public void loadArchivedDoc(PatientStore.DocRecord doc) {
         if (doc == null) return;
         editingDocId = doc.id;
-        setBodyText(doc.text);
-        reviewMode = YellowMarkEngine.hasPending(doc.text);
+        String docText = doc.text != null ? doc.text : "";
+        syncingText = true;
+        etSourceBody.setText(docText);
+        syncingText = false;
+        coordinator.getSession().setDraftTextClean(docText);
+        reviewMode = YellowMarkEngine.hasPending(docText);
+        renderYellowReview();
+        updateByteCounter();
         updateEditorModeUi();
     }
 
@@ -429,7 +478,7 @@ public final class DocTabView {
                 coordinator.toast("当前文书没有待核标黄项");
                 return;
             }
-            setBodyText(YellowMarkEngine.confirmAll(cur));
+            setBodyText(YellowMarkEngine.confirmAll(cur), true);
             coordinator.refreshAllTabs();
             coordinator.toast("已确认全部标黄待核内容");
         });
@@ -496,7 +545,7 @@ public final class DocTabView {
                 if (syncingText) return;
                 String txt = s.toString();
                 coordinator.getSession().setDraftText(txt);
-                saveDraftToActivePatient(txt);
+                saveBodyToActivePatient(txt, false);
                 renderYellowReview();
                 updateByteCounter();
             }
@@ -613,13 +662,6 @@ public final class DocTabView {
                 btnDischarge.setText("出院");
                 btnDischarge.setBackground(theme.rounded(UiTheme.COLOR_RED_BG, 8));
                 btnDischarge.setTextColor(UiTheme.COLOR_RED_TEXT);
-            }
-
-            // Load patient draft if source editor is currently empty and draft exists
-            if (getCurrentBodyText().isEmpty() && p.draftText != null && !p.draftText.isEmpty()) {
-                syncingText = true;
-                etSourceBody.setText(p.draftText);
-                syncingText = false;
             }
         }
 
@@ -982,7 +1024,7 @@ public final class DocTabView {
                     @Override
                     public void onClick(View widget) {
                         String next = YellowMarkEngine.confirmOne(getCurrentBodyText(), pendingIdx);
-                        setBodyText(next);
+                        setBodyText(next, true);
                         coordinator.refreshAllTabs();
                     }
 
@@ -1153,7 +1195,10 @@ public final class DocTabView {
         aiBusy = true;
         btnGenerate.setEnabled(false);
         btnGenerate.setText("正在流式生成《" + tpl.name + "》...");
-        setBodyText("");
+        if (!"润色纠错".equals(activeGenMode)) {
+            editingDocId = null;
+        }
+        setBodyText("", false);
 
         AiMedicalClient.generateRecordStream(
                 api.preset,
@@ -1184,7 +1229,7 @@ public final class DocTabView {
                         coordinator.runOnUi(() -> {
                             aiBusy = false;
                             btnGenerate.setEnabled(true);
-                            setBodyText(fullText);
+                            setBodyText(fullText, true);
                             reviewMode = true;
                             updateEditorModeUi();
                             refresh();
@@ -1214,23 +1259,28 @@ public final class DocTabView {
         }
         String text = getCurrentBodyText();
         coordinator.sendTextWithYellowGuard(text, false, () -> {
-            setBodyText(YellowMarkEngine.confirmAll(text));
+            setBodyText(YellowMarkEngine.confirmAll(text), true);
             coordinator.refreshAllTabs();
         });
     }
 
     private void showSplitSectionDialog() {
-        String txt = getCurrentBodyText().trim();
-        if (txt.isEmpty()) {
+        String fullText = getCurrentBodyText();
+        if (fullText.trim().isEmpty()) {
             coordinator.toast("文书正文为空");
             return;
         }
-        String[] rawParts = txt.split("(?=【[^】]+】)");
+        String[] splitParts = fullText.split("(?=【[^】]+】)");
+        List<String> rawParts = new ArrayList<>();
+        List<Integer> rawPartIndices = new ArrayList<>();
         List<String> titles = new ArrayList<>();
         List<String> bodies = new ArrayList<>();
-        for (String part : rawParts) {
-            String p = part.trim();
+        for (int i = 0; i < splitParts.length; i++) {
+            String raw = splitParts[i];
+            rawParts.add(raw);
+            String p = raw.trim();
             if (p.isEmpty()) continue;
+            rawPartIndices.add(i);
             if (p.startsWith("【") && p.indexOf('】') > 1) {
                 int end = p.indexOf('】');
                 titles.add(p.substring(0, end + 1));
@@ -1249,10 +1299,21 @@ public final class DocTabView {
         }
         new AlertDialog.Builder(context)
                 .setTitle("按标题分段发送至电脑")
-                .setItems(display, (d, which) -> coordinator.sendTextWithYellowGuard(bodies.get(which), true, () -> {
-                    setBodyText(YellowMarkEngine.confirmAll(getCurrentBodyText()));
-                    coordinator.refreshAllTabs();
-                }))
+                .setItems(display, (d, which) -> {
+                    final int targetRawIdx = rawPartIndices.get(which);
+                    coordinator.sendTextWithYellowGuard(bodies.get(which), true, () -> {
+                        StringBuilder rebuilt = new StringBuilder(fullText.length());
+                        for (int k = 0; k < rawParts.size(); k++) {
+                            if (k == targetRawIdx) {
+                                rebuilt.append(YellowMarkEngine.confirmAll(rawParts.get(k)));
+                            } else {
+                                rebuilt.append(rawParts.get(k));
+                            }
+                        }
+                        setBodyText(rebuilt.toString(), true);
+                        coordinator.refreshAllTabs();
+                    });
+                })
                 .setNegativeButton("关闭", null)
                 .show();
     }
@@ -1318,12 +1379,29 @@ public final class DocTabView {
         coordinator.toast("剪贴板为空");
     }
 
-    private void saveDraftToActivePatient(String text) {
+    private void saveBodyToActivePatient(String text, boolean persistImmediately) {
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
-            p.draftText = text;
+            boolean updatedDoc = false;
+            if (editingDocId != null) {
+                for (PatientStore.DocRecord d : p.docs) {
+                    if (editingDocId.equals(d.id)) {
+                        d.text = text;
+                        d.updatedAtMs = System.currentTimeMillis();
+                        d.pendingYellowCount = YellowMarkEngine.countPending(text);
+                        p.draftText = "";
+                        updatedDoc = true;
+                        break;
+                    }
+                }
+            }
+            if (!updatedDoc) {
+                p.draftText = text;
+            }
         }
-        coordinator.getStore().saveDraft(etNotes != null ? etNotes.getText().toString() : "", text);
+        if (persistImmediately) {
+            coordinator.getStore().save();
+        }
     }
 
     private void showPatientSwitcherDialog() {
@@ -1341,8 +1419,6 @@ public final class DocTabView {
                 .setTitle("切换当前患者")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     coordinator.setActivePatientById(list.get(which).id);
-                    editingDocId = null;
-                    setBodyText(list.get(which).draftText != null ? list.get(which).draftText : "");
                     coordinator.refreshAllTabs();
                     d.dismiss();
                 })

@@ -535,9 +535,9 @@ public final class AdmissionModal {
         PatientStore.DocRecord doc = new PatientStore.DocRecord(
                 null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), docTitle, text, now, now);
         p.docs.add(0, doc);
-        p.draftText = text;
+        p.draftText = "";
         coordinator.getStore().save();
-        coordinator.insertTextIntoDocBody(text, false);
+        coordinator.bindDocInWorkbench(doc);
         coordinator.refreshAllTabs();
     }
 

@@ -62,7 +62,7 @@ public final class SettingsTabView {
     private Button btnTestConn;
     private Button btnSaveAi;
     private TextView tvTestResult;
-    private boolean suppressPresetSpinnerEvent = true;
+    private int lastBoundPresetIndex = -1;
 
     // Privacy & Backup
     private Switch swMaskPrivacy;
@@ -269,13 +269,15 @@ public final class SettingsTabView {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 ApiProviderPreset p = presets.get(pos);
-                if (!suppressPresetSpinnerEvent) {
+                if (lastBoundPresetIndex >= 0 && pos != lastBoundPresetIndex) {
+                    lastBoundPresetIndex = pos;
                     etBaseUrl.setText(p.baseUrl);
                     etChatModel.setText(p.chatModel);
                     etAsrModel.setText(p.asrModel);
                     etOcrModel.setText(p.ocrModel);
+                } else {
+                    lastBoundPresetIndex = pos;
                 }
-                suppressPresetSpinnerEvent = false;
                 updateEndpointSummary(p, etBaseUrl.getText().toString(), etChatModel.getText().toString(),
                         etAsrModel.getText().toString(), etOcrModel.getText().toString());
             }
@@ -323,8 +325,8 @@ public final class SettingsTabView {
                                        String asrModel, String ocrModel) {
         String effectiveBase = (baseUrl != null && !baseUrl.trim().isEmpty()) ? baseUrl.trim() : preset.baseUrl;
         String chatUrl = AiProtocol.resolveChatUrl(preset, effectiveBase);
-        String asrUrl = ApiProviderPreset.resolveEndpointUrl(effectiveBase, preset.asrPath);
-        String ocrUrl = ApiProviderPreset.resolveEndpointUrl(effectiveBase, preset.ocrPath);
+        String asrUrl = AiProtocol.resolveAsrUrl(preset, effectiveBase);
+        String ocrUrl = AiProtocol.resolveOcrUrl(preset, effectiveBase);
         String summary = "Chat: " + (chatModel.isEmpty() ? preset.chatModel : chatModel) + "  (" + chatUrl + ")\n"
                 + "ASR: " + (asrModel.isEmpty() ? preset.asrModel : asrModel) + "  (" + asrUrl + ")\n"
                 + "OCR: " + (ocrModel.isEmpty() ? preset.ocrModel : ocrModel) + "  (" + ocrUrl + ")";
@@ -621,8 +623,10 @@ public final class SettingsTabView {
                 break;
             }
         }
-        suppressPresetSpinnerEvent = true;
-        spPresets.setSelection(idx);
+        lastBoundPresetIndex = idx;
+        if (spPresets.getSelectedItemPosition() != idx) {
+            spPresets.setSelection(idx, false);
+        }
         if (!etBaseUrl.hasFocus()) etBaseUrl.setText(cfg.baseUrl);
         if (!etChatModel.hasFocus()) etChatModel.setText(cfg.chatModel);
         if (!etAsrModel.hasFocus()) etAsrModel.setText(cfg.asrModel);

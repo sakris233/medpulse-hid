@@ -1686,14 +1686,14 @@
 
       listEl.querySelectorAll('.patient-card').forEach(el => {
         el.onclick = () => {
-          state.activePatientId = el.dataset.pid;
+          selectActivePatient(el.dataset.pid);
           switchTab('doc');
         };
       });
       listEl.querySelectorAll('.btn-quick-mic').forEach(btn => {
         btn.onclick = (e) => {
           e.stopPropagation();
-          state.activePatientId = btn.dataset.pid;
+          selectActivePatient(btn.dataset.pid);
           const p = getActivePatient();
           openRecorder(`${p.bedNo} ${p.name} · 快捷录音`, (segs) => {
             state.diarizedSegments.push(...segs);
@@ -1745,6 +1745,43 @@
       switchTab('library');
     };
 
+    // ==================== Active Document/Draft Binding Helpers ====================
+    function selectActivePatient(patientId) {
+      if (!patientId || patientId === state.activePatientId) return;
+      state.activePatientId = patientId;
+      state.diarizedSegments = [];
+      state.ocrSnippets = [];
+      state.editingDocId = null;
+      const p = getActivePatient();
+      if (p && !p.draftText && p.docs && p.docs.length && countPendingMarks(p.docs[0].text) > 0) {
+        state.editingDocId = p.docs[0].id;
+      }
+    }
+
+    function getActiveEditorText(p) {
+      if (!p) return '';
+      if (state.editingDocId) {
+        const doc = (p.docs || []).find(d => d.id === state.editingDocId);
+        if (doc) return doc.text || '';
+      }
+      return p.draftText || '';
+    }
+
+    function setActiveEditorText(p, text) {
+      if (!p) return;
+      const safe = text || '';
+      if (state.editingDocId) {
+        const doc = (p.docs || []).find(d => d.id === state.editingDocId);
+        if (doc) {
+          doc.text = safe;
+          doc.updatedAtMs = Date.now();
+          p.draftText = '';
+          return;
+        }
+      }
+      p.draftText = safe;
+    }
+
     // ==================== TAB 2: Doc Workspace ====================
     function renderDoc() {
       const p = getActivePatient();
@@ -1781,8 +1818,8 @@
             const doc = p.docs.find(d => d.id === el.dataset.docid);
             if (!doc) return;
             openDialog(`${doc.type} · ${doc.date} ${doc.time}`, doc.text, [
-              { text: '删除', cls: 'btn-compact danger', fn: () => { p.docs = p.docs.filter(x => x.id !== doc.id); closeDialog(); renderDoc(); renderHome(); toast('已删除文书'); } },
-              { text: '载入校对/打字', cls: 'btn-primary', fn: () => { state.editingDocId = doc.id; p.draftText = doc.text; closeDialog(); renderDoc(); toast('已载入原记录'); } }
+              { text: '删除', cls: 'btn-compact danger', fn: () => { p.docs = p.docs.filter(x => x.id !== doc.id); if (state.editingDocId === doc.id) state.editingDocId = null; closeDialog(); renderDoc(); renderHome(); toast('已删除文书'); } },
+              { text: '载入校对/打字', cls: 'btn-primary', fn: () => { state.editingDocId = doc.id; closeDialog(); renderDoc(); toast('已载入原记录'); } }
             ]);
           };
         });
@@ -1827,7 +1864,7 @@
         });
       }
 
-      $('docSourceEdit').value = p.draftText || '';
+      $('docSourceEdit').value = getActiveEditorText(p);
       renderYellowReview();
       syncBleUi();
     }
@@ -1845,7 +1882,7 @@
 
     function renderYellowReview() {
       const p = getActivePatient();
-      const text = (p && p.draftText) || '';
+      const text = getActiveEditorText(p);
       const segs = parseYellowSegments(text);
       const pending = countPendingMarks(text);
 
@@ -1869,10 +1906,10 @@
           : escapeHtml(s.text)).join('');
         rv.querySelectorAll('mark.yellow-mark').forEach(mk => {
           mk.onclick = () => {
-            p.draftText = confirmOneMark(p.draftText, Number(mk.dataset.pidx));
-            $('docSourceEdit').value = p.draftText;
-            renderYellowReview();
-            syncBleUi();
+            const next = confirmOneMark(getActiveEditorText(p), Number(mk.dataset.pidx));
+            setActiveEditorText(p, next);
+            $('docSourceEdit').value = next;
+            renderDoc();
           };
         });
       }
@@ -1887,17 +1924,17 @@
     $('tabViewSource').onclick = () => { state.reviewMode = false; renderYellowReview(); };
     $('docSourceEdit').oninput = (e) => {
       const p = getActivePatient();
-      if (p) p.draftText = e.target.value;
+      if (p) setActiveEditorText(p, e.target.value);
       renderYellowReview();
       syncBleUi();
     };
     $('btnConfirmAllMarks').onclick = () => {
       const p = getActivePatient();
       if (!p) return;
-      p.draftText = confirmAllMarks(p.draftText);
-      $('docSourceEdit').value = p.draftText;
-      renderYellowReview();
-      syncBleUi();
+      const next = confirmAllMarks(getActiveEditorText(p));
+      setActiveEditorText(p, next);
+      $('docSourceEdit').value = next;
+      renderDoc();
       toast('已确认全部标黄待核内容');
     };
 
@@ -1920,8 +1957,7 @@
       openDialog('切换当前患者', html, [{ text: '新入院建档', cls: 'btn-primary', fn: () => { closeDialog(); openAdmissionModal(); } }], true);
       $('dialogBody').querySelectorAll('.pick-pat-row').forEach(row => {
         row.onclick = () => {
-          state.activePatientId = row.dataset.pid;
-          state.editingDocId = null;
+          selectActivePatient(row.dataset.pid);
           closeDialog();
           renderDoc();
         };
@@ -1995,20 +2031,21 @@
         return `${h} {{待核:密切监测生命体征，予规范对症支持治疗}}。`;
       }).join('\n');
 
-      p.draftText = '';
+      if (state.genMode !== '润色纠错') state.editingDocId = null;
+      setActiveEditorText(p, '');
       $('btnDocGenerate').disabled = true;
       let i = 0;
       const iv = setInterval(() => {
         i += 14;
-        p.draftText = generated.slice(0, i);
-        $('docSourceEdit').value = p.draftText;
+        setActiveEditorText(p, generated.slice(0, i));
+        $('docSourceEdit').value = getActiveEditorText(p);
         renderYellowReview();
         syncBleUi();
         if (i >= generated.length) {
           clearInterval(iv);
           $('btnDocGenerate').disabled = false;
           state.reviewMode = true;
-          renderYellowReview();
+          renderDoc();
           toast('文书生成完成，标黄项可单点确认');
         }
       }, 22);
@@ -2017,41 +2054,52 @@
     $('btnInsertExam').onclick = () => {
       const p = getActivePatient();
       const exam = '【体格检查】T 36.5℃，P 76次/分，R 18次/分，BP 122/76mmHg。神志清楚，双肺呼吸音清，未闻及干湿性啰音。心率 76 次/分，律齐，各瓣膜听诊区未闻及病理性杂音。腹软，双下肢无水肿。';
-      p.draftText = p.draftText ? (p.draftText + '\n' + exam) : exam;
+      const cur = getActiveEditorText(p);
+      setActiveEditorText(p, cur ? (cur + '\n' + exam) : exam);
       renderDoc();
       toast('已插入常规查体');
     };
 
     $('btnSplitSend').onclick = () => {
       const p = getActivePatient();
-      const txt = (p.draftText || '').trim();
-      if (!txt) return toast('文书正文为空');
-      const parts = txt.split(/(?=【[^】]+】)/).map(s => s.trim()).filter(Boolean);
-      const html = parts.map((seg, i) => {
-        const title = (seg.match(/^【[^】]+】/) || [`段落 ${i + 1}`])[0];
-        const body = seg.replace(/^【[^】]+】\s*/, '');
-        const pend = countPendingMarks(body);
+      const fullText = getActiveEditorText(p);
+      if (!fullText.trim()) return toast('文书正文为空');
+      const rawParts = fullText.split(/(?=【[^】]+】)/);
+      const sectionEntries = [];
+      rawParts.forEach((raw, rawIdx) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return;
+        const title = (trimmed.match(/^【[^】]+】/) || [`段落 ${sectionEntries.length + 1}`])[0];
+        const body = trimmed.replace(/^【[^】]+】\s*/, '');
+        sectionEntries.push({ rawIdx, title, body });
+      });
+      const html = sectionEntries.map((item, i) => {
+        const pend = countPendingMarks(item.body);
         return `<div class="sub-item" style="margin-bottom:8px;">
           <div class="between">
-            <span style="font-weight:600;">${escapeHtml(title)} ${pend > 0 ? `<span class="badge badge-amber tnum">${pend}处待核</span>` : ''}</span>
+            <span style="font-weight:600;">${escapeHtml(item.title)} ${pend > 0 ? `<span class="badge badge-amber tnum">${pend}处待核</span>` : ''}</span>
             <button class="btn-compact accent split-send-btn" data-idx="${i}">发送本段</button>
           </div>
-          <div class="muted" style="margin-top:4px;">${escapeHtml(body.slice(0, 72))}</div>
+          <div class="muted" style="margin-top:4px;">${escapeHtml(item.body.slice(0, 72))}</div>
         </div>`;
       }).join('');
-      openDialog(`分段发送至电脑（共 ${parts.length} 段）`, html, [], true);
+      openDialog(`分段发送至电脑（共 ${sectionEntries.length} 段）`, html, [], true);
       $('dialogBody').querySelectorAll('.split-send-btn').forEach(btn => {
         btn.onclick = () => {
-          const seg = parts[Number(btn.dataset.idx)].replace(/^【[^】]+】\s*/, '');
+          const entry = sectionEntries[Number(btn.dataset.idx)];
           closeDialog();
-          sendWithYellowGuard(seg);
+          sendWithYellowGuard(entry.body, () => {
+            const updatedParts = rawParts.map((part, k) => k === entry.rawIdx ? confirmAllMarks(part) : part);
+            setActiveEditorText(p, updatedParts.join(''));
+            renderDoc();
+          });
         };
       });
     };
 
     $('btnArchiveDoc').onclick = () => {
       const p = getActivePatient();
-      const txt = (p.draftText || '').trim();
+      const txt = getActiveEditorText(p).trim();
       if (!txt) return toast('文书正文为空，无法归档');
       const now = new Date();
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -2061,6 +2109,7 @@
           doc.text = txt;
           doc.time = timeStr + '(改)';
           doc.updatedAtMs = Date.now();
+          p.draftText = '';
           renderDoc();
           toast('已覆盖更新原记录');
           return;
@@ -2068,6 +2117,7 @@
       }
       const doc = { id: 'd_' + Date.now(), type: getActiveTemplate().name, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: timeStr, updatedAtMs: Date.now(), text: txt };
       p.docs.unshift(doc);
+      p.draftText = '';
       state.editingDocId = doc.id;
       renderDoc();
       toast(`已归档至 ${p.bedNo} ${p.name}`);
@@ -2075,15 +2125,15 @@
 
     $('btnClearDoc').onclick = () => {
       const p = getActivePatient();
-      p.draftText = '';
       state.editingDocId = null;
+      p.draftText = '';
       renderDoc();
     };
 
     // ==================== ESP32 Guarded Typing + LCD Simulator ====================
     function syncBleUi() {
       const p = getActivePatient();
-      const bytes = new TextEncoder().encode((p && p.draftText) || '').length;
+      const bytes = new TextEncoder().encode(getActiveEditorText(p)).length;
       $('sendByteCount').textContent = `${bytes} / 32768 B`;
       const spdNames = { 1: '极速', 2: '标准', 3: '稳妥' };
       $('sendMetaLeft').textContent = `GBK 中文 · ${spdNames[state.speedLevel]}速度`;
@@ -2121,7 +2171,7 @@
 
     $('btnDelayToggle').onclick = () => { state.delay3s = !state.delay3s; syncBleUi(); };
 
-    function sendWithYellowGuard(text) {
+    function sendWithYellowGuard(text, onConfirmClean) {
       if (!state.bleConnected) {
         switchTab('settings');
         toast('请先在设置中连接 ESP32 蓝牙打字机');
@@ -2137,9 +2187,13 @@
           { text: '返回核对', cls: 'btn-secondary', fn: () => { closeDialog(); state.reviewMode = true; renderYellowReview(); } },
           { text: '确认并去标记后发送', cls: 'btn-primary', fn: () => {
             closeDialog();
-            const p = getActivePatient();
-            if (p) p.draftText = confirmAllMarks(p.draftText);
-            renderYellowReview();
+            if (typeof onConfirmClean === 'function') {
+              onConfirmClean();
+            } else {
+              const p = getActivePatient();
+              if (p) setActiveEditorText(p, confirmAllMarks(getActiveEditorText(p)));
+              renderDoc();
+            }
             dispatchBleTyping(guard.cleanText);
           }}
         ]);
@@ -2212,7 +2266,10 @@
         return;
       }
       const p = getActivePatient();
-      sendWithYellowGuard(p ? p.draftText : '');
+      sendWithYellowGuard(getActiveEditorText(p), () => {
+        if (p) setActiveEditorText(p, confirmAllMarks(getActiveEditorText(p)));
+        renderDoc();
+      });
     };
 
     // ==================== TAB 3: Library ====================
@@ -2428,13 +2485,21 @@
       syncBleUi();
     }
 
+    function resolveEndpointUrl(base, path) {
+      const cleanBase = (base || '').trim().replace(/\/+$/, '');
+      let cleanPath = (path || '').trim();
+      if (cleanPath && !cleanPath.startsWith('/')) cleanPath = '/' + cleanPath;
+      if (cleanBase.endsWith('/v1') && cleanPath.startsWith('/v1/')) cleanPath = cleanPath.slice(3);
+      return cleanBase + cleanPath;
+    }
+
     function updateEndpointSummary() {
       const p = getPreset(state.apiConfig.presetId);
       const base = ($('setBaseUrl').value || p.baseUrl || '').replace(/\/+$/, '');
       $('setEndpointSummary').textContent =
-        `Chat: ${$('setChatModel').value || p.chatModel} (${base}${p.chatPath})\n` +
-        `ASR: ${$('setAsrModel').value || p.asrModel} (${base}${p.asrPath})\n` +
-        `OCR: ${$('setOcrModel').value || p.ocrModel} (${base}${p.ocrPath})`;
+        `Chat: ${$('setChatModel').value || p.chatModel} (${resolveEndpointUrl(base, p.chatPath)})\n` +
+        `ASR: ${$('setAsrModel').value || p.asrModel} (${resolveEndpointUrl(base, p.asrPath)})\n` +
+        `OCR: ${$('setOcrModel').value || p.ocrModel} (${resolveEndpointUrl(base, p.ocrPath)})`;
     }
 
     $('btnSaveDoctor').onclick = () => {
@@ -2578,6 +2643,10 @@
           state.patients = [...map.values()];
         }
         scanAndPurgeExpired(Date.now());
+        state.activePatientId = state.patients.length ? state.patients[0].id : '';
+        state.editingDocId = null;
+        state.diarizedSegments = [];
+        state.ocrSnippets = [];
         applyAccent(parsed.preferences.themeAccentId || 'clinical_blue', false);
         state.maskPhoneAndId = !!parsed.preferences.maskPhoneAndId;
         closeDialog();
@@ -2677,17 +2746,19 @@
 
       const now = new Date();
       const docTitle = includeFirstCourse ? '入院记录 + 首次病程' : '入院记录';
+      const newDoc = { id: 'd_' + Date.now(), type: docTitle, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, updatedAtMs: Date.now(), text: generated };
       const newPat = {
         id: 'p_' + Date.now(), bedNo, name, gender, age, admNo, diagnosis,
         discharged: false, dischargedAtMs: 0, createdAtMs: Date.now(),
-        draftText: generated,
-        docs: [{ id: 'd_' + Date.now(), type: docTitle, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, updatedAtMs: Date.now(), text: generated }]
+        draftText: '',
+        docs: [newDoc]
       };
       state.patients.unshift(newPat);
       state.activePatientId = newPat.id;
+      state.editingDocId = newDoc.id;
       admCreatedPatientId = newPat.id;
-      if (admCapturedSegments.length) state.diarizedSegments = [...admCapturedSegments];
-      if (admCapturedOcrs.length) state.ocrSnippets = [...admCapturedOcrs];
+      state.diarizedSegments = admCapturedSegments.length ? [...admCapturedSegments] : [];
+      state.ocrSnippets = admCapturedOcrs.length ? [...admCapturedOcrs] : [];
 
       const pend = countPendingMarks(generated);
       $('admDoneMeta').textContent = `${bedNo} ${name}（${gender} ${age}）· 已生成「${docTitle}」`;

@@ -87,6 +87,7 @@ public interface AppCoordinator {
     void sendTextWithYellowGuard(String text, boolean isSection, Runnable onConfirmedCleanTextApplied);
     void insertTextIntoDocBody(String text, boolean append);
     void insertNoteIntoDocNotes(String text);
+    void bindDocInWorkbench(PatientStore.DocRecord doc);
     void loadDocIntoWorkbench(PatientStore.DocRecord doc);
     void startCourseContinuation(String docType);
 

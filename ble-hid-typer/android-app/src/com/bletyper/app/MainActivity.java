@@ -134,10 +134,18 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         }
 
         buildShell();
-        String savedBody = !workSession.getDraftText().isEmpty() ? workSession.getDraftText() : store.getDraftBody();
-        if (!savedBody.isEmpty()) {
-            docTab.setBodyText(savedBody);
+        PatientStore.Patient initialPatient = getActivePatient();
+        if (!prefs.contains("v3_legacy_draft_migrated")) {
+            String legacyDraft = store.getDraftBody();
+            if (initialPatient != null
+                    && (initialPatient.draftText == null || initialPatient.draftText.isEmpty())
+                    && legacyDraft != null && !legacyDraft.isEmpty()) {
+                initialPatient.draftText = legacyDraft;
+                store.save();
+            }
+            prefs.edit().putBoolean("v3_legacy_draft_migrated", true).apply();
         }
+        docTab.onActivePatientChanged(initialPatient);
         switchTab(TAB_HOME);
         refreshAllTabs();
 
@@ -163,9 +171,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     protected void onPause() {
         super.onPause();
         if (store != null && docTab != null) {
-            String body = docTab.getCurrentBodyText();
-            workSession.setDraftText(body);
-            store.saveDraft(store.getDraftNotes(), body);
+            PatientStore.Patient active = getActivePatient();
+            if (active != null) {
+                docTab.flushActiveBodyToPatient(active);
+                store.save();
+            }
+            workSession.setDraftText(docTab.getCurrentBodyText());
         }
     }
 
@@ -259,19 +270,38 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     @Override public BleSessionManager getBleSession() { return bleSession; }
     @Override public WorkSessionState getSession() { return workSession; }
 
+    private PatientStore.Patient findPatientById(String id) {
+        if (id == null || id.isEmpty()) return null;
+        for (PatientStore.Patient p : store.patients) {
+            if (id.equals(p.id)) return p;
+        }
+        return null;
+    }
+
     @Override
     public PatientStore.Patient getActivePatient() {
-        for (PatientStore.Patient p : store.patients) {
-            if (p.id.equals(activePatientId)) return p;
-        }
+        PatientStore.Patient found = findPatientById(activePatientId);
+        if (found != null) return found;
         return store.patients.isEmpty() ? null : store.patients.get(0);
     }
 
     @Override
     public void setActivePatientById(String patientId) {
-        if (patientId != null && !patientId.trim().isEmpty()) {
-            activePatientId = patientId.trim();
-            workSession.setActivePatientId(activePatientId);
+        if (patientId == null || patientId.trim().isEmpty()) return;
+        String nextId = patientId.trim();
+        if (nextId.equals(activePatientId)) return;
+
+        PatientStore.Patient previous = findPatientById(activePatientId);
+        if (previous != null && docTab != null) {
+            docTab.flushActiveBodyToPatient(previous);
+            store.save();
+        }
+
+        activePatientId = nextId;
+        workSession.clearPatientDraft();
+        workSession.setActivePatientId(activePatientId);
+        if (docTab != null) {
+            docTab.onActivePatientChanged(getActivePatient());
         }
     }
 
@@ -371,8 +401,13 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     }
 
     @Override
+    public void bindDocInWorkbench(PatientStore.DocRecord doc) {
+        if (docTab != null) docTab.loadArchivedDoc(doc);
+    }
+
+    @Override
     public void loadDocIntoWorkbench(PatientStore.DocRecord doc) {
-        docTab.loadArchivedDoc(doc);
+        bindDocInWorkbench(doc);
         switchTab(TAB_DOC);
     }
 
@@ -397,8 +432,13 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
 
     @Override
     public void runOnUi(Runnable action) {
-        if (Looper.myLooper() == Looper.getMainLooper()) action.run();
-        else mainHandler.post(action);
+        if (action == null || isFinishing() || isDestroyed()) return;
+        Runnable safe = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            action.run();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) safe.run();
+        else mainHandler.post(safe);
     }
 
     // ==================== Yellow Guard + ESP32 Countdown Send ====================
@@ -686,9 +726,11 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             LocalBackupCodec.ImportResult res = store.importBackupJson(json, mode, System.currentTimeMillis());
             theme.setAccent(ThemePalette.Accent.fromId(store.getThemeAccentId()));
             AiMedicalClient.setMaskPhoneAndIdEnabled(store.getMaskPhoneAndId());
-            if (!store.patients.isEmpty()) {
-                activePatientId = store.patients.get(0).id;
-                workSession.setActivePatientId(activePatientId);
+            activePatientId = store.patients.isEmpty() ? "" : store.patients.get(0).id;
+            workSession.clearPatientDraft();
+            workSession.setActivePatientId(activePatientId);
+            if (docTab != null) {
+                docTab.onActivePatientChanged(getActivePatient());
             }
             updateBottomNavStyle();
             refreshAllTabs();
