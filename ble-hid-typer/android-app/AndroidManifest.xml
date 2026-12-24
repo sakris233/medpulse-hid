@@ -11,6 +11,9 @@
     <!-- Cloud AI API over mobile 5G/Wi-Fi -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Local 16kHz PCM WAV voice recording -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <!-- Android 11 and below -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
@@ -26,15 +29,21 @@
         android:icon="@drawable/ic_launcher"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true"
-        android:allowBackup="true">
+        android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".media.LocalPhotoProvider"
+            android:authorities="com.bletyper.app.photos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

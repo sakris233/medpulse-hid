@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = "Stop"
 
-Set-Location "<LOCAL_WORKSPACE>/ble-hid-typer"
+Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $appDir = "android-app"
 $sdkDir = ".android-sdk"
@@ -36,13 +36,27 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 Write-Host "[3/6] Compiling Java sources (target JDK 11)..."
 $javaFiles = @(
     "$genDir\com\bletyper\app\R.java"
-) + (Get-ChildItem -Path "$appDir\src" -Recurse -Filter "*.java" | ForEach-Object { Resolve-Path -Relative $_.FullName })
-& javac --release 11 -encoding UTF-8 -classpath $androidJar -d $objDir @javaFiles
+) + (Get-ChildItem -Path "$appDir\src" -Recurse -Filter "*.java" | Sort-Object FullName | ForEach-Object { Resolve-Path -Relative $_.FullName })
+$sourcesFile = "$buildDir\sources.txt"
+$normalizedSources = $javaFiles | ForEach-Object { ($_ -replace '\\', '/') }
+[System.IO.File]::WriteAllLines((Join-Path (Get-Location).Path $sourcesFile), $normalizedSources, (New-Object System.Text.UTF8Encoding($false)))
+& javac --release 11 -encoding UTF-8 -classpath $androidJar -d $objDir "@$sourcesFile"
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
 Write-Host "[4/6] Converting .class to classes.dex with d8..."
-$classFiles = Get-ChildItem -Path $objDir -Recurse -Filter "*.class" | ForEach-Object { Resolve-Path -Relative $_.FullName }
-& "$btDir\d8.bat" --lib $androidJar --output $dexDir --min-api 26 @classFiles
+$javaHome = $env:JAVA_HOME
+if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome "bin\jar.exe"))) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $propsOut = & java -XshowSettings:properties -version 2>&1
+    $ErrorActionPreference = $prevEap
+    $javaHome = ($propsOut | Select-String "java\.home = (.+)").Matches[0].Groups[1].Value.Trim()
+}
+$jarTool = Join-Path $javaHome "bin\jar.exe"
+$classesJar = "$buildDir\classes.jar"
+& $jarTool cfM $classesJar -C $objDir .
+if ($LASTEXITCODE -ne 0) { throw "jar packaging failed" }
+& "$btDir\d8.bat" --lib $androidJar --output $dexDir --min-api 26 $classesJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
 Write-Host "[5/6] Packaging classes.dex and aligning APK..."
@@ -59,7 +73,6 @@ if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 Write-Host "[6/6] Signing APK..."
 $ks = "$appDir\debug.keystore"
 if (-not (Test-Path $ks)) {
-    $javaHome = (java -XshowSettings:properties -version 2>&1 | Select-String "java.home = (.+)").Matches[0].Groups[1].Value.Trim()
     $keytool = Join-Path $javaHome "bin\keytool.exe"
     & $keytool -genkeypair -v -keystore $ks -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BLE Typer, OU=Dev, O=BLETyper, L=City, S=State, C=CN"
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
