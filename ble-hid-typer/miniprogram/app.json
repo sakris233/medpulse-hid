@@ -1,0 +1,13 @@
+{
+  "pages": [
+    "pages/index/index"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#0F172A",
+    "navigationBarTitleText": "蓝牙病历打字机",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#F1F5F9"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

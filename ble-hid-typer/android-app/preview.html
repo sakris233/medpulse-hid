@@ -1,0 +1,1342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>病历打字通 — 完整版 1:1 交互预览</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #0b1120;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 18px 14px 36px;
+      gap: 16px;
+    }
+    .page-title { text-align: center; }
+    .page-title h1 { font-size: 19px; color: #f8fafc; margin-bottom: 4px; }
+    .page-title p { font-size: 12.5px; color: #94a3b8; }
+
+    .workspace {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 28px;
+      max-width: 1060px;
+      width: 100%;
+    }
+
+    /* Realistic Android Phone Frame */
+    .phone-frame {
+      width: 392px;
+      background: #1e293b;
+      border-radius: 38px;
+      padding: 12px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.55), 0 0 0 2px #334155;
+    }
+    .phone-screen {
+      background: #F6F8FB;
+      border-radius: 28px;
+      overflow: hidden;
+      color: #111827;
+      display: flex;
+      flex-direction: column;
+      height: 790px;
+      position: relative;
+    }
+    .status-bar {
+      background: #F6F8FB;
+      color: #111827;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 8px 18px 2px;
+      display: flex;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .app-topbar {
+      background: #F6F8FB;
+      padding: 8px 16px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .app-topbar h2 { font-size: 19px; font-weight: 800; color: #111827; }
+    .icon-btn {
+      width: 32px; height: 32px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; color: #4B5563; cursor: pointer;
+    }
+    .icon-btn:hover { background: #E5E7EB; }
+
+    .tab-pane {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 12px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .tab-pane.active { display: flex; }
+
+    /* Pills row at top of Workspace */
+    .pill-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      flex-shrink: 0;
+    }
+    .pill {
+      white-space: nowrap;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 99px;
+      cursor: pointer;
+      user-select: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-red { background: #FEE2E2; color: #DC2626; }
+    .pill-green { background: #DCFCE7; color: #15803D; }
+    .pill-gray { background: #EEF2F6; color: #374151; }
+    .pill-blue { background: #DBEAFE; color: #1D4ED8; }
+    .pill-teal { background: #E6F7F0; color: #047857; }
+
+    .card {
+      background: #FFFFFF;
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 2px 10px rgba(15,23,42,0.04);
+      border: 1px solid #EEF2F6;
+    }
+
+    /* Voice & OCR Dual Cards */
+    .dual-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .action-tile {
+      border-radius: 14px;
+      padding: 10px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+    }
+    .tile-voice { background: #E6FAF0; color: #065F46; }
+    .tile-ocr { background: #EEF2FF; color: #1E3A8A; }
+    .tile-title { font-size: 13.5px; font-weight: 700; }
+    .tile-sub { font-size: 10.5px; opacity: 0.75; margin-top: 2px; }
+    .tile-mini {
+      font-size: 10.5px; background: #FFFFFF; padding: 3px 7px;
+      border-radius: 99px; color: #374151; font-weight: 600;
+    }
+
+    .ocr-types {
+      display: flex; gap: 6px; margin-top: 8px;
+    }
+    .ocr-chip {
+      flex: 1; text-align: center; font-size: 11px; padding: 5px 4px;
+      border-radius: 99px; background: #F3F4F6; color: #4B5563; cursor: pointer;
+    }
+    .ocr-chip.active { background: #E0E7FF; color: #2563EB; font-weight: 700; }
+
+    .media-counts {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;
+    }
+    .media-pill {
+      background: #F3F4F6; border-radius: 99px; padding: 6px 10px;
+      font-size: 12px; color: #374151; text-align: center; cursor: pointer; font-weight: 600;
+    }
+
+    /* Segmented control: 要点成文 / 润色纠错 / 模板填空 */
+    .seg-control {
+      display: flex;
+      border: 1px solid #E5E7EB;
+      border-radius: 99px;
+      padding: 3px;
+      background: #FFFFFF;
+      margin-top: 10px;
+    }
+    .seg-item {
+      flex: 1; text-align: center; font-size: 12px; padding: 6px 4px;
+      border-radius: 99px; color: #4B5563; cursor: pointer; font-weight: 600;
+    }
+    .seg-item.active { background: #EFF6FF; color: #2563EB; }
+
+    textarea, input[type="text"], input[type="password"], select {
+      width: 100%;
+      border: 1px solid #E5E7EB;
+      border-radius: 12px;
+      background: #F9FAFB;
+      padding: 9px 11px;
+      font-size: 13px;
+      color: #111827;
+      font-family: inherit;
+      outline: none;
+    }
+    textarea { resize: vertical; line-height: 1.5; }
+    textarea:focus, input:focus, select:focus { border-color: #3B82F6; background: #FFFFFF; }
+
+    .btn-ai-main {
+      width: 100%; border: none; border-radius: 99px;
+      background: linear-gradient(90deg, #3B6EF6, #2563EB);
+      color: #FFFFFF; font-size: 14px; font-weight: 700;
+      padding: 11px; margin-top: 9px; cursor: pointer;
+    }
+    .btn-ai-main:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    /* Sticky bottom send bar in Workspace */
+    .sticky-send {
+      background: #FFFFFF;
+      border-top: 1px solid #EEF2F6;
+      padding: 8px 12px 10px;
+      flex-shrink: 0;
+    }
+    .sticky-meta {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11.5px; color: #6B7280; margin-bottom: 7px;
+    }
+    .btn-ble-big {
+      width: 100%; border: none; border-radius: 99px;
+      background: #10B981; color: #FFFFFF;
+      font-size: 14.5px; font-weight: 700; padding: 11px; cursor: pointer;
+    }
+    .btn-ble-big.disconnected { background: #10B981; }
+    .btn-ble-big.stop { background: #EF4444; }
+
+    /* Patient Folder (Screenshot 1 style) */
+    .patient-banner {
+      background: #FFFFFF; border-radius: 16px; padding: 14px;
+      border: 1px solid #EEF2F6;
+    }
+    .patient-name { font-size: 18px; font-weight: 800; color: #111827; }
+    .patient-meta { font-size: 12px; color: #6B7280; margin-top: 4px; }
+    .sync-alert {
+      background: #FFF7ED; border-radius: 12px; padding: 10px 12px;
+      margin-top: 10px; display: flex; align-items: center; gap: 10px;
+    }
+    .sync-alert-text { flex: 1; font-size: 11.5px; color: #9A3412; line-height: 1.45; }
+    .btn-blue-pill {
+      border: none; border-radius: 99px; background: #2563EB; color: #FFFFFF;
+      font-size: 12px; font-weight: 700; padding: 7px 12px; cursor: pointer; white-space: nowrap;
+    }
+
+    .folder-seg {
+      display: flex; background: #EEF2F6; border-radius: 12px; padding: 3px; gap: 3px;
+    }
+    .folder-seg-btn {
+      flex: 1; text-align: center; padding: 8px; font-size: 13px; font-weight: 700;
+      border-radius: 10px; cursor: pointer; color: #4B5563;
+    }
+    .folder-seg-btn.active { background: #2563EB; color: #FFFFFF; }
+
+    .timeline-row {
+      display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px;
+    }
+    .tl-dot {
+      width: 10px; height: 10px; border-radius: 50%; margin-top: 6px;
+      border: 2px solid #2563EB; background: #FFFFFF; flex-shrink: 0;
+    }
+    .tl-dot.today { background: #10B981; border-color: #10B981; }
+    .tl-dot.filled { background: #2563EB; border-color: #2563EB; }
+    .tl-card {
+      flex: 1; background: #FFFFFF; border-radius: 12px; padding: 10px 12px;
+      border: 1px solid #EEF2F6;
+    }
+    .tl-card.highlight { background: #EFF6FF; border-color: #BFDBFE; }
+    .tl-head { display: flex; justify-content: space-between; align-items: center; }
+    .tl-date { font-size: 13.5px; font-weight: 700; color: #111827; }
+    .btn-add-mini {
+      border: 1px solid #93C5FD; background: #EFF6FF; color: #2563EB;
+      border-radius: 99px; font-size: 11.5px; font-weight: 700; padding: 4px 10px; cursor: pointer;
+    }
+    .tl-doc-item {
+      margin-top: 8px; padding: 8px 10px; background: #FFFFFF;
+      border-radius: 8px; border: 1px solid #E5E7EB; cursor: pointer;
+    }
+    .tl-doc-title { font-size: 12.5px; font-weight: 700; color: #1E293B; }
+    .tl-doc-sub { font-size: 11px; color: #6B7280; margin-top: 2px; }
+
+    .folder-bottom-actions {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      padding: 8px 12px; background: #FFFFFF; border-top: 1px solid #EEF2F6; flex-shrink: 0;
+    }
+    .btn-purple {
+      border: none; border-radius: 14px; background: #7C3AED; color: #FFFFFF;
+      font-size: 13.5px; font-weight: 700; padding: 11px; cursor: pointer;
+    }
+    .btn-green-solid {
+      border: none; border-radius: 14px; background: #10B981; color: #FFFFFF;
+      font-size: 13.5px; font-weight: 700; padding: 11px; cursor: pointer;
+    }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      background: #FFFFFF;
+      border-top: 1px solid #EEF2F6;
+      display: flex;
+      padding: 6px 0 8px;
+      flex-shrink: 0;
+    }
+    .nav-item {
+      flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+      font-size: 11px; color: #6B7280; cursor: pointer; user-select: none;
+    }
+    .nav-item .ico { font-size: 18px; line-height: 1.2; }
+    .nav-item.active { color: #10B981; font-weight: 700; }
+
+    /* Lists & Settings */
+    .list-item {
+      background: #FFFFFF; border: 1px solid #EEF2F6; border-radius: 12px;
+      padding: 10px 12px; cursor: pointer;
+    }
+    .list-item:hover { border-color: #60A5FA; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .sec-title { font-size: 13.5px; font-weight: 700; color: #111827; }
+    .muted { font-size: 11.5px; color: #6B7280; }
+    .link { font-size: 12px; color: #2563EB; cursor: pointer; font-weight: 600; }
+    .link.danger { color: #EF4444; }
+    .btn-sm {
+      border: none; border-radius: 8px; padding: 7px 12px; font-size: 12px;
+      font-weight: 700; cursor: pointer; color: #FFFFFF; background: #2563EB;
+    }
+    .btn-sm.green { background: #10B981; }
+    .btn-sm.ghost { background: #E5E7EB; color: #374151; }
+
+    /* Modal inside phone */
+    .modal-mask {
+      position: absolute; inset: 0; background: rgba(15,23,42,0.55);
+      display: none; align-items: flex-end; justify-content: center; z-index: 30;
+    }
+    .modal-mask.show { display: flex; }
+    .modal-sheet {
+      width: 100%; max-height: 82%; background: #FFFFFF;
+      border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-head {
+      padding: 12px 16px; border-bottom: 1px solid #EEF2F6;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-body {
+      padding: 12px 16px; overflow-y: auto; font-size: 13px; line-height: 1.65;
+      color: #1F2937; white-space: pre-wrap;
+    }
+    .modal-foot {
+      padding: 10px 14px; border-top: 1px solid #EEF2F6; display: flex; gap: 8px;
+    }
+
+    /* Right side: ESP32-S3 0.96" LCD Live Simulator */
+    .side-panel { width: 370px; display: flex; flex-direction: column; gap: 14px; }
+    .dongle-card {
+      background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 16px;
+    }
+    .dongle-card h2 { font-size: 14px; color: #f8fafc; margin-bottom: 10px; }
+    .lcd-bezel {
+      background: #020617; border: 3px solid #334155; border-radius: 10px;
+      padding: 10px; display: flex; justify-content: center;
+    }
+    .lcd-screen {
+      width: 320px; height: 160px; background: #000000;
+      font-family: "Consolas", "Courier New", monospace; overflow: hidden;
+    }
+    .lcd-top {
+      height: 30px; border-bottom: 2px solid #2a364a;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 8px; font-size: 14px; font-weight: 700;
+    }
+    .lcd-ble { display: flex; align-items: center; gap: 6px; color: #ffd240; }
+    .lcd-ble.on { color: #38e06e; }
+    .lcd-ble-dot { width: 10px; height: 10px; background: currentColor; }
+    .lcd-usb { color: #48d7ff; }
+    .lcd-main { display: flex; height: 128px; align-items: center; padding: 4px; }
+    .lcd-maid { width: 124px; height: 124px; image-rendering: pixelated; flex-shrink: 0; }
+    .lcd-right {
+      flex: 1; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 7px; padding: 0 6px;
+    }
+    .lcd-name {
+      color: #48d7ff; font-size: 20px; font-weight: 800; letter-spacing: 1px;
+      border-bottom: 2px solid #2a364a; padding-bottom: 5px; width: 100%; text-align: center;
+    }
+    .lcd-name.small { font-size: 14px; }
+    .lcd-status { font-size: 14px; font-weight: 700; color: #ffd240; }
+    .lcd-sub { font-size: 12px; color: #8c9baf; }
+    .lcd-bar {
+      width: 150px; height: 16px; background: #2a364a; border: 2px solid #8c9baf;
+      padding: 2px; display: none;
+    }
+    .lcd-bar.show { display: block; }
+    .lcd-bar-fill { height: 100%; width: 0%; background: #38e06e; }
+
+    .note-box {
+      background: #111827; border: 1px solid #1f2937; border-radius: 16px;
+      padding: 15px; font-size: 12.5px; line-height: 1.75; color: #cbd5e1;
+    }
+    .note-box b { color: #38bdf8; }
+    .toast {
+      position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+      background: rgba(15,23,42,0.94); color: #fff; padding: 9px 18px;
+      border-radius: 99px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 99;
+    }
+    .toast.show { opacity: 1; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="page-title">
+    <h1>病历打字通 — 语音口述 · 拍检验单 OCR · 病历夹 · 自定义模板 · 蓝牙打字机</h1>
+    <p>完全参照你的参考图重构：工作台 / 病历夹 / 药品库 / 设置（含模板与蓝牙设备管理）</p>
+  </div>
+
+  <div class="workspace">
+    <!-- Left: Phone Preview -->
+    <div class="phone-frame">
+      <div class="phone-screen">
+        <div class="status-bar">
+          <span>22:38</span>
+          <span>5G · BLE · 86%</span>
+        </div>
+        <div class="app-topbar">
+          <h2 id="topTitle">病历打字通</h2>
+          <div class="icon-btn" id="btnTopSettings" title="打开设置（蓝牙与模板）">⚙️</div>
+        </div>
+
+        <!-- ============ TAB 0: 工作台 ============ -->
+        <div class="tab-pane active" id="pane-work">
+          <div class="pill-strip">
+            <span class="pill pill-red" id="workBlePill">● 设备未连接 · 去绑定</span>
+            <span class="pill pill-gray" id="workPatientPill">👤 12床 李四</span>
+            <span class="pill pill-teal" id="workTplPill">📄 文书：入院记录 ▾</span>
+          </div>
+
+          <div class="card">
+            <div class="dual-grid">
+              <div class="action-tile tile-voice" id="btnVoice">
+                <div>
+                  <div class="tile-title">🎙️ 语音口述</div>
+                  <div class="tile-sub">高精度语音转字</div>
+                </div>
+                <span class="tile-mini">录一段</span>
+              </div>
+              <div class="action-tile tile-ocr" id="btnOcr">
+                <div>
+                  <div class="tile-title">📷 拍检验单</div>
+                  <div class="tile-sub">视觉 AI OCR</div>
+                </div>
+                <span class="tile-mini">🖼️</span>
+              </div>
+            </div>
+
+            <div class="ocr-types" id="ocrTypeBar">
+              <div class="ocr-chip active" data-ocr="数值检验单">数值检验单</div>
+              <div class="ocr-chip" data-ocr="图文检查报告">图文检查报告</div>
+              <div class="ocr-chip" data-ocr="外院病历/带药">外院病历/带药</div>
+            </div>
+
+            <div class="media-counts">
+              <div class="media-pill" id="voiceCountPill">🎙️ 口述 1 ▾</div>
+              <div class="media-pill" id="ocrCountPill">🧪 检验检查 2 ▾</div>
+            </div>
+
+            <div class="seg-control" id="genModeBar">
+              <div class="seg-item active" data-mode="要点成文">✓ 要点成文</div>
+              <div class="seg-item" data-mode="润色纠错">润色纠错</div>
+              <div class="seg-item" data-mode="模板填空">模板填空</div>
+            </div>
+
+            <div style="margin-top:8px;">
+              <div class="between" style="margin-bottom:4px;">
+                <span class="muted">补充要点（已有口述/检验单可直接生成）</span>
+                <span class="link" id="btnDeid">🛡️ 脱敏</span>
+              </div>
+              <textarea id="workNotes" style="min-height:66px;" placeholder="补充要点（如主诉、阳性体征；已有口述/检验单可直接生成）..."></textarea>
+            </div>
+
+            <button class="btn-ai-main" id="btnAiGenerate">✨ AI 生成《入院记录》</button>
+          </div>
+
+          <div class="card">
+            <div class="between" style="margin-bottom:6px;">
+              <span class="sec-title">病历正文 <span id="editingBadge" class="muted" style="font-weight:400;"></span></span>
+              <div class="row">
+                <span class="link" id="btnQuickExam">➕ 查体</span>
+                <span class="link" id="btnSplitSend">📄 分段发送</span>
+                <span class="link" id="btnArchiveDoc">📁 归档</span>
+                <span class="link danger" id="btnClearBody">清空</span>
+              </div>
+            </div>
+            <textarea id="workBody" style="min-height:110px;" placeholder="在此书写、或由 AI 结合语音口述、检验单 OCR 与自定义模板生成..."></textarea>
+          </div>
+        </div>
+
+        <!-- Sticky Send Bar (shown only on Workspace tab) -->
+        <div class="sticky-send" id="stickySendBar">
+          <div class="sticky-meta">
+            <span id="sendMetaLeft">⌨️ GBK 中文 · 标准</span>
+            <div class="row">
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="chkDelay3s" checked /> <span>3秒倒计时</span>
+              </label>
+              <span id="sendByteCount">0 / 32768 B</span>
+            </div>
+          </div>
+          <button class="btn-ble-big" id="btnBigSend">➤ 设备未连接 · 去绑定</button>
+        </div>
+
+        <!-- ============ TAB 1: 病历夹 ============ -->
+        <div class="tab-pane" id="pane-folder">
+          <div class="patient-banner">
+            <div class="between">
+              <div>
+                <div class="patient-name" id="pfName">12床 李四</div>
+                <div class="patient-meta" id="pfMeta">住院号：2026120901 · 诊断：心肌炎</div>
+              </div>
+              <div class="row">
+                <button class="btn-sm ghost" id="btnEditPatient">编辑</button>
+                <button class="btn-sm ghost" id="btnSwitchPatient">切换</button>
+                <button class="btn-sm" id="btnNewPatient">+ 新建</button>
+              </div>
+            </div>
+            <div class="row" style="margin-top:8px;">
+              <button class="btn-sm ghost" style="flex:1;color:#DC2626;" id="btnDischargeToggle">🚪 办理出院</button>
+              <button class="btn-sm ghost" style="flex:1;color:#2563EB;" id="btnViewDischarged">📦 查看已出院/召回</button>
+            </div>
+            <div class="sync-alert">
+              <div class="sync-alert-text">
+                <b>病历上下文自动串联已开启</b><br />
+                生成首次病程/日常病程/出院记录时，自动引用本患者最新入院记录与近期病程
+              </div>
+              <button class="btn-blue-pill" id="btnOneClickSync">一键更新</button>
+            </div>
+          </div>
+
+          <div class="folder-seg">
+            <div class="folder-seg-btn active" data-fview="timeline">📅 病历日程</div>
+            <div class="folder-seg-btn" data-fview="docs">📄 全部文书</div>
+          </div>
+
+          <div class="muted" id="pfStats" style="padding:0 4px;">病历历程 · 3 个日期 / 共 3 份文书</div>
+          <div id="pfTimelineList" style="display:flex;flex-direction:column;gap:4px;"></div>
+          <div id="pfAllDocsList" class="hidden" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="folder-bottom-actions hidden" id="folderBottomBar">
+          <button class="btn-purple" id="btnDailyCourse">⚡ 当日病程</button>
+          <button class="btn-green-solid" id="btnWriteNewDoc">+ 写新病历</button>
+        </div>
+
+        <!-- ============ TAB 2: 药品库 ============ -->
+        <div class="tab-pane" id="pane-drug">
+          <div class="card" style="padding:10px;">
+            <input type="text" id="drugSearch" placeholder="离线搜索 19,900 种药品（中文名 / 拼音 / 适应证）..." />
+            <div class="muted" style="margin-top:6px;">真机 APK 内置全部 19,900 种离线说明书（断网可用）</div>
+          </div>
+          <div id="drugList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <!-- ============ TAB 3: 设置（蓝牙设备 + 自定义模板 + 临床速查 + AI/OCR 配置） ============ -->
+        <div class="tab-pane" id="pane-settings">
+          <!-- 1. 蓝牙打字机设备管理 -->
+          <div class="card">
+            <div class="between" style="margin-bottom:8px;">
+              <span class="sec-title">⌨️ 蓝牙打字机设备（ESP32-S3）</span>
+              <button class="btn-sm green" id="btnSetConn">连接设备</button>
+            </div>
+            <div class="muted" id="setBleSub">未连接 · 点击右上角搜索 BLE-Typer-S3</div>
+            <div class="row" style="margin-top:10px;">
+              <span class="muted">打字速度：</span>
+              <span class="pill pill-gray spd-opt" data-spd="1">极速</span>
+              <span class="pill pill-blue spd-opt" data-spd="2">标准</span>
+              <span class="pill pill-gray spd-opt" data-spd="3">稳妥</span>
+            </div>
+            <div class="row" style="margin-top:10px;">
+              <input type="text" id="setLcdName" value="DEEPSEEK" maxlength="12" style="flex:1;" placeholder="屏幕英文/数字名字" />
+              <button class="btn-sm" id="btnSetLcdName">改屏幕名</button>
+            </div>
+          </div>
+
+          <!-- 2. 自定义病历模板 & 内置范文/病种 -->
+          <div class="card">
+            <div class="between" style="margin-bottom:8px;">
+              <span class="sec-title">📝 自定义病历模板（供 AI 按格式生成）</span>
+              <button class="btn-sm" id="btnAddTemplate">+ 新建模板</button>
+            </div>
+            <div id="tplList" style="display:flex;flex-direction:column;gap:6px;"></div>
+            <div class="row" style="margin-top:10px;border-top:1px solid #EEF2F6;padding-top:10px;">
+              <button class="btn-sm ghost" style="flex:1;" id="btnBrowseFanwen">📚 浏览内置范文</button>
+              <button class="btn-sm ghost" style="flex:1;" id="btnBrowseDisease">🩺 1,113 病种速查</button>
+            </div>
+          </div>
+
+          <!-- 3. AI 与 OCR 接口配置 -->
+          <div class="card">
+            <div class="between" style="margin-bottom:8px;">
+              <span class="sec-title">🤖 AI 病历与视觉 OCR 接口设置</span>
+              <span class="link" id="btnOpenKeyPortal">🌐 获取 Key ↗</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:7px;">
+              <select id="cfgProvider">
+                <option value="zhipu">智谱 BigModel（免费首选 · glm-4-flash + 4v OCR）</option>
+                <option value="doubao">火山引擎 · 豆包（每模型 50 万免费额度）</option>
+                <option value="qwen">阿里云百炼 · 通义千问（新人 100 万免费）</option>
+                <option value="deepseek">DeepSeek 官方（高性价比病历书写）</option>
+                <option value="custom">自定义 OpenAI 兼容接口</option>
+              </select>
+              <div id="cfgProviderHint" style="font-size:11.5px;color:#1D4ED8;background:#EFF6FF;padding:7px 9px;border-radius:8px;line-height:1.45;">
+                文本 + 视觉 OCR 双免费，一把 Key 全包！入口：open.bigmodel.cn
+              </div>
+              <input type="text" id="cfgBaseUrl" value="https://open.bigmodel.cn/api/paas/v4" placeholder="API Base URL" />
+              <div class="row">
+                <input type="text" id="cfgTextModel" value="glm-4-flash" placeholder="病历文本模型" style="flex:1;" />
+                <input type="text" id="cfgVisionModel" value="glm-4v-flash" placeholder="拍单 OCR 视觉模型" style="flex:1;" />
+              </div>
+              <div class="row">
+                <input type="password" id="cfgApiKey" placeholder="粘贴你的 API Key（仅存本机）" style="flex:1;" />
+                <button class="btn-sm ghost" id="btnPasteKey">粘贴</button>
+              </div>
+              <button class="btn-sm" id="btnSaveAiCfg">保存接口配置</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom 4-Tab Bar -->
+        <div class="bottom-nav">
+          <div class="nav-item active" data-tab="work"><span class="ico">🏠</span><span>工作台</span></div>
+          <div class="nav-item" data-tab="folder"><span class="ico">📁</span><span>病历夹</span></div>
+          <div class="nav-item" data-tab="drug"><span class="ico">💊</span><span>药品库</span></div>
+          <div class="nav-item" data-tab="settings"><span class="ico">⚙️</span><span>设置</span></div>
+        </div>
+
+        <!-- Modal Sheet -->
+        <div class="modal-mask" id="modalMask">
+          <div class="modal-sheet">
+            <div class="modal-head">
+              <span class="sec-title" id="modalTitle">详情</span>
+              <span class="link danger" id="modalClose">关闭</span>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+            <div class="modal-foot" id="modalFoot"></div>
+          </div>
+        </div>
+
+        <!-- Secondary Screen: Patient Selector (Inpatient / Discharged + Recall) -->
+        <div class="modal-mask" id="patientSheetMask">
+          <div class="modal-sheet" style="height:88%;">
+            <div class="modal-head">
+              <span class="sec-title">👥 管床患者管理（在院 <span id="psInCnt">0</span> · 出院 <span id="psOutCnt">0</span>）</span>
+              <span class="link danger" id="psClose">返回</span>
+            </div>
+            <div style="padding:8px 14px 4px;display:flex;flex-direction:column;gap:8px;">
+              <div class="folder-seg">
+                <div class="folder-seg-btn active" id="psTabIn">🏥 在院管床</div>
+                <div class="folder-seg-btn" id="psTabOut">📦 已出院（可召回）</div>
+              </div>
+              <input type="text" id="psSearch" placeholder="搜索床号 / 姓名 / 诊断..." />
+            </div>
+            <div class="modal-body" id="psList" style="white-space:normal;display:flex;flex-direction:column;gap:8px;"></div>
+            <div class="modal-foot">
+              <button class="btn-sm green" style="flex:1;padding:10px;" id="psAddBtn">+ 新建管床病人</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Secondary Screen: Create Custom Template (with AI & OCR Assist) -->
+        <div class="modal-mask" id="tplCreateMask">
+          <div class="modal-sheet" style="height:88%;">
+            <div class="modal-head">
+              <span class="sec-title">📝 新建自定义病历模板</span>
+              <span class="link danger" id="tcClose">取消</span>
+            </div>
+            <div class="modal-body" style="white-space:normal;display:flex;flex-direction:column;gap:10px;">
+              <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:12px;padding:10px;">
+                <div class="between" style="margin-bottom:6px;">
+                  <span style="font-size:12.5px;font-weight:700;color:#1D4ED8;">✨ AI 识别辅助提取模板</span>
+                  <span class="link" id="tcOcrPhoto">📷 拍照/选图识别</span>
+                </div>
+                <textarea id="tcSourceText" style="min-height:68px;background:#FFFFFF;" placeholder="粘贴一份你们科室的旧病历或空白表文字，或点右上角拍照识别，AI 将自动去除患者隐私并提取标准段落标题..."></textarea>
+                <button class="btn-sm" style="width:100%;margin-top:6px;" id="tcExtractBtn">✨ AI 自动提取模板结构</button>
+              </div>
+              <div>
+                <div class="sec-title" style="margin-bottom:4px;">模板名称</div>
+                <input type="text" id="tcName" placeholder="如：心内科首次病程 / 手术记录 / 会诊记录" />
+              </div>
+              <div>
+                <div class="sec-title" style="margin-bottom:4px;">模板段落结构（每行一个标题，可手动修改）</div>
+                <textarea id="tcFormat" style="min-height:110px;" placeholder="【主诉】&#10;【现病史】&#10;【专科查体】&#10;【初步诊断】&#10;【诊疗计划】"></textarea>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn-sm green" style="flex:1;padding:10px;" id="tcSaveBtn">保存并设为当前模板</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: 0.96" LCD Live Simulator -->
+    <div class="side-panel">
+      <div class="dongle-card">
+        <h2>ESP32-S3 0.96 寸纯黑屏实时联动（2x 放大）</h2>
+        <div class="lcd-bezel">
+          <div class="lcd-screen">
+            <div class="lcd-top">
+              <div class="lcd-ble" id="lcdBle"><span class="lcd-ble-dot"></span><span id="lcdBleText">BLE:WAIT</span></div>
+              <div class="lcd-usb">USB:OK</div>
+            </div>
+            <div class="lcd-main">
+              <img class="lcd-maid" src="../assets/maid_typing_black_preview.png" alt="DeepSeek Maid" />
+              <div class="lcd-right">
+                <div class="lcd-name" id="lcdName">DEEPSEEK</div>
+                <div class="lcd-status" id="lcdStatus">WAIT BLE</div>
+                <div class="lcd-sub" id="lcdSub">SCAN PHONE</div>
+                <div class="lcd-bar" id="lcdBar"><div class="lcd-bar-fill" id="lcdBarFill"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="note-box">
+        <b>新版亮点（完全对照你的参考图）：</b><br />
+        • <b>工作台</b>：语音口述 + 拍检验单 OCR（数值检验单/图文报告/外院病历）+ 要点成文/润色纠错/模板填空 + 底部一键蓝牙发送。<br />
+        • <b>病历夹</b>：按管床病人管理，提供「📅 病历日程」时间轴与「📄 全部文书」，支持「⚡ 当日病程」与「+ 写新病历」一键归档。<br />
+        • <b>自定义模板</b>：合并在「⚙️ 设置」中，支持新建任意科室专属模板，AI 生成时严格按你选中的模板段落输出。<br />
+        • <b>蓝牙设备</b>：合并在「⚙️ 设置」中，工作台顶部/底部胶囊均可一键直达连接。
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="preview_data.js"></script>
+  <script>
+    const D = window.PREVIEW_DATA || { fanwen: {}, diseases: [], drugs: [] };
+    const $ = (id) => document.getElementById(id);
+
+    // State
+    let bleConnected = false, typing = false, timer = null, speedLevel = 2;
+    let ocrType = '数值检验单', genMode = '要点成文';
+    let voiceSnippets = ['患者3天前受凉后出现胸闷心悸，活动后气短，无明显胸痛放射。'];
+    let ocrSnippets = [
+      '【数值检验单】肌钙蛋白I 0.48 ng/mL ↑，CK-MB 36 U/L ↑，BNP 420 pg/mL ↑',
+      '【图文检查报告】心电图：窦性心动过速，V2-V4导联ST段轻度压低。'
+    ];
+
+    let templates = [
+      { name: '入院记录', format: '【主诉】\n【现病史】\n【既往史】\n【体格检查】\n【辅助检查】\n【初步诊断】\n【诊疗计划】' },
+      { name: '首次病程记录', format: '【病例特点】\n【拟诊讨论与诊断依据】\n【鉴别诊断】\n【诊疗计划】' },
+      { name: '日常病程记录', format: '【今日查房情况】\n【辅助检查回报】\n【诊疗调整意见】' },
+      { name: '出院记录', format: '【入院情况】\n【诊疗经过】\n【出院情况】\n【出院诊断】\n【出院医嘱】' }
+    ];
+    let activeTplIdx = 0;
+
+    let patients = [
+      {
+        id: 'p1', bed: '12床', name: '李四', sex: '男', age: '38岁', admNo: '2026120901', diag: '心肌炎', discharged: false, dischargeDate: '',
+        docs: [
+          { id: 'd1', date: '12月11日 周五', type: '首次病程记录', time: '14:20', text: '【病例特点】青年男性，急性起病，受凉后胸闷心悸3天，肌钙蛋白I升高...\n【拟诊讨论】考虑急性病毒性心肌炎。' },
+          { id: 'd2', date: '12月10日 周四', type: '入院记录', time: '10:15', text: '【主诉】胸闷伴心悸3天\n【现病史】患者3天前受凉后出现胸闷心悸...\n【初步诊断】急性心肌炎' },
+          { id: 'd3', date: '12月9日 周三', type: '急诊留观记录', time: '22:05', text: '急诊查心电图提示窦速，心肌酶升高，收入心内科。' }
+        ]
+      },
+      {
+        id: 'p2', bed: '05床', name: '王五', sex: '男', age: '62岁', admNo: '2026121203', diag: '冠心病 不稳定型心绞痛', discharged: false, dischargeDate: '',
+        docs: [
+          { id: 'd4', date: '12月12日 周六', type: '入院记录', time: '09:40', text: '【主诉】反复胸闷胸痛3年，加重3天\n【初步诊断】冠心病 不稳定型心绞痛' }
+        ]
+      },
+      {
+        id: 'p3', bed: '08床', name: '陈明', sex: '女', age: '54岁', admNo: '2026112809', diag: '社区获得性肺炎', discharged: true, dischargeDate: '2026-12-08',
+        docs: [
+          { id: 'd5', date: '12月8日 周二', type: '出院记录', time: '11:00', text: '【出院情况】咳嗽咳痰明显好转，体温正常，准予出院。\n【出院诊断】社区获得性肺炎' }
+        ]
+      }
+    ];
+    let activePatientIdx = 0;
+    let editingDocId = null;
+    let psShowDischarged = false;
+
+    function toast(msg) {
+      const t = $('toast'); t.textContent = msg; t.classList.add('show');
+      clearTimeout(t._tid); t._tid = setTimeout(() => t.classList.remove('show'), 1800);
+    }
+
+    function openModal(title, bodyText, buttons) {
+      $('modalTitle').textContent = title;
+      $('modalBody').textContent = bodyText;
+      $('modalFoot').innerHTML = '';
+      (buttons || []).forEach(b => {
+        const el = document.createElement('button');
+        el.className = b.cls; el.style.flex = '1'; el.textContent = b.text; el.onclick = b.fn;
+        $('modalFoot').appendChild(el);
+      });
+      $('modalMask').classList.add('show');
+    }
+    function closeModal() { $('modalMask').classList.remove('show'); }
+    $('modalClose').onclick = closeModal;
+    $('modalMask').onclick = (e) => { if (e.target === $('modalMask')) closeModal(); };
+
+    // Navigation
+    function switchTab(tab) {
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.tab === tab));
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
+      $('stickySendBar').classList.toggle('hidden', tab !== 'work');
+      $('folderBottomBar').classList.toggle('hidden', tab !== 'folder');
+      const p = patients[activePatientIdx];
+      const map = {
+        work: '病历打字通',
+        folder: `${p.bed} ${p.name} · 病历夹`,
+        drug: '离线药品说明书库',
+        settings: '设置 · 模板与蓝牙设备'
+      };
+      $('topTitle').textContent = map[tab];
+    }
+    document.querySelectorAll('.nav-item').forEach(n => n.onclick = () => switchTab(n.dataset.tab));
+    $('btnTopSettings').onclick = () => switchTab('settings');
+
+    // Sync Workspace pills & BLE state
+    function syncAll() {
+      const p = patients[activePatientIdx];
+      const tpl = templates[activeTplIdx];
+      $('workPatientPill').textContent = `👤 ${p.bed} ${p.name}`;
+      $('workTplPill').textContent = `📄 文书：${tpl.name} ▾`;
+      $('btnAiGenerate').textContent = `✨ AI ${genMode}《${tpl.name}》`;
+      $('voiceCountPill').textContent = `🎙️ 口述 ${voiceSnippets.length} ▾`;
+      $('ocrCountPill').textContent = `🧪 检验检查 ${ocrSnippets.length} ▾`;
+
+      const bytes = new TextEncoder().encode($('workBody').value).length;
+      $('sendByteCount').textContent = `${bytes} / 32768 B`;
+      const spdNames = { 1: '极速', 2: '标准', 3: '稳妥' };
+      $('sendMetaLeft').textContent = `⌨️ 模式：GBK 中文 · ${spdNames[speedLevel]}速度`;
+
+      $('workBlePill').textContent = bleConnected ? '● BLE-Typer-S3 已连接' : '● 设备未连接 · 去绑定';
+      $('workBlePill').className = 'pill ' + (bleConnected ? 'pill-green' : 'pill-red');
+      $('btnSetConn').textContent = bleConnected ? '断开设备' : '连接设备';
+      $('btnSetConn').className = 'btn-sm ' + (bleConnected ? 'ghost' : 'green');
+      $('setBleSub').textContent = bleConnected ? '已连接 BLE-Typer-S3 · 单包容量 180B · USB键盘就绪' : '未连接 · 点击右上角搜索 BLE-Typer-S3';
+
+      if (typing) {
+        $('btnBigSend').textContent = '⏹ 正在打字中 · 点击紧急停止';
+        $('btnBigSend').className = 'btn-ble-big stop';
+      } else if (!bleConnected) {
+        $('btnBigSend').textContent = '➤ 设备未连接 · 去绑定';
+        $('btnBigSend').className = 'btn-ble-big disconnected';
+      } else {
+        $('btnBigSend').textContent = '➤ 一键蓝牙发送到电脑打字';
+        $('btnBigSend').className = 'btn-ble-big';
+      }
+
+      $('lcdBle').className = 'lcd-ble' + (bleConnected ? ' on' : '');
+      $('lcdBleText').textContent = bleConnected ? 'BLE:ON' : 'BLE:WAIT';
+      if (!typing) {
+        $('lcdStatus').textContent = bleConnected ? 'READY' : 'WAIT BLE';
+        $('lcdStatus').style.color = bleConnected ? '#38e06e' : '#ffd240';
+        $('lcdSub').textContent = bleConnected ? 'CONNECTED' : 'SCAN PHONE';
+        $('lcdBar').classList.remove('show');
+      }
+    }
+
+    // Workspace interactions
+    $('workBlePill').onclick = () => switchTab('settings');
+    $('workPatientPill').onclick = () => openPatientSelector();
+    $('workTplPill').onclick = () => {
+      activeTplIdx = (activeTplIdx + 1) % templates.length;
+      toast('已切换模板：' + templates[activeTplIdx].name);
+      syncAll();
+    };
+    $('btnVoice').onclick = () => {
+      const sample = '补充口述：今晨查房诉胸闷较前缓解，夜间可平卧，双肺未闻及干湿啰音，心率78次/分律齐。';
+      voiceSnippets.push(sample);
+      toast('🎙️ 语音识别完成，已加入口述素材 #' + voiceSnippets.length);
+      syncAll();
+    };
+    $('btnOcr').onclick = () => {
+      const sample = `【${ocrType} OCR】WBC 6.8×10⁹/L，CRP 12.4 mg/L ↑，ALT 28 U/L，肌酐 74 μmol/L。`;
+      ocrSnippets.push(sample);
+      toast(`📷 ${ocrType}识别成功，已加入检验素材 #` + ocrSnippets.length);
+      syncAll();
+    };
+    $('ocrTypeBar').querySelectorAll('.ocr-chip').forEach(c => {
+      c.onclick = () => {
+        $('ocrTypeBar').querySelectorAll('.ocr-chip').forEach(x => x.classList.remove('active'));
+        c.classList.add('active'); ocrType = c.dataset.ocr;
+      };
+    });
+    $('genModeBar').querySelectorAll('.seg-item').forEach(s => {
+      s.onclick = () => {
+        $('genModeBar').querySelectorAll('.seg-item').forEach(x => { x.classList.remove('active'); x.textContent = x.dataset.mode; });
+        s.classList.add('active'); s.textContent = '✓ ' + s.dataset.mode; genMode = s.dataset.mode;
+        syncAll();
+      };
+    });
+    $('voiceCountPill').onclick = () => {
+      openModal('已采集语音口述 (' + voiceSnippets.length + ')', voiceSnippets.map((s, i) => `${i+1}. ${s}`).join('\n\n') || '暂无口述记录', [
+        { text: '清空口述', cls: 'btn-sm ghost', fn: () => { voiceSnippets = []; syncAll(); closeModal(); } }
+      ]);
+    };
+    $('ocrCountPill').onclick = () => {
+      openModal('已识别检验检查 (' + ocrSnippets.length + ')', ocrSnippets.map((s, i) => `${i+1}. ${s}`).join('\n\n') || '暂无检验记录', [
+        { text: '清空检验', cls: 'btn-sm ghost', fn: () => { ocrSnippets = []; syncAll(); closeModal(); } }
+      ]);
+    };
+    $('btnDeid').onclick = () => {
+      $('workNotes').value = $('workNotes').value
+        .replace(/\b1[3-9]\d{9}\b/g, '[手机号已脱敏]')
+        .replace(/\b\d{17}[\dXx]\b/g, '[身份证已脱敏]')
+        .replace(/(患者|姓名[:：]?)([\u4e00-\u9fa5]{2,4})(?=[，,。\s男女人])/g, '$1XXX');
+      toast('🛡️ 本地隐私脱敏完成');
+    };
+    $('btnAiGenerate').onclick = () => {
+      const tpl = templates[activeTplIdx];
+      const p = patients[activePatientIdx];
+      const demo = `【${tpl.name} · ${p.bed} ${p.name}】\n` + tpl.format.split('\n').map(h => {
+        if (h.includes('主诉')) return h + ' 胸闷伴心悸3天';
+        if (h.includes('现病史')) return h + ' ' + (voiceSnippets[0] || '受凉后出现胸闷心悸，活动后加重。');
+        if (h.includes('辅助检查') || h.includes('检查')) return h + ' ' + (ocrSnippets.join('；') || '待完善');
+        if (h.includes('诊断')) return h + ' ' + p.diag;
+        return h + ' 结合患者病史及检查结果，予规范内科对症支持治疗，密切监测生命体征。';
+      }).join('\n');
+      $('workBody').value = '';
+      $('btnAiGenerate').disabled = true;
+      let i = 0;
+      const iv = setInterval(() => {
+        i += 10;
+        $('workBody').value = demo.slice(0, i);
+        syncAll();
+        if (i >= demo.length) {
+          clearInterval(iv);
+          $('btnAiGenerate').disabled = false;
+          toast(`✨ 已按《${tpl.name}》格式生成完毕`);
+        }
+      }, 28);
+    };
+    $('workBody').oninput = syncAll;
+    $('btnClearBody').onclick = () => { $('workBody').value = ''; editingDocId = null; $('editingBadge').textContent = ''; syncAll(); };
+    $('btnQuickExam').onclick = () => {
+      const normalExam = '【体格检查】T 36.5℃，P 76次/分，R 18次/分，BP 122/76mmHg。神志清楚，精神可，呼吸平稳，双肺呼吸音清，未闻及干湿性啰音。心率76次/分，律齐，各瓣膜听诊区未闻及病理性杂音。腹软，无压痛及反跳痛，肝脾肋下未触及，双下肢无水肿。';
+      $('workBody').value = ($('workBody').value ? $('workBody').value + '\n' : '') + normalExam;
+      syncAll();
+      toast('➕ 已插入常规阴性体格检查');
+    };
+    $('btnSplitSend').onclick = () => {
+      const txt = $('workBody').value.trim();
+      if (!txt) return toast('病历正文为空，无法分段');
+      const parts = txt.split(/(?=【[^】]+】)/).map(s => s.trim()).filter(Boolean);
+      const html = parts.map((seg, i) => {
+        const title = (seg.match(/^【[^】]+】/) || [`段落 ${i+1}`])[0];
+        const body = seg.replace(/^【[^】]+】\s*/, '');
+        return `<div class="list-item" style="margin-bottom:8px;">
+          <div class="between">
+            <span class="sec-title">${title}</span>
+            <button class="btn-sm green" onclick="sendSingleSection(${i})">➤ 敲入本段</button>
+          </div>
+          <div class="muted" style="margin-top:4px;white-space:pre-wrap;">${body.slice(0, 90)}${body.length > 90 ? '...' : ''}</div>
+        </div>`;
+      }).join('');
+      window._splitSections = parts;
+      $('modalTitle').textContent = `📄 分段发送至医院 HIS（共 ${parts.length} 段）`;
+      $('modalBody').innerHTML = html;
+      $('modalFoot').innerHTML = '';
+      $('modalMask').classList.add('show');
+    };
+    window.sendSingleSection = (i) => {
+      const seg = (window._splitSections || [])[i];
+      if (!seg) return;
+      closeModal();
+      runSimulatedBleSend(seg.replace(/^【[^】]+】\s*/, ''));
+    };
+    $('btnArchiveDoc').onclick = () => {
+      const txt = $('workBody').value.trim();
+      if (!txt) return toast('病历正文为空，无法归档');
+      const p = patients[activePatientIdx];
+      if (editingDocId) {
+        const existing = p.docs.find(d => d.id === editingDocId);
+        if (existing) {
+          existing.text = txt;
+          existing.time = '23:04(已改)';
+          renderPatientFolder();
+          toast(`✅ 已覆盖更新原记录：${existing.type}`);
+          return;
+        }
+      }
+      const newDoc = { id: 'd_' + Date.now(), date: '12月13日 周日 · 今天', type: templates[activeTplIdx].name, time: '23:04', text: txt };
+      p.docs.unshift(newDoc);
+      editingDocId = newDoc.id;
+      $('editingBadge').textContent = '· 正在编辑已归档文书';
+      renderPatientFolder();
+      toast(`📁 已归档到 ${p.bed} ${p.name} 的病历夹`);
+    };
+    function runSimulatedBleSend(textToType) {
+      if (!bleConnected) { switchTab('settings'); toast('请先在设置中连接 BLE-Typer-S3'); return; }
+      if (/\[待补充\]|待补充|XXX/.test(textToType)) {
+        if (!confirm('检测到正文中仍有「待补充 / XXX」占位符，确定直接发送到电脑吗？')) return;
+      }
+      const startTyping = () => {
+        const total = textToType.length; let done = 0; typing = true;
+        $('lcdBar').classList.add('show'); $('lcdStatus').style.color = '#38e06e';
+        syncAll();
+        timer = setInterval(() => {
+          done = Math.min(total, done + Math.max(1, Math.ceil(total / 20)));
+          const pct = Math.round((done * 100) / total);
+          $('lcdStatus').textContent = `TYPE ${pct}%`; $('lcdSub').textContent = `${done}/${total}`;
+          $('lcdBarFill').style.width = pct + '%';
+          if (done >= total) {
+            clearInterval(timer); typing = false;
+            $('lcdStatus').textContent = 'DONE!'; $('lcdSub').textContent = `${total} CHARS`;
+            toast('✅ 文本已全部输入到电脑！'); syncAll();
+          }
+        }, 85);
+      };
+      if ($('chkDelay3s').checked) {
+        let sec = 3;
+        toast('⏱️ 3 秒后开始打字，请点击电脑输入框...');
+        const cd = setInterval(() => {
+          sec--;
+          if (sec <= 0) { clearInterval(cd); startTyping(); }
+          else toast(`⏱️ ${sec} 秒后开始打字...`);
+        }, 700);
+      } else {
+        startTyping();
+      }
+    }
+    $('btnBigSend').onclick = () => {
+      if (typing) {
+        clearInterval(timer); typing = false;
+        $('lcdStatus').textContent = 'STOPPED'; $('lcdStatus').style.color = '#ff8c30';
+        toast('已停止蓝牙打字'); syncAll(); return;
+      }
+      const txt = $('workBody').value.trim();
+      if (!txt) return toast('请先生成或填写病历正文');
+      runSimulatedBleSend(txt);
+    };
+
+    // ---- TAB 1: Patient Folder ----
+    function renderPatientFolder() {
+      const p = patients[activePatientIdx];
+      $('pfName').textContent = `${p.bed} ${p.name}`;
+      $('pfMeta').textContent = `住院号：${p.admNo} · 诊断：${p.diag}`;
+      const groups = {};
+      groups['12月13日 周日 · 今天'] = [];
+      p.docs.forEach(d => { (groups[d.date] = groups[d.date] || []).push(d); });
+      const dateKeys = Object.keys(groups);
+      $('pfStats').textContent = `病历历程 · ${dateKeys.length} 个日期 / 共 ${p.docs.length} 份文书`;
+
+      $('pfTimelineList').innerHTML = dateKeys.map((dk, idx) => {
+        const list = groups[dk];
+        const dotCls = idx === 0 ? 'today' : (list.length ? 'filled' : '');
+        return `<div class="timeline-row">
+          <div class="tl-dot ${dotCls}"></div>
+          <div class="tl-card ${idx === 1 ? 'highlight' : ''}">
+            <div class="tl-head">
+              <span class="tl-date">${dk}${list.length ? ` (${list.length})` : ''}</span>
+              <button class="btn-add-mini" onclick="startWriteForPatient('日常病程记录')">+ 新建</button>
+            </div>
+            ${list.length ? list.map((doc, di) => `
+              <div class="tl-doc-item" onclick="openDocPreview('${dk}', ${di})">
+                <div class="tl-doc-title">📄 ${doc.type} <span class="muted">· ${doc.time}</span></div>
+                <div class="tl-doc-sub">${doc.text.slice(0, 56)}...</div>
+              </div>`).join('') : '<div class="muted" style="margin-top:6px;">暂无文书 · 点右上「+ 新建」添加</div>'}
+          </div>
+        </div>`;
+      }).join('');
+
+      $('pfAllDocsList').innerHTML = p.docs.map((doc, i) => `
+        <div class="list-item" onclick="openDocByIdx(${i})">
+          <div class="between"><span class="sec-title">📄 ${doc.type}</span><span class="muted">${doc.date} ${doc.time}</span></div>
+          <div class="muted" style="margin-top:4px;">${doc.text.slice(0, 80)}...</div>
+        </div>`).join('');
+    }
+    window.startWriteForPatient = (tplName) => {
+      const idx = templates.findIndex(t => t.name === tplName);
+      if (idx >= 0) activeTplIdx = idx;
+      switchTab('work'); syncAll();
+      toast(`已关联 ${patients[activePatientIdx].bed} ${patients[activePatientIdx].name} · ${tplName}`);
+    };
+    window.openDocPreview = (dk, di) => {
+      const p = patients[activePatientIdx];
+      const doc = p.docs.filter(d => d.date === dk)[di];
+      if (!doc) return;
+      openModal(`${p.bed} ${p.name} · ${doc.type}`, doc.text, [
+        { text: '载入工作台编辑/打字', cls: 'btn-sm green', fn: () => { $('workBody').value = doc.text; closeModal(); switchTab('work'); syncAll(); } }
+      ]);
+    };
+    window.openDocByIdx = (i) => {
+      const p = patients[activePatientIdx]; const doc = p.docs[i];
+      openModal(`${p.bed} ${p.name} · ${doc.type}`, doc.text, [
+        { text: '载入工作台编辑/打字', cls: 'btn-sm green', fn: () => { $('workBody').value = doc.text; closeModal(); switchTab('work'); syncAll(); } }
+      ]);
+    };
+    document.querySelectorAll('.folder-seg-btn').forEach(b => {
+      b.onclick = () => {
+        document.querySelectorAll('.folder-seg-btn').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        $('pfTimelineList').classList.toggle('hidden', b.dataset.fview !== 'timeline');
+        $('pfAllDocsList').classList.toggle('hidden', b.dataset.fview !== 'docs');
+      };
+    });
+    function openPatientSelector(showOut = false) {
+      psShowDischarged = showOut;
+      $('psTabIn').classList.toggle('active', !psShowDischarged);
+      $('psTabOut').classList.toggle('active', psShowDischarged);
+      $('psSearch').value = '';
+      renderPatientSelectorList('');
+      $('patientSheetMask').classList.add('show');
+    }
+    $('psTabIn').onclick = () => { psShowDischarged = false; $('psTabIn').classList.add('active'); $('psTabOut').classList.remove('active'); renderPatientSelectorList($('psSearch').value); };
+    $('psTabOut').onclick = () => { psShowDischarged = true; $('psTabOut').classList.add('active'); $('psTabIn').classList.remove('active'); renderPatientSelectorList($('psSearch').value); };
+    function renderPatientSelectorList(q) {
+      const kw = (q || '').trim().toLowerCase();
+      $('psInCnt').textContent = patients.filter(p => !p.discharged).length;
+      $('psOutCnt').textContent = patients.filter(p => p.discharged).length;
+      const list = patients.map((p, idx) => ({ p, idx })).filter(({ p }) =>
+        p.discharged === psShowDischarged &&
+        (!kw || p.bed.toLowerCase().includes(kw) || p.name.toLowerCase().includes(kw) || p.diag.toLowerCase().includes(kw))
+      );
+      $('psList').innerHTML = list.map(({ p, idx }) => `
+        <div class="list-item" style="${idx === activePatientIdx ? 'border-color:#2563EB;background:#EFF6FF;' : ''}">
+          <div class="between" onclick="choosePatient(${idx})">
+            <span class="sec-title">${idx === activePatientIdx ? '✓ ' : ''}${p.bed} ${p.name} ${p.sex || ''}${p.age ? '·' + p.age : ''}</span>
+            <span class="pill ${idx === activePatientIdx ? 'pill-blue' : 'pill-gray'}">${p.docs.length} 份文书</span>
+          </div>
+          <div class="between" style="margin-top:6px;">
+            <span class="muted" onclick="choosePatient(${idx})">${p.diag}${p.discharged ? ' · 出院 ' + p.dischargeDate : ''}</span>
+            ${p.discharged
+              ? `<button class="btn-sm green" onclick="recallPatient(${idx})">↩️ 一键召回</button>`
+              : `<button class="btn-sm ghost" style="color:#DC2626;" onclick="dischargePatient(${idx})">办理出院</button>`}
+          </div>
+        </div>`).join('') || `<div class="muted" style="text-align:center;padding:24px;">${psShowDischarged ? '暂无已出院患者' : '暂无在院管床患者'}</div>`;
+    }
+    window.dischargePatient = (idx) => {
+      patients[idx].discharged = true;
+      patients[idx].dischargeDate = '2026-12-13';
+      const nextIn = patients.findIndex(p => !p.discharged);
+      if (nextIn >= 0) activePatientIdx = nextIn;
+      renderPatientSelectorList($('psSearch').value);
+      renderPatientFolder(); syncAll();
+      toast('🚪 已办理出院，移入「已出院」列表');
+    };
+    window.recallPatient = (idx) => {
+      patients[idx].discharged = false;
+      patients[idx].dischargeDate = '';
+      activePatientIdx = idx;
+      psShowDischarged = false;
+      $('patientSheetMask').classList.remove('show');
+      renderPatientFolder(); syncAll();
+      toast('↩️ 已召回至在院管床：' + patients[idx].bed + ' ' + patients[idx].name);
+    };
+    window.choosePatient = (idx) => {
+      activePatientIdx = idx;
+      $('patientSheetMask').classList.remove('show');
+      renderPatientFolder(); syncAll();
+      if ($('pane-folder').classList.contains('active')) {
+        $('topTitle').textContent = `${patients[activePatientIdx].bed} ${patients[activePatientIdx].name} · 病历夹`;
+      }
+      toast('已切换患者：' + patients[idx].bed + ' ' + patients[idx].name);
+    };
+    $('psSearch').oninput = () => renderPatientSelectorList($('psSearch').value);
+    $('psClose').onclick = () => $('patientSheetMask').classList.remove('show');
+    $('patientSheetMask').onclick = (e) => { if (e.target === $('patientSheetMask')) $('patientSheetMask').classList.remove('show'); };
+    $('btnSwitchPatient').onclick = () => openPatientSelector(false);
+    $('btnViewDischarged').onclick = () => openPatientSelector(true);
+    $('btnDischargeToggle').onclick = () => {
+      const p = patients[activePatientIdx];
+      if (p.discharged) recallPatient(activePatientIdx);
+      else dischargePatient(activePatientIdx);
+    };
+    $('btnEditPatient').onclick = () => {
+      const p = patients[activePatientIdx];
+      const bed = prompt('修改床号（转床）：', p.bed); if (bed === null) return;
+      const diag = prompt('修改主要诊断：', p.diag); if (diag === null) return;
+      p.bed = bed.trim() || p.bed; p.diag = diag.trim() || p.diag;
+      renderPatientFolder(); syncAll();
+      toast('已更新患者信息');
+    };
+    $('psAddBtn').onclick = () => { $('patientSheetMask').classList.remove('show'); $('btnNewPatient').click(); };
+    $('btnNewPatient').onclick = () => {
+      const bed = prompt('床号（如 18床）：', '18床');
+      if (!bed) return;
+      const name = prompt('姓名（可填脱敏代号）：', '赵六') || '新患者';
+      const diag = prompt('主要诊断：', '社区获得性肺炎') || '待诊';
+      patients.push({ id: 'p' + Date.now(), bed, name, admNo: String(Date.now()).slice(-8), diag, docs: [] });
+      activePatientIdx = patients.length - 1;
+      renderPatientFolder(); syncAll();
+      toast('已新增管床病人：' + bed + ' ' + name);
+    };
+    $('btnOneClickSync').onclick = () => toast('✨ 已同步最新入院记录要点至病程上下文');
+    $('btnDailyCourse').onclick = () => startWriteForPatient('日常病程记录');
+    $('btnWriteNewDoc').onclick = () => startWriteForPatient('入院记录');
+
+    // ---- TAB 2: Offline Drug DB ----
+    function renderDrugs(q = '') {
+      const kw = q.trim().toLowerCase();
+      const list = (D.drugs || []).filter(dr => !kw || dr.n.toLowerCase().includes(kw) || dr.py.toLowerCase().includes(kw) || dr.brief.toLowerCase().includes(kw)).slice(0, 35);
+      $('drugList').innerHTML = list.map((dr, idx) => `
+        <div class="list-item" data-idx="${idx}">
+          <div class="between"><span class="sec-title">${dr.n}</span><span class="pill pill-blue">${dr.t || '药品'}</span></div>
+          <div class="muted" style="margin-top:4px;">${dr.brief || '点击查看完整说明书'}</div>
+        </div>`).join('');
+      $('drugList').querySelectorAll('.list-item').forEach(el => {
+        el.onclick = () => {
+          const dr = list[Number(el.dataset.idx)];
+          const full = Object.entries(dr.s || {}).map(([k, v]) => `【${k}】\n${v}`).join('\n\n') || dr.brief;
+          const dosage = (dr.s && dr.s['用法用量']) ? `${dr.n} 用法用量：${dr.s['用法用量']}` : `${dr.n}：${dr.brief}`;
+          openModal(dr.n, full, [
+            { text: '送入工作台正文', cls: 'btn-sm green', fn: () => { $('workBody').value = ($('workBody').value ? $('workBody').value + '\n' : '') + dosage; closeModal(); switchTab('work'); syncAll(); } }
+          ]);
+        };
+      });
+    }
+    $('drugSearch').oninput = () => renderDrugs($('drugSearch').value);
+
+    // ---- TAB 3: Settings (BLE + Custom Templates + AI/OCR) ----
+    $('btnSetConn').onclick = () => {
+      bleConnected = !bleConnected;
+      toast(bleConnected ? '已连接 BLE-Typer-S3' : '已断开蓝牙连接');
+      syncAll();
+    };
+    document.querySelectorAll('.spd-opt').forEach(el => {
+      el.onclick = () => {
+        speedLevel = Number(el.dataset.spd);
+        document.querySelectorAll('.spd-opt').forEach(x => x.className = 'pill spd-opt ' + (Number(x.dataset.spd) === speedLevel ? 'pill-blue' : 'pill-gray'));
+        syncAll();
+      };
+    });
+    $('setLcdName').oninput = () => {
+      $('setLcdName').value = $('setLcdName').value.replace(/[^a-zA-Z0-9 ._-]/g, '').toUpperCase().slice(0, 12);
+    };
+    $('btnSetLcdName').onclick = () => {
+      const n = $('setLcdName').value.trim() || 'DEEPSEEK';
+      $('lcdName').textContent = n;
+      $('lcdName').className = 'lcd-name' + (n.length > 7 ? ' small' : '');
+      toast('已更新 0.96 寸屏幕名字：' + n);
+    };
+
+    function renderTemplateList() {
+      $('tplList').innerHTML = templates.map((t, i) => `
+        <div class="list-item" style="padding:8px 10px;" onclick="selectTemplate(${i})">
+          <div class="between">
+            <span class="sec-title">${i === activeTplIdx ? '✓ ' : ''}${t.name}</span>
+            <span class="muted">${i === activeTplIdx ? '当前使用' : '点击选用'}</span>
+          </div>
+          <div class="muted" style="margin-top:3px;">${t.format.replace(/\n/g, ' · ')}</div>
+        </div>`).join('');
+    }
+    window.selectTemplate = (i) => { activeTplIdx = i; renderTemplateList(); syncAll(); toast('AI 将按《' + templates[i].name + '》格式生成'); };
+    $('btnAddTemplate').onclick = () => {
+      $('tcSourceText').value = '';
+      $('tcName').value = '';
+      $('tcFormat').value = '';
+      $('tplCreateMask').classList.add('show');
+    };
+    $('tcClose').onclick = () => $('tplCreateMask').classList.remove('show');
+    $('tplCreateMask').onclick = (e) => { if (e.target === $('tplCreateMask')) $('tplCreateMask').classList.remove('show'); };
+    $('tcOcrPhoto').onclick = () => {
+      $('tcSourceText').value = '【拍照 OCR 识别示例】\n手术名称：腹腔镜胆囊切除术\n术前诊断：胆囊结石伴慢性胆囊炎\n术中诊断：同前\n麻醉方式：全身麻醉\n手术经过：常规消毒铺巾，建立气腹...\n术后处理：抗感染、补液对症治疗。';
+      toast('📷 已模拟拍照识别纸质病历表，点下方提取模板');
+    };
+    $('tcExtractBtn').onclick = () => {
+      const raw = $('tcSourceText').value.trim();
+      if (!raw) return toast('请先粘贴范文文字或点右上角拍照识别');
+      const matches = raw.match(/(?:【[^】]{1,16}】|^[\u4e00-\u9fa5]{2,8}(?=[:：]))/gm) || [];
+      const uniq = [...new Set(matches.map(x => x.startsWith('【') ? x : `【${x}】`))];
+      const extracted = uniq.length ? uniq.join('\n') : '【主诉】\n【现病史】\n【查体要点】\n【初步诊断】\n【诊疗计划】';
+      $('tcFormat').value = extracted;
+      if (!$('tcName').value.trim()) $('tcName').value = raw.includes('手术') ? '手术记录模板' : '自定义科室模板';
+      toast(`✨ AI 已自动提取 ${extracted.split('\n').length} 个结构化段落`);
+    };
+    $('tcSaveBtn').onclick = () => {
+      const name = $('tcName').value.trim();
+      const fmt = $('tcFormat').value.trim();
+      if (!name || !fmt) return toast('请填写模板名称和段落结构');
+      templates.push({ name, format: fmt });
+      activeTplIdx = templates.length - 1;
+      $('tplCreateMask').classList.remove('show');
+      renderTemplateList(); syncAll();
+      toast('已保存自定义模板：' + name);
+    };
+    $('btnBrowseFanwen').onclick = () => {
+      const firstCat = Object.keys(D.fanwen)[0];
+      const sample = (D.fanwen[firstCat] || [])[0];
+      if (sample) openModal('内置范文 · ' + sample['病例'], sample.text, [
+        { text: '载入工作台', cls: 'btn-sm green', fn: () => { $('workBody').value = sample.text; closeModal(); switchTab('work'); syncAll(); } }
+      ]);
+    };
+    $('btnBrowseDisease').onclick = () => {
+      const txt = (D.diseases || []).slice(0, 20).map(d => `• ${d.wm} [${d.dep}] → ${d.tcm.map(t => t.name).join('/') || '西医'}`).join('\n');
+      openModal('临床病种辨证速查（示例前 20 条）', txt, []);
+    };
+    const API_PRESETS = {
+      zhipu: {
+        url: 'https://open.bigmodel.cn/api/paas/v4',
+        text: 'glm-4-flash',
+        vision: 'glm-4v-flash',
+        portal: 'https://open.bigmodel.cn/usercenter/apikeys',
+        hint: '文本 + 视觉 OCR 双免费，一把 Key 全包！控制台：open.bigmodel.cn'
+      },
+      doubao: {
+        url: 'https://ark.cn-beijing.volces.com/api/v3',
+        text: 'doubao-seed-1-6-lite',
+        vision: 'doubao-seed-1-6-vision',
+        portal: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+        hint: '火山方舟每款模型送 50 万免费 Token；模型栏可填官方模型 ID 或你的接入点 ep-xxx。'
+      },
+      qwen: {
+        url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        text: 'qwen-plus',
+        vision: 'qwen-vl-plus',
+        portal: 'https://bailian.console.aliyun.com/?apiKey=1',
+        hint: '阿里云百炼新人送 100 万 Token 免费额度，一把 Key 同时支持文本与 Qwen-VL 识图。'
+      },
+      deepseek: {
+        url: 'https://api.deepseek.com/v1',
+        text: 'deepseek-chat',
+        vision: 'deepseek-chat',
+        portal: 'https://platform.deepseek.com/api_keys',
+        hint: 'DeepSeek 病历推理质量极高，按量极低价（夜间闲时半价）。'
+      },
+      custom: {
+        url: '',
+        text: '',
+        vision: '',
+        portal: '',
+        hint: '支持任意 OpenAI 兼容接口（如硅基流动、OneAPI、本地 Ollama 等）。'
+      }
+    };
+    $('cfgProvider').onchange = () => {
+      const p = API_PRESETS[$('cfgProvider').value];
+      if (!p) return;
+      if (p.url) $('cfgBaseUrl').value = p.url;
+      if (p.text) $('cfgTextModel').value = p.text;
+      if (p.vision) $('cfgVisionModel').value = p.vision;
+      $('cfgProviderHint').textContent = p.hint;
+    };
+    $('btnOpenKeyPortal').onclick = () => {
+      const p = API_PRESETS[$('cfgProvider').value];
+      if (p && p.portal) window.open(p.portal, '_blank');
+      else toast('自定义接口请前往对应服务商控制台获取 Key');
+    };
+    $('btnPasteKey').onclick = async () => {
+      try { $('cfgApiKey').value = (await navigator.clipboard.readText()).trim(); toast('已粘贴 API Key'); }
+      catch { toast('请手动粘贴 API Key'); }
+    };
+    $('btnSaveAiCfg').onclick = () => toast('AI 病历与视觉 OCR 配置已保存（' + $('cfgTextModel').value + '）');
+
+    renderPatientFolder();
+    renderDrugs('');
+    renderTemplateList();
+    syncAll();
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Android SDK & build outputs
+ble-hid-typer/.android-sdk/
+ble-hid-typer/android-app/build/
+ble-hid-typer/android-app/debug.keystore
+ble-hid-typer/*.apk
+ble-hid-typer/*.apk.idsig
+
+# Firmware build cache
+ble-hid-typer/firmware/.pio/
+
+# Keys, packages & compiled artifacts
+*.keystore
+*.jks
+*.apk
+*.idsig
+*.class
+*.log
+
+# Python & OS metadata
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
