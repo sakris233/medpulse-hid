@@ -34,11 +34,18 @@ public final class AllTests {
         run("ApiProviderPreset order, DeepSeek official, and lookup", AllTests::testApiProviderPresetContracts);
         run("TextRedactor preserves clinical identity and toggles masking", AllTests::testTextRedactorContracts);
         run("ThemePalette tokens, accents, and ARGB parsing", AllTests::testThemePaletteContracts);
+        int wave0Count = passed + failed;
+
         Wave1ATests.registerAll(AllTests::run);
+        int wave1ACount = (passed + failed) - wave0Count;
+
+        Wave1BTests.registerAll(AllTests::run);
+        int wave1BCount = (passed + failed) - wave0Count - wave1ACount;
 
         int total = passed + failed;
         System.out.println("========================================");
-        System.out.println("Summary: Total=" + total + ", Passed=" + passed + ", Failed=" + failed);
+        System.out.println("Summary: Total=" + total + ", Passed=" + passed + ", Failed=" + failed
+                + " (Wave0=" + wave0Count + ", Wave1A=" + wave1ACount + ", Wave1B=" + wave1BCount + ")");
         System.out.println("========================================");
         System.exit(failed > 0 ? 1 : 0);
     }

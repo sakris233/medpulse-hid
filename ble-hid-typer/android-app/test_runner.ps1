@@ -10,7 +10,8 @@ $testsDir = "$appDir\tests"
 # Pure Java directories with zero android.* dependencies (easy to extend in future waves)
 $pureJavaDirs = @(
     "$appDir\src\com\bletyper\app\model",
-    "$appDir\src\com\bletyper\app\ai"
+    "$appDir\src\com\bletyper\app\ai",
+    "$appDir\src\com\bletyper\app\store"
 )
 
 # Individual pure Java files inside mixed packages (strictly zero android.* imports)
@@ -57,7 +58,7 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "[2/2] Running pure Java unit tests..."
+Write-Host "[2/2] Running pure Java unit tests (Wave 0 + Wave 1A + Wave 1B via AllTests)..."
 & java "-Dfile.encoding=UTF-8" -cp $outDir com.bletyper.app.tests.AllTests
 $testExitCode = $LASTEXITCODE
 $sw.Stop()

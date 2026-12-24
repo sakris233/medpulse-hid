@@ -3,6 +3,8 @@ package com.bletyper.app;
 import android.content.Context;
 import android.content.res.AssetManager;
 
+import com.bletyper.app.store.TemplateCatalogLogic;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -24,14 +26,31 @@ import java.util.zip.GZIPInputStream;
 public class OfflineDataRepo {
 
     public static class TemplateItem {
+        public final String id;
         public final String category;
         public final String title;
+        public final String content;
+        /** Legacy display field retained for MainActivity. */
         public final String text;
 
         public TemplateItem(String category, String title, String text) {
+            this("builtin:" + category + ":" + title, category, title, text);
+        }
+
+        public TemplateItem(String id, String category, String title, String content) {
+            this.id = id;
             this.category = category;
             this.title = title;
-            this.text = text;
+            this.content = content != null ? content : "";
+            this.text = this.content;
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getContent() {
+            return content;
         }
     }
 
@@ -85,6 +104,7 @@ public class OfflineDataRepo {
 
     private final AssetManager assets;
     private final Map<String, List<TemplateItem>> fanwenMap = new LinkedHashMap<>();
+    private final TemplateCatalogLogic templateCatalog = new TemplateCatalogLogic();
     private final List<DiseaseItem> diseases = new ArrayList<>();
     private final List<DrugSummary> drugs = new ArrayList<>();
     private final LinkedHashMap<Integer, JSONObject> shardCache = new LinkedHashMap<>(4, 0.75f, true);
@@ -115,20 +135,14 @@ public class OfflineDataRepo {
     public synchronized void ensureKbLoaded() {
         if (kbLoaded) return;
         try {
-            // 1. Load fanwen.json
-            JSONObject fw = new JSONObject(readAssetText("kb/fanwen.json"));
-            Iterator<String> keys = fw.keys();
-            while (keys.hasNext()) {
-                String cat = keys.next();
-                JSONArray arr = fw.optJSONArray(cat);
-                if (arr == null) continue;
+            // 1. Load every built-in category through the pure Java template catalog.
+            fanwenMap.clear();
+            templateCatalog.loadBuiltInJson(readAssetText("kb/fanwen.json"));
+            for (String cat : templateCatalog.getBuiltInCategories()) {
                 List<TemplateItem> list = new ArrayList<>();
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject obj = arr.optJSONObject(i);
-                    if (obj == null) continue;
-                    String title = obj.optString("病例", cat + " " + (i + 1));
-                    String text = obj.optString("text", "");
-                    list.add(new TemplateItem(cat, title, text));
+                for (TemplateCatalogLogic.BuiltInTemplate item
+                        : templateCatalog.getBuiltInTemplates(cat)) {
+                    list.add(new TemplateItem(item.id, item.category, item.title, item.content));
                 }
                 fanwenMap.put(cat, list);
             }
@@ -204,12 +218,52 @@ public class OfflineDataRepo {
     }
 
     public List<String> getTemplateCategories() {
+        ensureKbLoaded();
         return new ArrayList<>(fanwenMap.keySet());
     }
 
     public List<TemplateItem> getTemplates(String category) {
+        ensureKbLoaded();
         List<TemplateItem> list = fanwenMap.get(category);
         return list != null ? list : new ArrayList<>();
+    }
+
+    /** Returns the zero-based built-in model essay in a category, or null when out of range. */
+    public TemplateItem getTemplate(String category, int index) {
+        ensureKbLoaded();
+        List<TemplateItem> list = fanwenMap.get(category);
+        if (list == null || index < 0 || index >= list.size()) return null;
+        return list.get(index);
+    }
+
+    public TemplateItem getTemplateByCategoryAndIndex(String category, int index) {
+        return getTemplate(category, index);
+    }
+
+    public TemplateItem getTemplateById(String id) {
+        ensureKbLoaded();
+        if (id == null) return null;
+        for (List<TemplateItem> list : fanwenMap.values()) {
+            for (TemplateItem item : list) {
+                if (id.equals(item.id)) return item;
+            }
+        }
+        return null;
+    }
+
+    public List<TemplateItem> getAllTemplates() {
+        ensureKbLoaded();
+        List<TemplateItem> all = new ArrayList<>();
+        for (List<TemplateItem> list : fanwenMap.values()) all.addAll(list);
+        return all;
+    }
+
+    public int getTemplateCategoryCount() {
+        return getTemplateCategories().size();
+    }
+
+    public int getTemplateCount() {
+        return getAllTemplates().size();
     }
 
     public int getDiseaseCount() {

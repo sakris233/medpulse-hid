@@ -12,6 +12,10 @@ public class ClinicalDoc {
     public long createdAtMs;
     public long updatedAtMs;
     public int pendingYellowCount;
+    /** Backward-compatible metadata carried from the original PatientStore document list. */
+    public String date;
+    public String time;
+    public String legacyType;
 
     public ClinicalDoc() {
         this.id = "";
@@ -21,6 +25,9 @@ public class ClinicalDoc {
         this.createdAtMs = 0L;
         this.updatedAtMs = 0L;
         this.pendingYellowCount = 0;
+        this.date = "";
+        this.time = "";
+        this.legacyType = "";
     }
 
     public ClinicalDoc(
@@ -38,6 +45,9 @@ public class ClinicalDoc {
         this.createdAtMs = createdAtMs;
         this.updatedAtMs = updatedAtMs;
         this.pendingYellowCount = Math.max(0, pendingYellowCount);
+        this.date = "";
+        this.time = "";
+        this.legacyType = "";
     }
 
     /**
