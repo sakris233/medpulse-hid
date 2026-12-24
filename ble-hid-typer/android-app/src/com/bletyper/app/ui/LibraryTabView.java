@@ -1,0 +1,666 @@
+package com.bletyper.app.ui;
+
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Typeface;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.bletyper.app.AiMedicalClient;
+import com.bletyper.app.OfflineDataRepo;
+import com.bletyper.app.PatientStore;
+
+import java.util.List;
+
+/**
+ * Tab 3: Clinical Reference Library.
+ * 4 sections: 药品库 (19,900 drugs) / 范文库 (5 categories x 6 essays = 30 all selectable)
+ * / 病种库 (23 depts, 1,113 diseases) / 自定义模板 (full create/edit/delete + AI/photo extract).
+ */
+public final class LibraryTabView {
+
+    public static final int SEC_DRUGS = 0;
+    public static final int SEC_FANWEN = 1;
+    public static final int SEC_DISEASES = 2;
+    public static final int SEC_CUSTOM_TPL = 3;
+
+    private final Context context;
+    private final AppCoordinator coordinator;
+    private final UiTheme theme;
+
+    private final LinearLayout rootView;
+    private LinearLayout segBar;
+    private final TextView[] segTabs = new TextView[4];
+    private final View[] secPanes = new View[4];
+
+    // Drugs
+    private EditText etDrugSearch;
+    private TextView tvDrugStat;
+    private LinearLayout drugListContainer;
+
+    // Built-in Fanwen (30 essays across 5 categories)
+    private LinearLayout fanwenCatRow;
+    private TextView tvFanwenStat;
+    private LinearLayout fanwenListContainer;
+    private String selectedFanwenCategory = "";
+
+    // Diseases
+    private EditText etDiseaseSearch;
+    private TextView tvDiseaseStat;
+    private LinearLayout diseaseListContainer;
+
+    // Custom Templates
+    private LinearLayout customTplContainer;
+
+    private int activeSection = SEC_DRUGS;
+
+    public LibraryTabView(Context context, AppCoordinator coordinator) {
+        this.context = context;
+        this.coordinator = coordinator;
+        this.theme = coordinator.getUiTheme();
+        this.rootView = buildView();
+    }
+
+    public View getView() {
+        return rootView;
+    }
+
+    public void setSection(int sectionIndex) {
+        if (sectionIndex < 0 || sectionIndex >= 4) return;
+        this.activeSection = sectionIndex;
+        updateSectionUi();
+    }
+
+    private LinearLayout buildView() {
+        LinearLayout outer = new LinearLayout(context);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(UiTheme.COLOR_CANVAS);
+        outer.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(8));
+
+        // Segmented Bar
+        segBar = new LinearLayout(context);
+        segBar.setOrientation(LinearLayout.HORIZONTAL);
+        segBar.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
+        segBar.setPadding(theme.dp(3), theme.dp(3), theme.dp(3), theme.dp(3));
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.bottomMargin = theme.dp(12);
+        segBar.setLayoutParams(sLp);
+
+        String[] names = {"药品库", "范文库", "病种库", "自定义模板"};
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            TextView tv = new TextView(context);
+            tv.setText(names[i]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            tv.setPadding(theme.dp(4), theme.dp(8), theme.dp(4), theme.dp(8));
+            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tv.setOnClickListener(v -> setSection(idx));
+            segTabs[i] = tv;
+            segBar.addView(tv);
+        }
+        outer.addView(segBar);
+
+        secPanes[SEC_DRUGS] = buildDrugsPane();
+        secPanes[SEC_FANWEN] = buildFanwenPane();
+        secPanes[SEC_DISEASES] = buildDiseasesPane();
+        secPanes[SEC_CUSTOM_TPL] = buildCustomTemplatesPane();
+
+        for (View pane : secPanes) {
+            outer.addView(pane, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+
+        updateSectionUi();
+        return outer;
+    }
+
+    private void updateSectionUi() {
+        for (int i = 0; i < 4; i++) {
+            boolean act = (i == activeSection);
+            secPanes[i].setVisibility(act ? View.VISIBLE : View.GONE);
+            segTabs[i].setBackground(act ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
+            segTabs[i].setTextColor(act ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
+            segTabs[i].setTypeface(act ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
+    // ==================== Section 0: Drugs ====================
+    private View buildDrugsPane() {
+        LinearLayout pane = new LinearLayout(context);
+        pane.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout searchCard = theme.makeCard();
+        searchCard.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
+        etDrugSearch = theme.makeInput("检索药品名、拼音或适应证", "");
+        ((LinearLayout.LayoutParams) etDrugSearch.getLayoutParams()).topMargin = 0;
+        etDrugSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { renderDrugs(s.toString()); }
+        });
+        searchCard.addView(etDrugSearch);
+
+        tvDrugStat = theme.makeMutedLabel("离线药品索引加载中...");
+        tvDrugStat.setPadding(0, theme.dp(6), 0, 0);
+        theme.applyTabularNums(tvDrugStat);
+        searchCard.addView(tvDrugStat);
+        pane.addView(searchCard);
+
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        drugListContainer = new LinearLayout(context);
+        drugListContainer.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(drugListContainer);
+        pane.addView(sv);
+        return pane;
+    }
+
+    private void renderDrugs(String query) {
+        OfflineDataRepo repo = coordinator.getRepo();
+        int count = repo.getDrugCount();
+        tvDrugStat.setText(count > 0
+                ? ("离线药品库共 " + count + " 种说明书 · 断网可用")
+                : "离线药品索引加载中...");
+        drugListContainer.removeAllViews();
+        if (count == 0) return;
+
+        for (OfflineDataRepo.DrugSummary dr : repo.searchDrugs(query, 35)) {
+            LinearLayout card = theme.makeCard();
+            card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+            LinearLayout head = new LinearLayout(context);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t1 = theme.makeSectionTitle(dr.name);
+            t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(t1);
+
+            if (!dr.type.isEmpty()) {
+                head.addView(theme.makeBadge(dr.type, UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY));
+            }
+            card.addView(head);
+
+            TextView t2 = theme.makeMutedLabel(dr.brief.isEmpty() ? "点击查看完整说明书" : dr.brief);
+            t2.setPadding(0, theme.dp(4), 0, 0);
+            card.addView(t2);
+
+            card.setOnClickListener(v -> new Thread(() -> {
+                OfflineDataRepo.DrugDetail detail = repo.loadDrugDetail(dr);
+                coordinator.runOnUi(() -> showDetailDialog(
+                        detail.name + (detail.type.isEmpty() ? "" : " · " + detail.type),
+                        detail.fullText,
+                        "复制用法", () -> {
+                            ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("drug", detail.dosageText));
+                            coordinator.toast("已复制用法用量");
+                        },
+                        "插入文书正文", () -> {
+                            coordinator.insertTextIntoDocBody(detail.dosageText, true);
+                            coordinator.switchTab(AppCoordinator.TAB_DOC);
+                            coordinator.toast("已插入药品用法用量");
+                        }));
+            }, "LoadDrugDetail").start());
+
+            drugListContainer.addView(card);
+        }
+    }
+
+    // ==================== Section 1: Built-in Fanwen (All 5 x 6 = 30 Essays) ====================
+    private View buildFanwenPane() {
+        LinearLayout pane = new LinearLayout(context);
+        pane.setOrientation(LinearLayout.VERTICAL);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(context);
+        hsv.setHorizontalScrollBarEnabled(false);
+        fanwenCatRow = new LinearLayout(context);
+        fanwenCatRow.setOrientation(LinearLayout.HORIZONTAL);
+        hsv.addView(fanwenCatRow);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hLp.bottomMargin = theme.dp(8);
+        hsv.setLayoutParams(hLp);
+        pane.addView(hsv);
+
+        tvFanwenStat = theme.makeMutedLabel("内置规范范文加载中...");
+        tvFanwenStat.setPadding(theme.dp(2), 0, 0, theme.dp(8));
+        theme.applyTabularNums(tvFanwenStat);
+        pane.addView(tvFanwenStat);
+
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        fanwenListContainer = new LinearLayout(context);
+        fanwenListContainer.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(fanwenListContainer);
+        pane.addView(sv);
+        return pane;
+    }
+
+    private void renderFanwen() {
+        OfflineDataRepo repo = coordinator.getRepo();
+        List<String> cats = repo.getTemplateCategories();
+        fanwenCatRow.removeAllViews();
+        fanwenListContainer.removeAllViews();
+
+        if (cats.isEmpty()) {
+            tvFanwenStat.setText("内置范文加载中...");
+            return;
+        }
+        if (selectedFanwenCategory.isEmpty() || !cats.contains(selectedFanwenCategory)) {
+            selectedFanwenCategory = cats.get(0);
+        }
+
+        for (int i = 0; i < cats.size(); i++) {
+            final String cat = cats.get(i);
+            TextView pill = theme.makeFilterPill(cat, cat.equals(selectedFanwenCategory));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = theme.dp(8);
+            pill.setLayoutParams(lp);
+            pill.setOnClickListener(v -> {
+                selectedFanwenCategory = cat;
+                renderFanwen();
+            });
+            fanwenCatRow.addView(pill);
+        }
+
+        List<OfflineDataRepo.TemplateItem> items = repo.getTemplates(selectedFanwenCategory);
+        tvFanwenStat.setText(selectedFanwenCategory + " · 共 " + items.size() + " 份范文（全库 " + repo.getTemplateCount() + " 份）");
+
+        for (int i = 0; i < items.size(); i++) {
+            final OfflineDataRepo.TemplateItem item = items.get(i);
+            LinearLayout card = theme.makeCard();
+            card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+            LinearLayout head = new LinearLayout(context);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView idxBadge = theme.makeBadge(String.valueOf(i + 1), theme.accentSoftBg(), theme.accentColor());
+            LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ibLp.rightMargin = theme.dp(8);
+            idxBadge.setLayoutParams(ibLp);
+            head.addView(idxBadge);
+
+            TextView tvTitle = theme.makeSectionTitle(item.title);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(tvTitle);
+            card.addView(head);
+
+            String preview = item.content.replace("\n", " ");
+            if (preview.length() > 76) preview = preview.substring(0, 76) + "...";
+            TextView tvPreview = theme.makeMutedLabel(preview);
+            tvPreview.setPadding(0, theme.dp(6), 0, 0);
+            card.addView(tvPreview);
+
+            card.setOnClickListener(v -> showDetailDialog(
+                    item.category + " · " + item.title,
+                    item.content,
+                    "关闭", () -> {},
+                    "套用至文书", () -> {
+                        coordinator.insertTextIntoDocBody(item.content, false);
+                        coordinator.switchTab(AppCoordinator.TAB_DOC);
+                        coordinator.toast("已套用范文：" + item.title);
+                    }));
+            fanwenListContainer.addView(card);
+        }
+    }
+
+    // ==================== Section 2: Diseases (23 Depts / 1,113 Diseases) ====================
+    private View buildDiseasesPane() {
+        LinearLayout pane = new LinearLayout(context);
+        pane.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout searchCard = theme.makeCard();
+        searchCard.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
+        etDiseaseSearch = theme.makeInput("检索西医诊断、中医病名或科室", "");
+        ((LinearLayout.LayoutParams) etDiseaseSearch.getLayoutParams()).topMargin = 0;
+        etDiseaseSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { renderDiseases(s.toString()); }
+        });
+        searchCard.addView(etDiseaseSearch);
+
+        tvDiseaseStat = theme.makeMutedLabel("病种知识库加载中...");
+        tvDiseaseStat.setPadding(0, theme.dp(6), 0, 0);
+        theme.applyTabularNums(tvDiseaseStat);
+        searchCard.addView(tvDiseaseStat);
+        pane.addView(searchCard);
+
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        diseaseListContainer = new LinearLayout(context);
+        diseaseListContainer.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(diseaseListContainer);
+        pane.addView(sv);
+        return pane;
+    }
+
+    private void renderDiseases(String query) {
+        OfflineDataRepo repo = coordinator.getRepo();
+        int count = repo.getDiseaseCount();
+        tvDiseaseStat.setText(count > 0
+                ? ("23 科室 · 共 " + count + " 种中西医病种参考")
+                : "病种知识库加载中...");
+        diseaseListContainer.removeAllViews();
+        if (count == 0) return;
+
+        for (OfflineDataRepo.DiseaseItem d : repo.searchDiseases(query, 40)) {
+            LinearLayout card = theme.makeCard();
+            card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+            LinearLayout head = new LinearLayout(context);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t1 = theme.makeSectionTitle(d.westernName);
+            t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(t1);
+            head.addView(theme.makeBadge(d.department, UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY));
+            card.addView(head);
+
+            TextView t2 = theme.makeMutedLabel(d.tcmSummary);
+            t2.setPadding(0, theme.dp(4), 0, 0);
+            card.addView(t2);
+
+            card.setOnClickListener(v -> showDetailDialog(
+                    d.westernName + " · " + d.department,
+                    d.detailText,
+                    "关闭", () -> {},
+                    "带入文书要点", () -> {
+                        coordinator.insertNoteIntoDocNotes(d.detailText);
+                        coordinator.switchTab(AppCoordinator.TAB_DOC);
+                        coordinator.toast("已带入病种参考要点");
+                    }));
+            diseaseListContainer.addView(card);
+        }
+    }
+
+    // ==================== Section 3: Custom Templates (Full CRUD) ====================
+    private View buildCustomTemplatesPane() {
+        LinearLayout pane = new LinearLayout(context);
+        pane.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout topRow = new LinearLayout(context);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.bottomMargin = theme.dp(10);
+        topRow.setLayoutParams(tLp);
+
+        TextView hint = theme.makeMutedLabel("支持新建、编辑、删除与 AI 拍照提取");
+        hint.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(hint);
+
+        Button btnAdd = theme.makeCompactButton("新建模板", theme.accentColor(), android.graphics.Color.WHITE);
+        btnAdd.setOnClickListener(v -> showTemplateEditorDialog(null));
+        topRow.addView(btnAdd);
+        pane.addView(topRow);
+
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        customTplContainer = new LinearLayout(context);
+        customTplContainer.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(customTplContainer);
+        pane.addView(sv);
+        return pane;
+    }
+
+    private void renderCustomTemplates() {
+        customTplContainer.removeAllViews();
+        List<PatientStore.CustomTemplate> list = coordinator.getStore().templates;
+        PatientStore.CustomTemplate active = coordinator.getActiveTemplate();
+
+        for (PatientStore.CustomTemplate tpl : list) {
+            boolean isActive = active != null && tpl.id.equals(active.id);
+            LinearLayout card = theme.makeCard();
+            card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+            LinearLayout head = new LinearLayout(context);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView t1 = theme.makeSectionTitle(tpl.name);
+            t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(t1);
+
+            head.addView(theme.makeBadge(tpl.department, UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY));
+            if (isActive) {
+                TextView actBadge = theme.makeBadge("当前选用", theme.accentSoftBg(), theme.accentColor());
+                LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                aLp.leftMargin = theme.dp(6);
+                actBadge.setLayoutParams(aLp);
+                head.addView(actBadge);
+            }
+            card.addView(head);
+
+            String contentStr = tpl.content != null && !tpl.content.isEmpty() ? tpl.content : tpl.format;
+            TextView t2 = theme.makeMutedLabel(contentStr.replace("\n", " · "));
+            t2.setPadding(0, theme.dp(6), 0, theme.dp(10));
+            card.addView(t2);
+
+            LinearLayout actions = new LinearLayout(context);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END);
+
+            Button btnUse = theme.makeCompactButton(isActive ? "已选用" : "设为当前",
+                    isActive ? UiTheme.COLOR_SURFACE : theme.accentSoftBg(),
+                    isActive ? UiTheme.COLOR_TEXT_MUTED : theme.accentColor());
+            btnUse.setOnClickListener(v -> {
+                coordinator.setActiveTemplateById(tpl.id);
+                coordinator.refreshAllTabs();
+                coordinator.toast("已选用模板：" + tpl.name);
+            });
+            actions.addView(btnUse);
+
+            Button btnEdit = theme.makeCompactButton("编辑", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+            LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            eLp.leftMargin = theme.dp(8);
+            btnEdit.setLayoutParams(eLp);
+            btnEdit.setOnClickListener(v -> showTemplateEditorDialog(tpl));
+            actions.addView(btnEdit);
+
+            Button btnDel = theme.makeCompactButton("删除", UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dLp.leftMargin = theme.dp(8);
+            btnDel.setLayoutParams(dLp);
+            btnDel.setOnClickListener(v -> new AlertDialog.Builder(context)
+                    .setTitle("删除自定义模板")
+                    .setMessage("确认删除模板「" + tpl.name + "」？删除后无法恢复。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认删除", (d, w) -> {
+                        coordinator.getStore().deleteCustomTemplate(tpl.id);
+                        coordinator.refreshAllTabs();
+                        coordinator.toast("已删除模板：" + tpl.name);
+                    })
+                    .show());
+            actions.addView(btnDel);
+
+            card.addView(actions);
+            customTplContainer.addView(card);
+        }
+    }
+
+    private void showTemplateEditorDialog(PatientStore.CustomTemplate existing) {
+        ScrollView sv = new ScrollView(context);
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
+        sv.addView(box);
+
+        EditText etName = theme.makeInput("模板名称（如 手术记录 / 会诊记录）", existing != null ? existing.name : "");
+        EditText etDept = theme.makeInput("所属科室（如 心内科 / 通用）", existing != null ? existing.department : "通用");
+        String existingContent = existing != null
+                ? (existing.content != null && !existing.content.isEmpty() ? existing.content : existing.format)
+                : "";
+        EditText etContent = theme.makeMultilineInput("模板段落标题（每行一项），如：\n【主诉】\n【现病史】\n【诊疗计划】", existingContent, 6);
+
+        // AI extraction helper (text & HD photo)
+        LinearLayout aiBox = new LinearLayout(context);
+        aiBox.setOrientation(LinearLayout.VERTICAL);
+        aiBox.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
+        aiBox.setPadding(theme.dp(10), theme.dp(10), theme.dp(10), theme.dp(10));
+        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiLp.bottomMargin = theme.dp(8);
+        aiBox.setLayoutParams(aiLp);
+
+        TextView aiLbl = theme.makeSecondaryLabel("辅助提取：粘贴范文或拍照识别段落结构");
+        aiLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        aiBox.addView(aiLbl);
+
+        EditText etSample = theme.makeMultilineInput("粘贴旧病历或空白表单文字（可选）", "", 2);
+        aiBox.addView(etSample);
+
+        LinearLayout aiBtns = new LinearLayout(context);
+        aiBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        abLp.topMargin = theme.dp(8);
+        aiBtns.setLayoutParams(abLp);
+
+        Button btnTextExt = theme.makeCompactButton("文本提取结构", theme.accentSoftBg(), theme.accentColor());
+        LinearLayout.LayoutParams teLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        teLp.rightMargin = theme.dp(8);
+        btnTextExt.setLayoutParams(teLp);
+        btnTextExt.setOnClickListener(v -> {
+            String sample = etSample.getText().toString().trim();
+            if (sample.isEmpty()) {
+                coordinator.toast("请先粘贴示例病历文本");
+                return;
+            }
+            AppCoordinator.ApiConfig api = coordinator.getApiConfig();
+            coordinator.toast("正在提取模板段落...");
+            AiMedicalClient.extractTemplateFromText(api.preset, api.baseUrl, api.chatModel, api.apiKey, sample,
+                    new AiMedicalClient.OcrCallback() {
+                        @Override
+                        public void onSuccess(String extractedText) {
+                            coordinator.runOnUi(() -> {
+                                etContent.setText(extractedText);
+                                coordinator.toast("已提取模板段落，可微调后保存");
+                            });
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            coordinator.runOnUi(() -> coordinator.toast(message));
+                        }
+                    });
+        });
+
+        Button btnPhotoExt = theme.makeCompactButton("拍照/相册提取", UiTheme.COLOR_CARD, UiTheme.COLOR_TEXT_PRIMARY);
+        btnPhotoExt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnPhotoExt.setOnClickListener(v -> {
+            String[] opts = {"高清拍照提取模板", "从相册选图提取"};
+            new AlertDialog.Builder(context)
+                    .setTitle("选择模板图片来源")
+                    .setItems(opts, (d, which) -> {
+                        AppCoordinator.PhotoOcrCallback cb = new AppCoordinator.PhotoOcrCallback() {
+                            @Override
+                            public void onOcrSuccess(String extractedText) {
+                                etContent.setText(extractedText);
+                                coordinator.toast("已从图片提取模板段落");
+                            }
+
+                            @Override
+                            public void onOcrError(String message) {
+                                coordinator.toast(message);
+                            }
+                        };
+                        if (which == 0) coordinator.launchTemplateCameraExtract(cb);
+                        else coordinator.launchTemplateGalleryExtract(cb);
+                    })
+                    .show();
+        });
+
+        aiBtns.addView(btnTextExt);
+        aiBtns.addView(btnPhotoExt);
+        aiBox.addView(aiBtns);
+
+        box.addView(aiBox);
+        box.addView(etName);
+        box.addView(etDept);
+        box.addView(etContent);
+
+        new AlertDialog.Builder(context)
+                .setTitle(existing == null ? "新建自定义模板" : "编辑自定义模板")
+                .setView(sv)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (d, w) -> {
+                    String name = etName.getText().toString().trim();
+                    String dept = etDept.getText().toString().trim();
+                    String content = etContent.getText().toString().trim();
+                    if (name.isEmpty() || content.isEmpty()) {
+                        coordinator.toast("模板名称与内容不能为空");
+                        return;
+                    }
+                    if (dept.isEmpty()) dept = "通用";
+                    try {
+                        if (existing == null) {
+                            PatientStore.CustomTemplate created = coordinator.getStore()
+                                    .createCustomTemplate(name, dept, content);
+                            coordinator.setActiveTemplateById(created.id);
+                            coordinator.toast("已创建并选用模板：" + name);
+                        } else {
+                            coordinator.getStore().updateCustomTemplate(existing.id, name, dept, content);
+                            coordinator.toast("已更新模板：" + name);
+                        }
+                        coordinator.refreshAllTabs();
+                    } catch (IllegalArgumentException e) {
+                        coordinator.toast(e.getMessage());
+                    }
+                })
+                .show();
+    }
+
+    private void showDetailDialog(String title, String body, String negText, Runnable negAct,
+                                  String posText, Runnable posAct) {
+        ScrollView sv = new ScrollView(context);
+        TextView tv = new TextView(context);
+        tv.setText(body);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        tv.setPadding(theme.dp(18), theme.dp(12), theme.dp(18), theme.dp(12));
+        tv.setTextIsSelectable(true);
+        sv.addView(tv);
+        new AlertDialog.Builder(context)
+                .setTitle(title)
+                .setView(sv)
+                .setNegativeButton(negText, (d, w) -> negAct.run())
+                .setPositiveButton(posText, (d, w) -> posAct.run())
+                .show();
+    }
+
+    public void refresh() {
+        updateSectionUi();
+        renderDrugs(etDrugSearch != null ? etDrugSearch.getText().toString() : "");
+        renderFanwen();
+        renderDiseases(etDiseaseSearch != null ? etDiseaseSearch.getText().toString() : "");
+        renderCustomTemplates();
+    }
+}
