@@ -27,6 +27,7 @@ import com.bletyper.app.ble.WorkSessionState;
 import com.bletyper.app.media.PhotoCaptureHelper;
 import com.bletyper.app.model.ApiProviderPreset;
 import com.bletyper.app.model.ThemePalette;
+import com.bletyper.app.model.TypingTextSanitizer;
 import com.bletyper.app.model.YellowMarkEngine;
 import com.bletyper.app.store.ImportMode;
 import com.bletyper.app.store.LocalBackupCodec;
@@ -231,6 +232,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
 
             ImageView iv = UiIcons.makeIconView(this, navGlyphs[i], 20, UiTheme.COLOR_TEXT_MUTED);
             LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(theme.dp(20), theme.dp(20));
+            iLp.gravity = Gravity.CENTER_HORIZONTAL;
             iLp.bottomMargin = theme.dp(3);
             iv.setLayoutParams(iLp);
             navIcons[i] = iv;
@@ -240,6 +242,13 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             tv.setText(labels[i]);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             tv.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+            tv.setSingleLine(true);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.gravity = Gravity.CENTER_HORIZONTAL;
+            tv.setLayoutParams(tLp);
             navLabels[i] = tv;
             item.addView(tv);
 
@@ -455,6 +464,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             return;
         }
         YellowMarkEngine.TypingGuardResult guard = YellowMarkEngine.checkBeforeTyping(text);
+        String sanitizedCleanText = TypingTextSanitizer.sanitizeForTyping(guard.cleanText);
         if (!guard.canSendDirectly) {
             StringBuilder msg = new StringBuilder();
             msg.append("检测到 ").append(guard.pendingCount).append(" 处未确认标黄待核内容：\n\n");
@@ -468,11 +478,11 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
                     .setNegativeButton("返回核对", (d, w) -> docTab.switchToReviewMode())
                     .setPositiveButton("确认并去标记后发送", (d, w) -> {
                         if (onConfirmedCleanTextApplied != null) onConfirmedCleanTextApplied.run();
-                        dispatchWithOptionalCountdown(guard.cleanText);
+                        dispatchWithOptionalCountdown(sanitizedCleanText);
                     })
                     .show();
         } else {
-            dispatchWithOptionalCountdown(guard.cleanText);
+            dispatchWithOptionalCountdown(sanitizedCleanText);
         }
     }
 

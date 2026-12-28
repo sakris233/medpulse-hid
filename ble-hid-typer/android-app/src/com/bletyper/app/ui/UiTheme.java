@@ -46,6 +46,21 @@ public final class UiTheme {
     public static final int COLOR_RED_TEXT = Color.parseColor("#B91C1C");
     public static final int COLOR_RED_SOLID = Color.parseColor("#DC2626");
 
+    // High-recognition flat capture tile palettes (ward bright-light readability, zero gradients)
+    public static final int COLOR_VOICE_BG = Color.parseColor("#E0EDFF");
+    public static final int COLOR_VOICE_BORDER = Color.parseColor("#93C5FD");
+    public static final int COLOR_VOICE_ICON_BG = Color.parseColor("#DBEAFE");
+    public static final int COLOR_VOICE_ICON = Color.parseColor("#1D4ED8");
+    public static final int COLOR_VOICE_TITLE = Color.parseColor("#1E3A8A");
+    public static final int COLOR_VOICE_SUB = Color.parseColor("#1E40AF");
+
+    public static final int COLOR_OCR_BG = Color.parseColor("#CCFBF1");
+    public static final int COLOR_OCR_BORDER = Color.parseColor("#5EEAD4");
+    public static final int COLOR_OCR_ICON_BG = Color.parseColor("#99F6E4");
+    public static final int COLOR_OCR_ICON = Color.parseColor("#0F766E");
+    public static final int COLOR_OCR_TITLE = Color.parseColor("#134E4A");
+    public static final int COLOR_OCR_SUB = Color.parseColor("#0F766E");
+
     // Concentric radii (dp)
     public static final int RADIUS_CARD = 14;
     public static final int RADIUS_CONTROL = 10;

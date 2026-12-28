@@ -74,6 +74,7 @@ public final class SettingsTabView {
     private TextView tvUsbBadge;
     private TextView tvNumBadge;
     private final TextView[] speedPills = new TextView[3];
+    private final TextView[] encodingPills = new TextView[2];
     private EditText etLcdName;
     private Button btnUpdateLcdName;
 
@@ -103,6 +104,12 @@ public final class SettingsTabView {
         col.addView(buildApiConfigCard());
         col.addView(buildPrivacyAndBackupCard());
         col.addView(buildBleCard());
+
+        TextView tvVersion = theme.makeMutedLabel("病历打字通 v0.4（v0.4.0） · 纯本地离线病历与蓝牙打字助手");
+        tvVersion.setGravity(Gravity.CENTER);
+        tvVersion.setPadding(0, theme.dp(8), 0, theme.dp(8));
+        theme.applyTabularNums(tvVersion);
+        col.addView(tvVersion);
         return sv;
     }
 
@@ -573,6 +580,36 @@ public final class SettingsTabView {
         }
         card.addView(spdRow);
 
+        // Dual encoding mode selector (GBK for HIS/Win10 vs Unicode for Word/Win11)
+        TextView encLbl = theme.makeSecondaryLabel("输入编码模式");
+        encLbl.setPadding(0, theme.dp(12), 0, theme.dp(6));
+        card.addView(encLbl);
+
+        LinearLayout encRow = new LinearLayout(context);
+        encRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] encNames = {"GBK（医院 HIS / Win10）", "Unicode（Word / Win11）"};
+        int[] encModes = {BleSessionManager.TYPING_MODE_GBK, BleSessionManager.TYPING_MODE_UNICODE};
+        for (int i = 0; i < 2; i++) {
+            final int mode = encModes[i];
+            TextView pill = theme.makeFilterPill(encNames[i], mode == coordinator.getBle().getTypingMode());
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            pill.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+            pill.setSingleLine(true);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) pLp.leftMargin = theme.dp(8);
+            pill.setLayoutParams(pLp);
+            pill.setOnClickListener(v -> {
+                coordinator.getBle().setTypingMode(mode);
+                refreshBleSnapshot(coordinator.getBleSession().getSnapshot());
+                coordinator.refreshAllTabs();
+                coordinator.toast("已切换输入编码：" + (mode == BleSessionManager.TYPING_MODE_UNICODE
+                        ? "Unicode（Word / Win11）" : "GBK（医院 HIS / Win10）"));
+            });
+            encodingPills[i] = pill;
+            encRow.addView(pill);
+        }
+        card.addView(encRow);
+
         // Custom LCD Name
         LinearLayout lcdRow = new LinearLayout(context);
         lcdRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -673,6 +710,14 @@ public final class SettingsTabView {
         int speed = coordinator.getBle().getSpeedLevel();
         for (int i = 0; i < 3; i++) {
             theme.styleFilterPill(speedPills[i], (i + 1) == speed);
+        }
+
+        int mode = coordinator.getBle().getTypingMode();
+        if (encodingPills[0] != null) {
+            theme.styleFilterPill(encodingPills[0], mode == BleSessionManager.TYPING_MODE_GBK);
+        }
+        if (encodingPills[1] != null) {
+            theme.styleFilterPill(encodingPills[1], mode == BleSessionManager.TYPING_MODE_UNICODE);
         }
 
         btnUpdateLcdName.setEnabled(connected && !coordinator.getBle().isBusyTyping());
