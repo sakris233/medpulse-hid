@@ -1,6 +1,6 @@
 # 病历打字通（ESP32-S3 蓝牙有线键盘 + 临床病历安卓 App）项目交接文档
 
-> **项目根目录**：`<LOCAL_WORKSPACE>/ble-hid-typer`  
+> **项目根目录**：`ble-hid-typer/`（仓库子目录）  
 > **最后更新**：2026-12-13  
 > **目标场景**：医院内网电脑零安装、零驱动、零蓝牙依赖。手机通过 5G/Wi-Fi 调用云端大模型（AI 病历书写 + 拍检验单 OCR）与离线临床药库，再经 **BLE 蓝牙** 将病历发送给插在内网电脑 USB 口的 **ESP32-S3 开发板**，由开发板模拟免驱有线 USB HID 键盘（Windows Alt+GBK 码）逐字输入医院 HIS/EMR 病历框。
 
@@ -18,19 +18,19 @@
 
 ### 2. 本机工具链（两套环境完全隔离）
 1. **ESP32 固件编译与烧录环境（Anaconda 独立环境）**：
-   - 环境名：`esp32`（`<CONDA_ENV_PATH>`），Python 3.11
+   - 环境名：`esp32`（`<CONDA_ENV_PATH>`，如 `.../anaconda3/envs/esp32`），Python 3.11
    - 已安装：`esptool`、`pyserial`、`platformio (6.2.0)`（已缓存 `espressif32@6.12.0` 与全套 ESP32-S3 工具链）
 2. **安卓 APK 打包环境（独立于 conda，不依赖 Android Studio / Gradle）**：
    - 本机 Java：`JDK 25.0.1`（`javac --release 11` 编译字节码，`keytool` 位于 `%JAVA_HOME%\bin\keytool.exe`）
-   - 精简 Android SDK：`<LOCAL_WORKSPACE>/ble-hid-typer\.android-sdk`（已安装 `platforms;android-34`、`build-tools;35.0.0`，注意：`34.0.0` 的 `d8` 与 JDK 25 不兼容，必须用 `35.0.0`！）
-   - **中文路径坑（已解决）**：`aapt2.exe` 不支持命令行绝对路径里的中文（`<LOCAL_WORKSPACE>`），`build_apk.ps1` 已通过 `Set-Location` + 相对路径彻底规避。
+   - 精简 Android SDK：`ble-hid-typer/.android-sdk`（已安装 `platforms;android-34`、`build-tools;35.0.0`，注意：`34.0.0` 的 `d8` 与 JDK 25 不兼容，必须用 `35.0.0`！）
+   - **中文路径坑（已解决）**：`aapt2.exe` 不支持命令行绝对路径里的中文路径（如 `E:\<中文路径>\...`），`build_apk.ps1` 已通过 `Set-Location` + 相对路径彻底规避。
 
 ---
 
 ## 二、目录结构与核心文件
 
 ```text
-<LOCAL_WORKSPACE>/ble-hid-typer\
+ble-hid-typer/
 ├── PROJECT_HANDOFF.md              # 本文档
 ├── BLE-Typer-S3.apk                # 最新已签名可安装的完整安卓 APK（~27.9 MB）
 ├── .android-sdk\                   # 精简版 Android 构建工具（可随时删除清理）
@@ -65,7 +65,7 @@
 └── miniprogram\                    # 早期生成的微信小程序 BLE 版本（已由原生安卓 App 替代，保留备查）
 ```
 
-> 同级参考目录：`<LOCAL_WORKSPACE>\Dongle-S3-0.96`（原厂资料与 demo）、`<LOCAL_WORKSPACE>\auto-hotspot-typer-v1.1.1`（原 Wi-Fi 打字机 v1.1.1 源码与 16MB 烧录脚本）、`<LOCAL_WORKSPACE>\医师助手\临床医师助手`（原始离线药库与知识库来源）。
+> 外部参考目录（未纳入本仓库）：`<LOCAL_WORKSPACE>/Dongle-S3-0.96`（原厂资料与 demo）、`<LOCAL_WORKSPACE>/auto-hotspot-typer-v1.1.1`（原 Wi-Fi 打字机 v1.1.1 源码与 16MB 烧录脚本）、`<LOCAL_WORKSPACE>/临床医师助手`（原始离线药库与知识库来源）。
 
 ---
 
@@ -115,21 +115,21 @@
 
 ### 1. 重新编译 / 烧录 ESP32-S3 固件
 ```powershell
-Set-Location "<LOCAL_WORKSPACE>/ble-hid-typer\firmware"
-# 仅编译
-<CONDA_ENV_PATH>\Scripts\pio.exe run
+Set-Location "ble-hid-typer/firmware"
+# 仅编译（若 pio 已在 PATH 中可直接运行 pio run）
+& "<CONDA_ENV_PATH>\Scripts\pio.exe" run
 # 按住 BOOT 重插板子进入 COM4 后烧录
-<CONDA_ENV_PATH>\Scripts\pio.exe run --target upload --upload-port COM4
+& "<CONDA_ENV_PATH>\Scripts\pio.exe" run --target upload --upload-port COM4
 ```
 
 ### 2. 重新打包安卓 APK（约 5 秒）
 ```powershell
-& "<LOCAL_WORKSPACE>/ble-hid-typer\android-app\build_apk.ps1"
+& "ble-hid-typer/android-app/build_apk.ps1"
 ```
-输出文件：`<LOCAL_WORKSPACE>/ble-hid-typer\BLE-Typer-S3.apk`
+输出文件：`ble-hid-typer/BLE-Typer-S3.apk`
 
 ### 3. 电脑端 1:1 界面预览
-直接双击打开：`<LOCAL_WORKSPACE>/ble-hid-typer\android-app\preview.html`
+直接双击打开：`ble-hid-typer/android-app/preview.html`
 
 ---
 
