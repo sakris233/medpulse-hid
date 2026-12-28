@@ -352,10 +352,8 @@ public class AiMedicalClient {
         }
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
         String trimmedKey = requireApiKey(apiKey);
-        String url = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
-        String model = (overrideChatModel != null && !overrideChatModel.trim().isEmpty())
-                ? overrideChatModel.trim()
-                : p.chatModel;
+        String url = requireChatUrl(p, overrideBaseUrl);
+        String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideChatModel);
 
         String bodyJson = AiProtocol.buildChatRequestBody(
                 model,
@@ -451,13 +449,8 @@ public class AiMedicalClient {
         try {
             ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
             String trimmedKey = requireApiKey(apiKey);
-            String url = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
-            if (url == null || url.trim().isEmpty() || !url.startsWith("http")) {
-                throw new IOException("请先在「设置」中填写 API Base URL");
-            }
-            String model = (overrideChatModel != null && !overrideChatModel.trim().isEmpty())
-                    ? overrideChatModel.trim()
-                    : p.chatModel;
+            String url = requireChatUrl(p, overrideBaseUrl);
+            String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideChatModel);
             if (model == null || model.trim().isEmpty()) {
                 throw new IOException("请先在「设置」中填写患者信息提取模型名");
             }
@@ -534,9 +527,7 @@ public class AiMedicalClient {
                     if (cb != null) cb.onError("请先在「设置」中填写你的 API Key");
                     return;
                 }
-                String model = (overrideChatModel != null && !overrideChatModel.trim().isEmpty())
-                        ? overrideChatModel.trim()
-                        : p.chatModel;
+                String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideChatModel);
                 if (model == null || model.trim().isEmpty()) {
                     if (cb != null) cb.onError("请先在「设置」中填写病历生成模型名");
                     return;
@@ -713,10 +704,8 @@ public class AiMedicalClient {
             try {
                 ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
                 String trimmedKey = requireApiKey(apiKey);
-                String url = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
-                String model = (overrideModel != null && !overrideModel.trim().isEmpty())
-                        ? overrideModel.trim()
-                        : p.chatModel;
+                String url = requireChatUrl(p, overrideBaseUrl);
+                String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideModel);
                 String prompt = MedicalPromptBuilder.buildTemplateExtractionFromTextPrompt(
                         sampleText, maskPhoneAndIdDefault);
                 String bodyJson = AiProtocol.buildChatRequestBody(model, null, prompt, false, 0.1, null);
@@ -833,6 +822,15 @@ public class AiMedicalClient {
             throw new IOException("请先在「设置」中填写 API Key");
         }
         return trimmed;
+    }
+
+    private static String requireChatUrl(ApiProviderPreset preset, String overrideBaseUrl)
+            throws IOException {
+        String url = AiProtocol.resolveChatUrl(preset, overrideBaseUrl);
+        if (url == null || url.trim().isEmpty() || !url.startsWith("http")) {
+            throw new IOException("请先在「设置」中填写有效的 API Base URL");
+        }
+        return url;
     }
 
     private static long elapsedMs(long startNs) {
