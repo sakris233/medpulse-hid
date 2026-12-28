@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>病历打字通 v3 — 临床交互预览</title>
+  <title>病历打字通 v0.4 — 临床交互预览</title>
   <style>
     :root {
       --canvas: #F5F5F7;
@@ -25,6 +25,16 @@
       --red-bg: #FEF2F2;
       --red-text: #B91C1C;
       --red-solid: #DC2626;
+      --voice-bg: #E0EDFF;
+      --voice-border: #93C5FD;
+      --voice-icon: #1D4ED8;
+      --voice-title: #1E3A8A;
+      --voice-sub: #1E40AF;
+      --ocr-bg: #CCFBF1;
+      --ocr-border: #5EEAD4;
+      --ocr-icon: #0F766E;
+      --ocr-title: #134E4A;
+      --ocr-sub: #0F766E;
       --r-card: 14px;
       --r-control: 10px;
       --r-badge: 6px;
@@ -413,6 +423,18 @@
     }
 
     /* Tab 2: Doc Workspace */
+    .archive-entry {
+      margin-top: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-control);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
     .material-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -422,11 +444,57 @@
     .material-tile {
       background: var(--surface);
       border-radius: var(--r-control);
-      padding: 10px 12px;
+      padding: 12px 10px;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       cursor: pointer;
+    }
+    .material-tile.voice-tile {
+      background: var(--voice-bg);
+      border: 1px solid var(--voice-border);
+    }
+    .material-tile.ocr-tile {
+      background: var(--ocr-bg);
+      border: 1px solid var(--ocr-border);
+    }
+    .tile-icon-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .voice-tile .tile-icon-badge { border: 1px solid var(--voice-border); color: var(--voice-icon); }
+    .voice-tile .tile-title { font-size: 13px; font-weight: 700; color: var(--voice-title); }
+    .voice-tile .tile-sub { font-size: 11px; color: var(--voice-sub); }
+    .ocr-tile .tile-icon-badge { border: 1px solid var(--ocr-border); color: var(--ocr-icon); }
+    .ocr-tile .tile-title { font-size: 13px; font-weight: 700; color: var(--ocr-title); }
+    .ocr-tile .tile-sub { font-size: 11px; color: var(--ocr-sub); }
+    .card-voice {
+      background: var(--voice-bg);
+      border: 1px solid var(--voice-border);
+      border-radius: var(--r-card);
+      padding: 16px;
+    }
+    .card-ocr {
+      background: var(--ocr-bg);
+      border: 1px solid var(--ocr-border);
+      border-radius: var(--r-card);
+      padding: 16px;
+    }
+    .extract-status {
+      margin-top: 10px;
+      background: #FFFFFF;
+      border: 1px solid var(--voice-border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--voice-title);
     }
     .ocr-type-row {
       display: grid;
@@ -459,7 +527,9 @@
       background: var(--surface);
       border-radius: var(--r-control);
       padding: 12px;
-      min-height: 140px;
+      min-height: 100px;
+      max-height: 200px;
+      overflow-y: auto;
       font-size: 13.5px;
       line-height: 1.7;
       color: var(--text-primary);
@@ -495,8 +565,33 @@
     .sticky-send {
       background: var(--card);
       border-top: 1px solid var(--border-subtle);
-      padding: 10px 16px;
+      padding: 10px 14px;
       flex-shrink: 0;
+    }
+    .send-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .send-meta-left {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .send-meta-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      white-space: nowrap;
     }
     .progress-track {
       height: 4px;
@@ -590,11 +685,18 @@
       display: flex;
       flex-direction: column;
       align-items: center;
+      justify-content: center;
+      text-align: center;
       gap: 3px;
       font-size: 11px;
       color: var(--text-muted);
       cursor: pointer;
       user-select: none;
+    }
+    .nav-item span {
+      display: block;
+      width: 100%;
+      text-align: center;
     }
     .nav-item.active {
       color: var(--accent);
@@ -828,8 +930,8 @@
 </head>
 <body>
   <div class="page-header">
-    <h1>病历打字通 v3 — 安卓原生界面 1:1 交互预览</h1>
-    <p>4 Tab 临床动线 · 新入院建档与专注录音 · 标黄待核校对与发送拦截 · 4 档可切换单主色</p>
+    <h1>病历打字通 v0.4 — 安卓原生界面 1:1 交互预览</h1>
+    <p>4 Tab 临床动线 · 新入院语音自动填表 · 已确认病历二级菜单与病程隔离 · 双色采集卡与 GBK/Unicode 双编码切换</p>
   </div>
 
   <div class="workspace">
@@ -957,8 +1059,17 @@
               <span class="pill" data-course="出院记录">出院记录</span>
             </div>
 
-            <div class="muted" style="margin-top:12px;margin-bottom:6px;">已归档文书时间轴</div>
-            <div class="col" style="gap:8px;" id="docTimelineList"></div>
+            <!-- Secondary menu entry for confirmed & archived documents -->
+            <div class="archive-entry" id="btnConfirmedDocsMenu">
+              <div class="row" style="gap:8px;min-width:0;">
+                <svg class="icon icon-sm" style="color:var(--green-text);" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="4" rx="1.5"/><rect x="5" y="8.5" width="14" height="11" rx="1.5"/><path d="M9.5 13h5"/></svg>
+                <span class="tnum" id="docConfirmedEntryLabel" style="font-size:13px;font-weight:700;color:var(--text-primary);">已确认病历 (0)</span>
+              </div>
+              <div class="row" style="gap:4px;flex-shrink:0;">
+                <span class="muted tnum" id="docConfirmedEntryMeta" style="font-size:11px;">查看 / 载入 / 发送</span>
+                <svg class="icon icon-sm" style="color:var(--text-muted);" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </div>
+            </div>
           </div>
 
           <!-- Clinical Materials + AI Generate -->
@@ -969,18 +1080,22 @@
             </div>
 
             <div class="material-grid">
-              <div class="material-tile" id="btnDocRecord">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3.5M9 20.5h6"/></svg>
-                <div class="col">
-                  <span style="font-size:13px;font-weight:600;">问诊录音</span>
-                  <span class="muted" style="font-size:11px;">16kHz 本机转写</span>
+              <div class="material-tile voice-tile" id="btnDocRecord">
+                <div class="tile-icon-badge">
+                  <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3.5M9 20.5h6"/></svg>
+                </div>
+                <div class="col" style="min-width:0;">
+                  <span class="tile-title">问诊录音</span>
+                  <span class="tile-sub">16kHz 本机转写</span>
                 </div>
               </div>
-              <div class="material-tile" id="btnDocOcr">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="13" rx="2.5"/><path d="M8 6.5l1.5-2.3h5L16 6.5"/><circle cx="12" cy="13" r="3.2"/></svg>
-                <div class="col">
-                  <span style="font-size:13px;font-weight:600;">高清拍报告</span>
-                  <span class="muted" style="font-size:11px;">原图 EXIF OCR</span>
+              <div class="material-tile ocr-tile" id="btnDocOcr">
+                <div class="tile-icon-badge">
+                  <svg class="icon" viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="13" rx="2.5"/><path d="M8 6.5l1.5-2.3h5L16 6.5"/><circle cx="12" cy="13" r="3.2"/></svg>
+                </div>
+                <div class="col" style="min-width:0;">
+                  <span class="tile-title">高清拍报告</span>
+                  <span class="tile-sub">原图 EXIF OCR</span>
                 </div>
               </div>
             </div>
@@ -1002,16 +1117,20 @@
 
             <textarea id="docNotesInput" style="margin-top:8px;min-height:68px;" placeholder="补充要点、查体所见或诊疗意见"></textarea>
             <button class="btn-primary" id="btnDocGenerate" style="margin-top:12px;">生成《入院记录》</button>
+            <div class="muted" id="btnManualWriteDoc" style="text-align:center;margin-top:8px;cursor:pointer;">或点此手动书写当前病程正文</div>
           </div>
 
-          <!-- Yellow Mark Verification & Document Body -->
-          <div class="card">
-            <div class="between">
-              <div class="row" style="gap:8px;">
+          <!-- Yellow Mark Verification & Document Body (auto-hidden when active course is empty) -->
+          <div class="card" id="docYellowReviewCard">
+            <div class="between" style="flex-wrap:wrap;gap:6px;">
+              <div class="row" style="gap:6px;">
                 <span class="sec-title">文书校对与编辑</span>
                 <span class="badge badge-amber tnum" id="docPendingBadge">0 处待核</span>
               </div>
-              <button class="btn-compact amber" id="btnConfirmAllMarks">一键确认全部</button>
+              <div class="row" style="gap:6px;">
+                <button class="btn-compact" id="btnFullscreenProofread">全屏精校</button>
+                <button class="btn-compact amber" id="btnConfirmAllMarks">一键确认全部</button>
+              </div>
             </div>
 
             <div class="seg-bar" style="margin-top:10px;">
@@ -1020,7 +1139,7 @@
             </div>
 
             <div class="review-box" id="docReviewView"></div>
-            <textarea class="hidden" id="docSourceEdit" style="margin-top:10px;min-height:150px;" placeholder="在此编辑病历正文"></textarea>
+            <textarea class="hidden" id="docSourceEdit" style="margin-top:10px;min-height:130px;max-height:200px;" placeholder="在此编辑病历正文"></textarea>
 
             <div class="tool-row">
               <span class="tool-link" id="btnInsertExam">常规查体</span>
@@ -1033,10 +1152,10 @@
 
         <!-- Sticky Bottom ESP32 Send Bar (Doc Tab Only) -->
         <div class="sticky-send hidden" id="docStickyBar">
-          <div class="between" style="font-size:11.5px;color:var(--text-muted);">
-            <span id="sendMetaLeft">GBK 中文 · 标准速度</span>
-            <div class="row" style="gap:10px;">
-              <span id="btnDelayToggle" class="tnum" style="cursor:pointer;font-weight:600;color:var(--accent);">3秒倒计时: 开</span>
+          <div class="send-meta-row">
+            <span class="send-meta-left" id="sendMetaLeft" title="点击快速切换 GBK / Unicode 编码">GBK(HIS) · 标准 ▾</span>
+            <div class="send-meta-right">
+              <span id="btnDelayToggle" class="tnum" style="cursor:pointer;font-weight:600;color:var(--accent);">3秒倒计时:开</span>
               <span class="tnum" id="sendByteCount">0 / 32768 B</span>
             </div>
           </div>
@@ -1179,11 +1298,18 @@
               <span class="pill active spd-pill" data-spd="2">标准</span>
               <span class="pill spd-pill" data-spd="3">稳妥</span>
             </div>
+            <div class="sub-text" style="font-size:12px;margin-top:12px;margin-bottom:6px;">输入编码模式</div>
+            <div class="row" style="gap:8px;">
+              <span class="pill active enc-pill" data-enc="1" style="flex:1;padding:7px 8px;font-size:11px;">GBK（医院 HIS / Win10）</span>
+              <span class="pill enc-pill" data-enc="2" style="flex:1;padding:7px 8px;font-size:11px;">Unicode（Word / Win11）</span>
+            </div>
             <div class="row" style="margin-top:12px;">
               <input type="text" id="setLcdName" value="DEEPSEEK" maxlength="12" placeholder="屏幕名称（最多 12 位）" />
               <button class="btn-compact" id="btnUpdateLcdName">更新屏幕名</button>
             </div>
           </div>
+
+          <div class="muted tnum" id="setVersionFooter" style="text-align:center;padding:8px 0;">病历打字通 v0.4（v0.4.0） · 纯本地离线病历与蓝牙打字助手</div>
         </div>
 
         <!-- Bottom 4-Tab Bar -->
@@ -1214,6 +1340,25 @@
           </div>
 
           <div class="overlay-body" id="admFormStage">
+            <!-- 1. Topmost Prominent Voice Auto-Fill Card -->
+            <div class="card-voice">
+              <div class="row" style="gap:10px;align-items:center;">
+                <div class="tile-icon-badge" style="width:36px;height:36px;border-radius:10px;border:1px solid var(--voice-border);color:var(--voice-icon);">
+                  <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3.5M9 20.5h6"/></svg>
+                </div>
+                <div class="col" style="flex:1;min-width:0;">
+                  <span style="font-size:15px;font-weight:700;color:var(--voice-title);">问诊录音（语音自动识别填表）</span>
+                  <span id="admVoiceSummary" style="font-size:12px;color:var(--voice-sub);margin-top:2px;">先开口说一遍患者信息与病情，自动填入下方表单</span>
+                </div>
+              </div>
+              <div class="row" style="margin-top:12px;gap:8px;">
+                <button class="btn-compact" id="btnAdmRecord" style="flex:1;background:var(--voice-icon);color:#FFFFFF;padding:9px 12px;">开始语音录入</button>
+                <button class="btn-compact hidden" id="btnAdmReExtract" style="background:#FFFFFF;color:var(--voice-title);border:1px solid var(--voice-border);padding:9px 10px;">从当前录音重新提取</button>
+              </div>
+              <div class="extract-status tnum hidden" id="admExtractStatus"></div>
+            </div>
+
+            <!-- 2. Basic Patient Info Card -->
             <div class="card">
               <div class="sec-title">基础住院信息</div>
               <div class="row" style="margin-top:10px;">
@@ -1221,35 +1366,30 @@
                 <input type="text" id="admName" placeholder="患者姓名" style="flex:1.2;" />
               </div>
               <div class="row" style="margin-top:8px;">
-                <select id="admSex" style="flex:0.8;"><option value="男">男</option><option value="女">女</option></select>
-                <input type="text" id="admAge" placeholder="年龄（如 52岁）" style="flex:1;" />
+                <select id="admSex" style="flex:0.9;"><option value="男">男</option><option value="女">女</option><option value="">未指定</option></select>
+                <input type="text" id="admAge" placeholder="年龄" style="flex:0.9;" />
                 <input type="text" id="admNo" placeholder="住院号" style="flex:1.3;" />
               </div>
-              <input type="text" id="admDiag" placeholder="初步诊断（如 急性心肌炎）" style="margin-top:8px;" />
+              <input type="text" id="admDiag" placeholder="初步诊断（如 急性心肌炎 / 胆囊结石）" style="margin-top:8px;" />
               <div class="muted" style="margin-top:10px;margin-bottom:4px;">选用病历模板</div>
               <select id="admTemplate"></select>
             </div>
 
-            <div class="card">
-              <div class="between">
-                <div class="row" style="gap:10px;flex:1;">
-                  <svg class="icon" style="color:var(--accent);" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3.5M9 20.5h6"/></svg>
-                  <div class="col">
-                    <span class="sec-title" style="font-size:14px;">问诊录音</span>
-                    <span class="muted" id="admVoiceSummary">点击进入专注录音页，自动转写并标注医患角色</span>
-                  </div>
+            <!-- 3. Prominent Teal OCR Card -->
+            <div class="card-ocr">
+              <div class="row" style="gap:10px;align-items:center;">
+                <div class="tile-icon-badge" style="width:36px;height:36px;border-radius:10px;border:1px solid var(--ocr-border);color:var(--ocr-icon);">
+                  <svg class="icon" viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="13" rx="2.5"/><path d="M8 6.5l1.5-2.3h5L16 6.5"/><circle cx="12" cy="13" r="3.2"/></svg>
                 </div>
-                <button class="btn-compact accent-soft" id="btnAdmRecord">去录音</button>
+                <div class="col" style="flex:1;min-width:0;">
+                  <span style="font-size:14px;font-weight:700;color:var(--ocr-title);">高清拍报告（检验 / 影像报告单）</span>
+                  <span id="admOcrSummary" style="font-size:12px;color:var(--ocr-sub);margin-top:2px;">尚未采集报告图片，支持高清拍照与相册识别</span>
+                </div>
               </div>
-            </div>
-
-            <div class="card">
-              <div class="sec-title" style="font-size:14px;">检验报告单 / 影像报告单</div>
-              <div class="muted" id="admOcrSummary" style="margin-top:4px;">尚未采集报告图片，支持高清拍照与相册识别</div>
-              <div class="row" style="margin-top:10px;">
-                <button class="btn-compact" style="flex:1;" id="btnAdmLabOcr">拍检验单</button>
-                <button class="btn-compact" style="flex:1;" id="btnAdmImgOcr">拍影像报告</button>
-                <button class="btn-compact" style="flex:1;" id="btnAdmGalOcr">相册选图</button>
+              <div class="row" style="margin-top:12px;gap:6px;">
+                <button class="btn-compact" style="flex:1;background:#FFFFFF;color:var(--ocr-title);border:1px solid var(--ocr-border);" id="btnAdmLabOcr">拍检验单</button>
+                <button class="btn-compact" style="flex:1;background:#FFFFFF;color:var(--ocr-title);border:1px solid var(--ocr-border);" id="btnAdmImgOcr">拍影像报告</button>
+                <button class="btn-compact" style="flex:1;background:#FFFFFF;color:var(--ocr-title);border:1px solid var(--ocr-border);" id="btnAdmGalOcr">相册选图</button>
               </div>
             </div>
 
@@ -1448,6 +1588,186 @@
       };
     }
 
+    // ==================== TypingTextSanitizer (1:1 Mirror) ====================
+    function sanitizeForTyping(rawText) {
+      if (!rawText) return '';
+      const markers = [];
+      let protectedStr = '';
+      let pos = 0;
+      while (pos < rawText.length) {
+        const start = rawText.indexOf(MARKER_PREFIX, pos);
+        if (start < 0) { protectedStr += rawText.slice(pos); break; }
+        protectedStr += rawText.slice(pos, start);
+        const close = rawText.indexOf(MARKER_SUFFIX, start + MARKER_PREFIX.length);
+        if (close < 0) { protectedStr += rawText.slice(start); break; }
+        const end = close + MARKER_SUFFIX.length;
+        const idx = markers.length;
+        markers.push(rawText.slice(start, end));
+        protectedStr += `\uE000${idx}\uE001`;
+        pos = end;
+      }
+
+      const stripEmph = (line) => {
+        let r = line.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1');
+        r = r.replace(/__(?=\S)(.+?)(?<=\S)__/g, '$1');
+        r = r.replace(/(?<![0-9A-Za-z*])\*(?=\S)([^*]+?)(?<=\S)\*(?![0-9A-Za-z*])/g, '$1');
+        r = r.replace(/(?<![0-9A-Za-z_])_(?=\S)([^_]+?)(?<=\S)_(?![0-9A-Za-z_])/g, '$1');
+        return r;
+      };
+
+      const rawLines = protectedStr.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      const lines = [];
+      for (let line of rawLines) {
+        if (/^[ \t]{0,3}(?:`{3,}|~{3,}).*$/.test(line)) {
+          continue;
+        }
+        while (/^[ \t]{0,3}>[ \t]?/.test(line)) {
+          line = line.replace(/^[ \t]{0,3}>[ \t]?/, '');
+        }
+        if (/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/.test(line)) {
+          line = '';
+        } else {
+          let m = line.match(/^[ \t]{0,3}#{1,6}[ \t]+(.*)$/);
+          if (m) {
+            line = m[1];
+          } else {
+            m = line.match(/^[ \t]{0,3}#{1,6}(?=[^#\s])(.*)$/);
+            if (m) line = m[1];
+          }
+          m = line.match(/^([ \t]*)[-*][ \t]+(.*)$/);
+          if (m) line = `${m[1]}· ${m[2]}`;
+        }
+        line = line.replace(/`([^`\n]+)`/g, '$1');
+        lines.push(stripEmph(stripEmph(line)));
+      }
+
+      let out = lines.join('\n').replace(/\n{3,}/g, '\n\n');
+      markers.forEach((mk, idx) => {
+        out = out.replace(`\uE000${idx}\uE001`, mk);
+      });
+      return out;
+    }
+    window.sanitizeForTyping = sanitizeForTyping;
+
+    // ==================== PatientInfoExtractor (1:1 Mirror) ====================
+    function extractPatientInfoByRegex(transcript) {
+      const text = String(transcript || '');
+      const invalidNames = new Set(['姓名', '患者', '病人', '床号', '床位', '性别', '年龄', '住院号', '住院证号', '手机号', '手机', '电话', '诊断', '主诉', '男', '女', '男性', '女性', '未知', '不详', '无']);
+      const isPlausibleName = (v) => v && v.length >= 2 && v.length <= 8 && /^[\u4e00-\u9fa5A-Za-z·•.]+$/.test(v) && !invalidNames.has(v) && !/(?:姓名|床号|住院|手机|电话|诊断|年龄|性别|主诉|患者|病人|入院|出院|病程|记录|查房|岁$)/.test(v);
+
+      let bedNo = '';
+      let m = text.match(/(?:床位|床号)\s*[:：为是]?\s*([A-Za-z]?\d{1,4})(?:\s*床)?/);
+      if (m) bedNo = m[1] + '床';
+      else {
+        m = text.match(/(?<!\d)(\d{1,4})\s*床(?:位)?/);
+        if (m) bedNo = m[1] + '床';
+      }
+
+      let name = '';
+      const namePatterns = [
+        /(?:\d{1,4}\s*床(?:位)?|(?:床位|床号)\s*[:：为是]?\s*[A-Za-z]?\d{1,4})\s*[，,、；;。\s]*(?:患者|病人)?\s*([\u4e00-\u9fa5·]{2,8}?)(?=(?:男性|女性|性别|年龄|男|女|\d)|[，,、；;。\s]|$)/,
+        /(?:患者姓名|病人姓名|姓名|患者|病人)\s*[:：为是]?\s*([\u4e00-\u9fa5·]{2,8}?)(?=(?:男性|女性|性别|年龄|男|女|\d)|[，,、；;。\s]|$)/,
+        /(?:^|[，,、；;。\s])([\u4e00-\u9fa5·]{2,8})\s*[，,、；;。\s]*(?:性别\s*[:：为是]?\s*)?(?:男|女)(?:性患者|性|患者)?(?=$|[，,、；;。\s\d])/
+      ];
+      for (const p of namePatterns) {
+        const nm = text.match(p);
+        if (nm && isPlausibleName(nm[1].trim())) { name = nm[1].trim(); break; }
+      }
+
+      let gender = '';
+      m = text.match(/性别\s*[:：为是]?\s*(男|女)(?:性)?/) || text.match(/(?:^|[，,、；;。\s])(男|女)(?:性患者|性|患者)?(?=$|[，,、；;。\s\d])/);
+      if (m) gender = m[1];
+
+      let age = '';
+      m = text.match(/(?<!\d)(\d{1,3})\s*(?:周?岁|岁龄)/);
+      if (m) age = m[1] + '岁';
+      else {
+        m = text.match(/年龄\s*[:：为是]?\s*(\d{1,3})(?:\s*岁)?(?!\d)/);
+        if (m) age = m[1];
+      }
+
+      let phone = '';
+      m = text.match(/(?<!\d)(?:\+?86[ -]?)?(1[3-9]\d)[ -]?(\d{4})[ -]?(\d{4})(?!\d)/);
+      if (m) phone = m[1] + m[2] + m[3];
+
+      let admNo = '';
+      m = text.match(/(?:住院证号|住院号|住院编号|入院号|病案号|病历号|登记号)\s*[:：为是#No.]*\s*([A-Za-z0-9][A-Za-z0-9-]{2,39})/i);
+      if (m) admNo = m[1];
+      else {
+        const withoutPhone = text.replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)/g, ' ');
+        m = withoutPhone.match(/(?<![A-Za-z0-9])([A-Za-z]{0,4}\d{6,24})(?![A-Za-z0-9])/i);
+        if (m) admNo = m[1];
+      }
+
+      let diagnosis = '';
+      m = text.match(/(?:初步诊断|入院诊断|出院诊断|临床诊断|诊断|拟诊)\s*[:：为]\s*([^，,；;。\n]+?)(?=[，,；;。\n]|$|\s*(?:手机号|手机|联系电话|电话|住院证号|住院号|床号|姓名|性别|年龄)\s*[:：]?)/);
+      if (m) diagnosis = m[1].replace(/[\s，,；;。：:、]+$/, '').trim();
+      else {
+        m = text.match(/(?:诊断为|诊断考虑|考虑为|考虑|拟诊为|拟诊)\s*([^，,；;。\n]+)/);
+        if (m) diagnosis = m[1].replace(/[\s，,；;。：:、]+$/, '').trim();
+        else {
+          const diagHint = /痛|疼|结石|炎|癌|瘤|病|症|综合征|感染|梗死|出血|骨折|高血压|糖尿病|冠心病|肺炎|胆囊|阑尾|肝炎|肾病|肿瘤|发热|咳嗽|头晕|胸闷|心悸|贫血|积液|囊肿|溃疡|损伤|中毒|衰竭|梗阻|穿孔|疝|妊娠|分娩|不适/;
+          for (const rawClause of text.split(/[，,、；;。\n]+/)) {
+            let cand = rawClause.trim().replace(/(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}/g, '').replace(/^(?:初步诊断|入院诊断|临床诊断|诊断|拟诊|主诉)[:：为\s]*/, '').replace(/[\s，,；;。：:、]+$/, '').trim();
+            if (cand.length >= 2 && ![bedNo, name, gender, age, admNo, phone].includes(cand) && diagHint.test(cand) && cand.length > diagnosis.length) {
+              diagnosis = cand;
+            }
+          }
+        }
+      }
+
+      let suggestedTemplateKeyword = '';
+      for (const kw of ['主任医师查房记录', '首次病程记录', '日常病程记录', '出院记录', '入院记录']) {
+        if (text.includes(kw)) { suggestedTemplateKeyword = kw; break; }
+      }
+      return { bedNo, name, gender, age, admNo, phone, diagnosis, suggestedTemplateKeyword };
+    }
+
+    // ==================== Per-DocType Draft Isolation Helpers ====================
+    function normalizeDocType(docType) {
+      return String(docType || '').replace(/\s+/g, '').trim();
+    }
+    function docMatchesType(recordType, targetDocType) {
+      const r = normalizeDocType(recordType);
+      const t = normalizeDocType(targetDocType);
+      if (!r || !t) return false;
+      if (r === t) return true;
+      if (t === '入院记录') return r.startsWith('入院');
+      if (t === '首次病程记录') return r.includes('首次病程');
+      if (t === '日常病程记录') return r.includes('日常病程');
+      if (t === '主任医师查房记录') return r.includes('查房');
+      if (t === '出院记录') return r.includes('出院');
+      return false;
+    }
+    function resolveDocTypeForDoc(rawType) {
+      const norm = normalizeDocType(rawType);
+      if (!norm || norm.startsWith('入院')) return '入院记录';
+      if (norm.includes('首次病程')) return '首次病程记录';
+      if (norm.includes('日常病程')) return '日常病程记录';
+      if (norm.includes('查房')) return '主任医师查房记录';
+      if (norm.includes('出院')) return '出院记录';
+      return norm;
+    }
+    function getDraftForDocType(p, docType) {
+      if (!p) return '';
+      if (!p.docTypeDrafts) p.docTypeDrafts = {};
+      const key = normalizeDocType(docType);
+      return key ? (p.docTypeDrafts[key] || '') : '';
+    }
+    function setDraftForDocType(p, docType, text) {
+      if (!p) return;
+      if (!p.docTypeDrafts) p.docTypeDrafts = {};
+      const key = normalizeDocType(docType);
+      if (!key) return;
+      if (!text || !text.trim()) delete p.docTypeDrafts[key];
+      else p.docTypeDrafts[key] = text;
+    }
+    function clearDraftForDocType(p, docType) {
+      if (!p || !p.docTypeDrafts) return;
+      const key = normalizeDocType(docType);
+      if (key) delete p.docTypeDrafts[key];
+    }
+
     // ==================== DischargePurgePolicy (1:1 Mirror) ====================
     function remainingRetentionDays(p, nowMs) {
       if (!p.discharged) return -1;
@@ -1499,11 +1819,15 @@
       typingTimer: null,
       countdownTimer: null,
       speedLevel: 2,
+      typingMode: Number(localStorage.getItem('bt_typing_mode')) === 2 ? 2 : 1,
       delay3s: true,
       lcdName: 'DEEPSEEK',
+      activeDocType: '入院记录',
       ocrType: '数值检验单',
       genMode: '要点成文',
       reviewMode: true,
+      aiBusy: false,
+      editorForceExpanded: false,
       editingDocId: null,
       activePatientId: 'p1',
       activeTemplateId: 'tpl_adm',
@@ -1526,15 +1850,19 @@
         {
           id: 'p1', bedNo: '12床', name: '李四', gender: '男', age: '38岁', admNo: '2026120901', diagnosis: '急性心肌炎',
           discharged: false, dischargedAtMs: 0, createdAtMs: NOW - 3 * DAY_MS,
-          draftText: '【主诉】胸闷伴心悸 3 天。\n【现病史】患者 3 天前受凉后出现胸闷心悸，活动后气短，{{待核:无明显胸痛放射及晕厥}}。\n【既往史】{{待核:否认高血压、糖尿病及药物过敏史}}。\n【体格检查】{{待核:T 36.5℃，P 84次/分，双肺呼吸音清，未闻及干湿性啰音}}。\n【辅助检查】肌钙蛋白 I 0.48 ng/mL，心电图示窦性心动过速。\n【初步诊断】急性心肌炎。',
+          draftText: '',
+          docTypeDrafts: {
+            '入院记录': '【主诉】胸闷伴心悸 3 天。\n【现病史】患者 3 天前受凉后出现胸闷心悸，活动后气短，{{待核:无明显胸痛放射及晕厥}}。\n【既往史】{{待核:否认高血压、糖尿病及药物过敏史}}。\n【体格检查】{{待核:T 36.5℃，P 84次/分，双肺呼吸音清，未闻及干湿性啰音}}。\n【辅助检查】肌钙蛋白 I 0.48 ng/mL，心电图示窦性心动过速。\n【初步诊断】急性心肌炎。'
+          },
           docs: [
-            { id: 'd1', type: '入院记录', date: '12月21日', time: '10:15', updatedAtMs: NOW - 2 * DAY_MS, text: '【主诉】胸闷伴心悸 3 天。\n【初步诊断】急性心肌炎。\n【诊疗计划】{{待核:完善心脏彩超及心肌酶谱复查}}。' }
+            { id: 'd1', type: '入院记录', date: '12月21日', time: '10:15', updatedAtMs: NOW - 2 * DAY_MS, text: '【主诉】胸闷伴心悸 3 天。\n【初步诊断】急性心肌炎。\n【诊疗计划】完善心脏彩超及心肌酶谱复查，予营养心肌治疗。' }
           ]
         },
         {
           id: 'p2', bedNo: '05床', name: '王五', gender: '男', age: '62岁', admNo: '2026121203', diagnosis: '冠心病 不稳定型心绞痛',
           discharged: false, dischargedAtMs: 0, createdAtMs: NOW - 2 * DAY_MS,
           draftText: '',
+          docTypeDrafts: {},
           docs: [
             { id: 'd2', type: '入院记录', date: '12月22日', time: '09:40', updatedAtMs: NOW - DAY_MS, text: '【主诉】反复胸闷胸痛 3 年，加重 3 天。\n【初步诊断】冠心病 不稳定型心绞痛。' }
           ]
@@ -1543,6 +1871,7 @@
           id: 'p3', bedNo: '08床', name: '陈明', gender: '女', age: '54岁', admNo: '2026112809', diagnosis: '社区获得性肺炎',
           discharged: true, dischargedAtMs: NOW - 9 * DAY_MS, createdAtMs: NOW - 16 * DAY_MS,
           draftText: '',
+          docTypeDrafts: {},
           docs: [
             { id: 'd3', type: '出院记录', date: '12月15日', time: '11:00', updatedAtMs: NOW - 9 * DAY_MS, text: '【出院情况】咳嗽咳痰明显缓解，体温正常，准予出院。\n【出院诊断】社区获得性肺炎。' }
           ]
@@ -1623,6 +1952,13 @@
       const d = new Date();
       $('homeDate').textContent = `${d.getMonth() + 1}月${d.getDate()}日 · 住院临床工作台`;
 
+      function countPatientPendingMarks(p) {
+        let total = countPendingMarks(p.draftText || '');
+        Object.values(p.docTypeDrafts || {}).forEach(v => { total += countPendingMarks(v); });
+        (p.docs || []).forEach(doc => { total += countPendingMarks(doc.text); });
+        return total;
+      }
+
       let admitted = 0, pendingDocs = 0, pendingMarks = 0;
       state.patients.forEach(p => {
         if (!p.discharged) admitted++;
@@ -1630,7 +1966,16 @@
           const c = countPendingMarks(doc.text);
           if (c > 0) { pendingDocs++; pendingMarks += c; }
         });
-        pendingMarks += countPendingMarks(p.draftText || '');
+        if (p.draftText && p.draftText.trim()) {
+          const c = countPendingMarks(p.draftText);
+          if (c > 0) { pendingDocs++; pendingMarks += c; }
+        }
+        Object.values(p.docTypeDrafts || {}).forEach(v => {
+          if (v && v.trim()) {
+            const c = countPendingMarks(v);
+            if (c > 0) { pendingDocs++; pendingMarks += c; }
+          }
+        });
       });
       $('kpiAdmitted').textContent = admitted;
       $('kpiPendingDocs').textContent = pendingDocs;
@@ -1643,7 +1988,7 @@
       const nowMs = Date.now();
       const kw = state.homeQuery.toLowerCase();
       const filtered = state.patients.filter(p => {
-        const pMarks = countPendingMarks(p.draftText) + p.docs.reduce((sum, doc) => sum + countPendingMarks(doc.text), 0);
+        const pMarks = countPatientPendingMarks(p);
         if (state.homeFilter === 'admitted' && p.discharged) return false;
         if (state.homeFilter === 'discharged' && !p.discharged) return false;
         if (state.homeFilter === 'pending' && pMarks === 0) return false;
@@ -1657,7 +2002,7 @@
         return;
       }
       listEl.innerHTML = filtered.map(p => {
-        const marks = countPendingMarks(p.draftText) + p.docs.reduce((sum, doc) => sum + countPendingMarks(doc.text), 0);
+        const marks = countPatientPendingMarks(p);
         const isCurrent = p.id === state.activePatientId;
         const remDays = remainingRetentionDays(p, nowMs);
         return `<div class="patient-card" data-pid="${p.id}">
@@ -1746,16 +2091,42 @@
     };
 
     // ==================== Active Document/Draft Binding Helpers ====================
+    function migrateLegacyDraftIfNeeded(p) {
+      if (!p || !p.draftText || !p.draftText.trim()) return;
+      const existingAdm = getDraftForDocType(p, '入院记录');
+      if (!existingAdm || !existingAdm.trim()) {
+        setDraftForDocType(p, '入院记录', p.draftText);
+        p.draftText = '';
+      }
+    }
+
+    function loadActiveCourseForPatient(p) {
+      state.editingDocId = null;
+      state.editorForceExpanded = false;
+      if (!p) return;
+      const normType = normalizeDocType(state.activeDocType) || '入院记录';
+      state.activeDocType = normType;
+      // Always migrate v0.3 legacy draftText into 入院记录 regardless of active course
+      migrateLegacyDraftIfNeeded(p);
+      const draft = getDraftForDocType(p, normType);
+      if (draft && draft.trim()) return;
+      const pendingDoc = (p.docs || []).find(d => docMatchesType(d.type, normType) && countPendingMarks(d.text) > 0);
+      if (pendingDoc) {
+        state.editingDocId = pendingDoc.id;
+      }
+    }
+
     function selectActivePatient(patientId) {
+      if (state.aiBusy) {
+        toast('文书正在流式生成，请等待完成后再切换患者');
+        return;
+      }
       if (!patientId || patientId === state.activePatientId) return;
       state.activePatientId = patientId;
       state.diarizedSegments = [];
       state.ocrSnippets = [];
-      state.editingDocId = null;
-      const p = getActivePatient();
-      if (p && !p.draftText && p.docs && p.docs.length && countPendingMarks(p.docs[0].text) > 0) {
-        state.editingDocId = p.docs[0].id;
-      }
+      $('docNotesInput').value = '';
+      loadActiveCourseForPatient(getActivePatient());
     }
 
     function getActiveEditorText(p) {
@@ -1764,22 +2135,118 @@
         const doc = (p.docs || []).find(d => d.id === state.editingDocId);
         if (doc) return doc.text || '';
       }
-      return p.draftText || '';
+      return getDraftForDocType(p, state.activeDocType);
     }
 
     function setActiveEditorText(p, text) {
       if (!p) return;
+      migrateLegacyDraftIfNeeded(p);
+      const normType = normalizeDocType(state.activeDocType);
       const safe = text || '';
       if (state.editingDocId) {
         const doc = (p.docs || []).find(d => d.id === state.editingDocId);
         if (doc) {
           doc.text = safe;
           doc.updatedAtMs = Date.now();
-          p.draftText = '';
+          clearDraftForDocType(p, normType);
+          if (normType === '入院记录') p.draftText = '';
           return;
         }
       }
-      p.draftText = safe;
+      setDraftForDocType(p, normType, safe);
+      if (normType === '入院记录') p.draftText = '';
+    }
+
+    function loadArchivedDocIntoEditor(doc) {
+      if (!doc) return;
+      if (state.aiBusy) return toast('文书正在流式生成，请等待完成后再载入其他文书');
+      state.activeDocType = resolveDocTypeForDoc(doc.type);
+      const foundTpl = state.templates.find(t => docMatchesType(t.name, state.activeDocType));
+      if (foundTpl) state.activeTemplateId = foundTpl.id;
+      state.editingDocId = doc.id;
+      state.editorForceExpanded = true;
+      state.reviewMode = countPendingMarks(doc.text) > 0;
+      renderDoc();
+    }
+
+    function sendArchivedDocDirectly(doc) {
+      if (!doc) return;
+      sendWithYellowGuard(doc.text, () => {
+        doc.text = confirmAllMarks(doc.text);
+        doc.updatedAtMs = Date.now();
+        renderDoc();
+        renderHome();
+      });
+    }
+
+    function showArchivedDocsMenu() {
+      const p = getActivePatient();
+      if (!p) return;
+      if (!p.docs.length) {
+        openDialog(`已确认病历与归档文书（${p.bedNo} ${p.name}）`, '该患者暂无已归档病历，核对并归档后将自动收纳至此。', [{ text: '关闭', cls: 'btn-primary', fn: closeDialog }]);
+        return;
+      }
+      const html = p.docs.map(doc => {
+        const pending = countPendingMarks(doc.text);
+        const badge = pending > 0
+          ? `<span class="badge badge-amber tnum">${pending} 处待核</span>`
+          : '<span class="badge badge-green">已核对</span>';
+        return `<div class="sub-item" style="margin-bottom:8px;">
+          <div class="between">
+            <span class="tnum" style="font-weight:700;color:var(--text-primary);">${escapeHtml(doc.type)} · ${escapeHtml(doc.date)} ${escapeHtml(doc.time)}</span>
+            ${badge}
+          </div>
+          <div class="muted" style="margin-top:4px;">${escapeHtml(doc.text.replace(/\n/g, ' ').slice(0, 62))}...</div>
+          <div class="row" style="justify-content:flex-end;margin-top:8px;gap:6px;">
+            <button class="btn-compact arch-view-btn" data-docid="${doc.id}" style="background:var(--card);">查看</button>
+            <button class="btn-compact accent-soft arch-load-btn" data-docid="${doc.id}">载入编辑</button>
+            <button class="btn-compact accent arch-send-btn" data-docid="${doc.id}">发送打字</button>
+            <button class="btn-compact danger arch-del-btn" data-docid="${doc.id}">删除</button>
+          </div>
+        </div>`;
+      }).join('');
+      openDialog(`已确认病历与归档文书（${p.bedNo} ${p.name}）`, html, [{ text: '关闭', cls: 'btn-secondary', fn: closeDialog }], true);
+
+      $('dialogBody').querySelectorAll('.arch-view-btn').forEach(btn => {
+        btn.onclick = () => {
+          const doc = p.docs.find(x => x.id === btn.dataset.docid);
+          if (!doc) return;
+          openDialog(`${doc.type} · ${doc.date} ${doc.time}`, doc.text, [
+            { text: '删除', cls: 'btn-compact danger', fn: () => { p.docs = p.docs.filter(x => x.id !== doc.id); if (state.editingDocId === doc.id) { state.editingDocId = null; state.editorForceExpanded = false; } closeDialog(); renderDoc(); renderHome(); toast('已删除文书'); } },
+            { text: '载入编辑', cls: 'btn-secondary', fn: () => { closeDialog(); loadArchivedDocIntoEditor(doc); toast(`已载入《${doc.type}》`); } },
+            { text: '直接发送打字', cls: 'btn-primary', fn: () => { closeDialog(); sendArchivedDocDirectly(doc); } }
+          ]);
+        };
+      });
+      $('dialogBody').querySelectorAll('.arch-load-btn').forEach(btn => {
+        btn.onclick = () => {
+          const doc = p.docs.find(x => x.id === btn.dataset.docid);
+          if (!doc) return;
+          closeDialog();
+          loadArchivedDocIntoEditor(doc);
+          toast(`已载入《${doc.type}》`);
+        };
+      });
+      $('dialogBody').querySelectorAll('.arch-send-btn').forEach(btn => {
+        btn.onclick = () => {
+          const doc = p.docs.find(x => x.id === btn.dataset.docid);
+          if (!doc) return;
+          closeDialog();
+          sendArchivedDocDirectly(doc);
+        };
+      });
+      $('dialogBody').querySelectorAll('.arch-del-btn').forEach(btn => {
+        btn.onclick = () => {
+          const doc = p.docs.find(x => x.id === btn.dataset.docid);
+          if (!doc) return;
+          p.docs = p.docs.filter(x => x.id !== doc.id);
+          if (state.editingDocId === doc.id) { state.editingDocId = null; state.editorForceExpanded = false; }
+          closeDialog();
+          renderDoc();
+          renderHome();
+          toast('已删除文书');
+        };
+      });
     }
 
     // ==================== TAB 2: Doc Workspace ====================
@@ -1787,43 +2254,26 @@
       const p = getActivePatient();
       const tpl = getActiveTemplate();
       if (!p) return;
-      $('docPatientTitle').textContent = `${p.bedNo} ${p.name}（${p.gender} ${p.age}）${p.discharged ? ' · 已出院' : ''}`;
+      const activeLabel = (tpl && docMatchesType(tpl.name, state.activeDocType)) ? tpl.name : state.activeDocType;
+      const sexAge = [p.gender, p.age].filter(Boolean).join(' ');
+      $('docPatientTitle').textContent = `${p.bedNo} ${p.name}${sexAge ? `（${sexAge}）` : ''}${p.discharged ? ' · 已出院' : ''}`;
       $('docPatientSub').textContent = `住院号 ${p.admNo || '未填'} · ${p.diagnosis}`;
       $('btnDocDischarge').textContent = p.discharged ? '召回' : '出院';
       $('btnDocDischarge').className = 'btn-compact ' + (p.discharged ? 'accent-soft' : 'danger');
-      $('docActiveTplBadge').textContent = `${tpl.name} ▾`;
-      $('btnDocGenerate').textContent = `生成《${tpl.name}》`;
+      $('docActiveTplBadge').textContent = `${activeLabel} ▾`;
+      $('btnDocGenerate').textContent = `生成《${activeLabel}》`;
 
       $('docCourseRow').querySelectorAll('.pill').forEach(el => {
-        el.classList.toggle('active', el.dataset.course === tpl.name);
+        el.classList.toggle('active', normalizeDocType(el.dataset.course) === normalizeDocType(state.activeDocType));
       });
 
-      // Timeline
-      const tl = $('docTimelineList');
-      if (!p.docs.length) {
-        tl.innerHTML = '<div class="muted">暂无已归档文书，生成后点击「归档文书」保存</div>';
-      } else {
-        tl.innerHTML = p.docs.map(doc => {
-          const pending = countPendingMarks(doc.text);
-          return `<div class="sub-item doc-tl-item" data-docid="${doc.id}" style="cursor:pointer;">
-            <div class="between">
-              <span class="tnum" style="font-weight:600;color:var(--text-primary);">${escapeHtml(doc.type)} · ${escapeHtml(doc.date)} ${escapeHtml(doc.time)}</span>
-              ${pending > 0 ? `<span class="badge badge-amber tnum">${pending} 处待核</span>` : ''}
-            </div>
-            <div class="muted" style="margin-top:3px;">${escapeHtml(doc.text.replace(/\n/g, ' ').slice(0, 62))}...</div>
-          </div>`;
-        }).join('');
-        tl.querySelectorAll('.doc-tl-item').forEach(el => {
-          el.onclick = () => {
-            const doc = p.docs.find(d => d.id === el.dataset.docid);
-            if (!doc) return;
-            openDialog(`${doc.type} · ${doc.date} ${doc.time}`, doc.text, [
-              { text: '删除', cls: 'btn-compact danger', fn: () => { p.docs = p.docs.filter(x => x.id !== doc.id); if (state.editingDocId === doc.id) state.editingDocId = null; closeDialog(); renderDoc(); renderHome(); toast('已删除文书'); } },
-              { text: '载入校对/打字', cls: 'btn-primary', fn: () => { state.editingDocId = doc.id; closeDialog(); renderDoc(); toast('已载入原记录'); } }
-            ]);
-          };
-        });
-      }
+      // Secondary menu entry for confirmed & archived documents
+      const confirmedCount = (p.docs || []).filter(d => countPendingMarks(d.text) === 0).length;
+      const totalCount = (p.docs || []).length;
+      $('docConfirmedEntryLabel').textContent = `已确认病历 (${confirmedCount})`;
+      $('docConfirmedEntryMeta').textContent = totalCount === 0
+        ? '暂无归档'
+        : (totalCount > confirmedCount ? `全部归档 ${totalCount} 份 · 查看/发送` : '查看 / 载入 / 发送');
 
       // Materials: Diarized segments
       const dBox = $('docDiarizedBox');
@@ -1866,8 +2316,82 @@
 
       $('docSourceEdit').value = getActiveEditorText(p);
       renderYellowReview();
+      updateEditorCardVisibility();
       syncBleUi();
     }
+
+    $('btnConfirmedDocsMenu').onclick = () => showArchivedDocsMenu();
+    $('btnManualWriteDoc').onclick = () => {
+      state.editorForceExpanded = true;
+      state.reviewMode = false;
+      updateEditorCardVisibility();
+      renderYellowReview();
+      $('docSourceEdit').focus();
+    };
+
+    function updateEditorCardVisibility() {
+      const p = getActivePatient();
+      const hasBody = !!getActiveEditorText(p).trim();
+      const visible = state.editorForceExpanded || state.editingDocId !== null || hasBody;
+      $('docYellowReviewCard').classList.toggle('hidden', !visible);
+    }
+
+    function confirmAllAndArchive() {
+      const p = getActivePatient();
+      if (!p) return;
+      const cur = getActiveEditorText(p).trim();
+      if (!cur) return toast('当前没有可确认的文书内容');
+      const clean = confirmAllMarks(cur).trim();
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      let updated = false;
+      if (state.editingDocId) {
+        const doc = p.docs.find(d => d.id === state.editingDocId);
+        if (doc) {
+          doc.text = clean;
+          doc.time = timeStr;
+          doc.updatedAtMs = Date.now();
+          updated = true;
+        }
+      }
+      if (!updated) {
+        p.docs.unshift({
+          id: 'd_' + Date.now(),
+          type: state.activeDocType || '病程记录',
+          date: `${now.getMonth() + 1}月${now.getDate()}日`,
+          time: timeStr,
+          updatedAtMs: Date.now(),
+          text: clean
+        });
+      }
+      clearDraftForDocType(p, state.activeDocType);
+      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+      state.editingDocId = null;
+      state.editorForceExpanded = false;
+      $('docSourceEdit').value = '';
+      renderDoc();
+      renderHome();
+      toast('已核对完成并收纳入「已确认病历」');
+    }
+
+    $('btnFullscreenProofread').onclick = () => {
+      const p = getActivePatient();
+      if (!p) return;
+      const text = getActiveEditorText(p);
+      const html = `<textarea id="fsProofEdit" style="min-height:260px;">${escapeHtml(text)}</textarea>`;
+      openDialog(`全屏精校 · ${state.activeDocType}`, html, [
+        { text: '完成返回', cls: 'btn-secondary', fn: () => {
+          setActiveEditorText(p, $('fsProofEdit').value);
+          closeDialog();
+          renderDoc();
+        }},
+        { text: '一键确认并收纳', cls: 'btn-primary', fn: () => {
+          setActiveEditorText(p, $('fsProofEdit').value);
+          closeDialog();
+          confirmAllAndArchive();
+        }}
+      ], true);
+    };
 
     function roleMeta(role) {
       if (role === 'doctor') return { label: '医生', cls: 'badge-accent' };
@@ -1928,24 +2452,25 @@
       renderYellowReview();
       syncBleUi();
     };
-    $('btnConfirmAllMarks').onclick = () => {
-      const p = getActivePatient();
-      if (!p) return;
-      const next = confirmAllMarks(getActiveEditorText(p));
-      setActiveEditorText(p, next);
-      $('docSourceEdit').value = next;
-      renderDoc();
-      toast('已确认全部标黄待核内容');
-    };
+    $('btnConfirmAllMarks').onclick = () => confirmAllAndArchive();
 
     $('docCourseRow').querySelectorAll('.pill').forEach(pill => {
       pill.onclick = () => {
-        const target = pill.dataset.course;
-        const found = state.templates.find(t => t.name === target || t.name.includes(target));
-        if (found) state.activeTemplateId = found.id;
+        if (state.aiBusy) return toast('文书正在流式生成，请等待完成后再切换病程');
+        const p = getActivePatient();
+        const target = normalizeDocType(pill.dataset.course);
+        if (!target) return;
+        if (p) {
+          setActiveEditorText(p, $('docSourceEdit').value);
+        }
         state.editingDocId = null;
+        state.editorForceExpanded = false;
+        state.activeDocType = target;
+        const found = state.templates.find(t => docMatchesType(t.name, target));
+        if (found) state.activeTemplateId = found.id;
+        loadActiveCourseForPatient(p);
         renderDoc();
-        toast(`已切换至「${target}」，将自动携带历史病历上下文`);
+        toast(`已切换至「${target}」`);
       };
     });
 
@@ -1982,9 +2507,14 @@
 
     $('docActiveTplBadge').onclick = () => {
       const idx = state.templates.findIndex(t => t.id === state.activeTemplateId);
-      state.activeTemplateId = state.templates[(idx + 1) % state.templates.length].id;
+      const nextTpl = state.templates[(idx + 1) % state.templates.length];
+      state.activeTemplateId = nextTpl.id;
+      const p = getActivePatient();
+      if (p) setActiveEditorText(p, $('docSourceEdit').value);
+      state.activeDocType = resolveDocTypeForDoc(nextTpl.name);
+      loadActiveCourseForPatient(p);
       renderDoc();
-      toast('已切换模板：' + getActiveTemplate().name);
+      toast('已切换模板：' + nextTpl.name);
     };
 
     $('btnDocRecord').onclick = () => {
@@ -2017,8 +2547,11 @@
     });
 
     $('btnDocGenerate').onclick = () => {
+      if (state.aiBusy) return;
       const p = getActivePatient();
       const tpl = getActiveTemplate();
+      const reqPatientId = p ? p.id : '';
+      const reqDocType = normalizeDocType(state.activeDocType);
       const voiceTxt = state.diarizedSegments.map(s => s.text).join('；') || '患者诉近期症状持续';
       const ocrTxt = state.ocrSnippets.join('；') || '{{待核:完善血常规、心肌酶谱及心电图}}';
       const generated = tpl.content.split('\n').map(h => {
@@ -2032,21 +2565,35 @@
       }).join('\n');
 
       if (state.genMode !== '润色纠错') state.editingDocId = null;
+      state.aiBusy = true;
+      state.editorForceExpanded = true;
       setActiveEditorText(p, '');
+      updateEditorCardVisibility();
       $('btnDocGenerate').disabled = true;
       let i = 0;
       const iv = setInterval(() => {
         i += 14;
-        setActiveEditorText(p, generated.slice(0, i));
-        $('docSourceEdit').value = getActiveEditorText(p);
-        renderYellowReview();
-        syncBleUi();
+        const sameTarget = getActivePatient()?.id === reqPatientId && normalizeDocType(state.activeDocType) === reqDocType;
+        if (sameTarget) {
+          setActiveEditorText(p, generated.slice(0, i));
+          $('docSourceEdit').value = getActiveEditorText(p);
+          renderYellowReview();
+          syncBleUi();
+        }
         if (i >= generated.length) {
           clearInterval(iv);
+          state.aiBusy = false;
           $('btnDocGenerate').disabled = false;
-          state.reviewMode = true;
-          renderDoc();
-          toast('文书生成完成，标黄项可单点确认');
+          if (sameTarget) {
+            state.reviewMode = true;
+            renderDoc();
+            toast('文书生成完成，标黄项可单点确认');
+          } else {
+            const targetPat = state.patients.find(x => x.id === reqPatientId);
+            if (targetPat) setDraftForDocType(targetPat, reqDocType, generated);
+            renderDoc();
+            toast(`原患者《${reqDocType}》已生成并保存至对应病程草稿`);
+          }
         }
       }, 22);
     };
@@ -2103,42 +2650,82 @@
       if (!txt) return toast('文书正文为空，无法归档');
       const now = new Date();
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const pending = countPendingMarks(txt);
       if (state.editingDocId) {
         const doc = p.docs.find(d => d.id === state.editingDocId);
         if (doc) {
           doc.text = txt;
           doc.time = timeStr + '(改)';
           doc.updatedAtMs = Date.now();
-          p.draftText = '';
-          renderDoc();
-          toast('已覆盖更新原记录');
+          clearDraftForDocType(p, state.activeDocType);
+          if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+          if (pending === 0) {
+            state.editingDocId = null;
+            state.editorForceExpanded = false;
+            $('docSourceEdit').value = '';
+            renderDoc();
+            renderHome();
+            toast('已核对完成并收纳入「已确认病历」');
+          } else {
+            renderDoc();
+            renderHome();
+            toast('已覆盖更新原记录');
+          }
           return;
         }
       }
-      const doc = { id: 'd_' + Date.now(), type: getActiveTemplate().name, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: timeStr, updatedAtMs: Date.now(), text: txt };
+      const doc = { id: 'd_' + Date.now(), type: state.activeDocType || getActiveTemplate().name, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: timeStr, updatedAtMs: Date.now(), text: txt };
       p.docs.unshift(doc);
-      p.draftText = '';
-      state.editingDocId = doc.id;
-      renderDoc();
-      toast(`已归档至 ${p.bedNo} ${p.name}`);
+      clearDraftForDocType(p, state.activeDocType);
+      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+      if (pending === 0) {
+        state.editingDocId = null;
+        state.editorForceExpanded = false;
+        $('docSourceEdit').value = '';
+        renderDoc();
+        renderHome();
+        toast('已核对完成并收纳入「已确认病历」');
+      } else {
+        state.editingDocId = doc.id;
+        renderDoc();
+        renderHome();
+        toast(`已归档至 ${p.bedNo} ${p.name}`);
+      }
     };
 
     $('btnClearDoc').onclick = () => {
       const p = getActivePatient();
       state.editingDocId = null;
-      p.draftText = '';
+      state.editorForceExpanded = false;
+      clearDraftForDocType(p, state.activeDocType);
+      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+      $('docSourceEdit').value = '';
       renderDoc();
     };
 
     // ==================== ESP32 Guarded Typing + LCD Simulator ====================
+    function setTypingMode(mode, notify = false) {
+      state.typingMode = Number(mode) === 2 ? 2 : 1;
+      localStorage.setItem('bt_typing_mode', String(state.typingMode));
+      syncBleUi();
+      if (notify) {
+        toast('已切换输入编码：' + (state.typingMode === 2 ? 'Unicode（Word / Win11）' : 'GBK（医院 HIS / Win10）'));
+      }
+    }
+
     function syncBleUi() {
       const p = getActivePatient();
       const bytes = new TextEncoder().encode(getActiveEditorText(p)).length;
       $('sendByteCount').textContent = `${bytes} / 32768 B`;
       const spdNames = { 1: '极速', 2: '标准', 3: '稳妥' };
-      $('sendMetaLeft').textContent = `GBK 中文 · ${spdNames[state.speedLevel]}速度`;
-      $('btnDelayToggle').textContent = state.delay3s ? '3秒倒计时: 开' : '3秒倒计时: 关';
+      const modeShort = state.typingMode === 2 ? 'Unicode(Word)' : 'GBK(HIS)';
+      $('sendMetaLeft').textContent = `${modeShort} · ${spdNames[state.speedLevel]} ▾`;
+      $('btnDelayToggle').textContent = state.delay3s ? '3秒倒计时:开' : '3秒倒计时:关';
       $('btnDelayToggle').style.color = state.delay3s ? 'var(--accent)' : 'var(--text-muted)';
+
+      document.querySelectorAll('.enc-pill').forEach(el => {
+        el.classList.toggle('active', Number(el.dataset.enc) === state.typingMode);
+      });
 
       const btn = $('btnSendEsp32');
       if (state.typing) {
@@ -2160,7 +2747,7 @@
       if (!state.typing) {
         $('lcdStatus').textContent = state.bleConnected ? 'READY' : 'WAIT BLE';
         $('lcdStatus').style.color = state.bleConnected ? '#38e06e' : '#ffd240';
-        $('lcdSub').textContent = state.bleConnected ? 'CONNECTED' : 'SCAN PHONE';
+        $('lcdSub').textContent = state.bleConnected ? (state.typingMode === 2 ? 'UNICODE' : 'GBK MODE') : 'SCAN PHONE';
         $('lcdBar').classList.remove('show');
       }
 
@@ -2169,6 +2756,7 @@
       $('setBleSub').textContent = state.bleConnected ? '已连接 BLE-Typer-S3 · 单包 180 B' : '未连接 · 点击右上角连接 BLE-Typer-S3';
     }
 
+    $('sendMetaLeft').onclick = () => setTypingMode(state.typingMode === 2 ? 1 : 2, true);
     $('btnDelayToggle').onclick = () => { state.delay3s = !state.delay3s; syncBleUi(); };
 
     function sendWithYellowGuard(text, onConfirmClean) {
@@ -2179,6 +2767,7 @@
       }
       if (!text || !text.trim()) return toast('待发送内容为空');
       const guard = checkBeforeTyping(text);
+      const sanitizedText = sanitizeForTyping(guard.cleanText);
       if (!guard.canSendDirectly) {
         const listText = `检测到 ${guard.pendingCount} 处未确认标黄待核内容：\n\n`
           + guard.pendingSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')
@@ -2194,15 +2783,16 @@
               if (p) setActiveEditorText(p, confirmAllMarks(getActiveEditorText(p)));
               renderDoc();
             }
-            dispatchBleTyping(guard.cleanText);
+            dispatchBleTyping(sanitizedText);
           }}
         ]);
       } else {
-        dispatchBleTyping(guard.cleanText);
+        dispatchBleTyping(sanitizedText);
       }
     }
 
     function dispatchBleTyping(cleanText) {
+      window._lastTypedText = cleanText;
       const start = () => {
         const total = cleanText.length;
         let done = 0;
@@ -2266,7 +2856,17 @@
         return;
       }
       const p = getActivePatient();
-      sendWithYellowGuard(getActiveEditorText(p), () => {
+      const text = getActiveEditorText(p);
+      if (!text.trim()) {
+        if (p && p.docs && p.docs.length) {
+          toast('当前草稿为空，请从「已确认病历」选择发送');
+          showArchivedDocsMenu();
+        } else {
+          toast('待发送内容为空');
+        }
+        return;
+      }
+      sendWithYellowGuard(text, () => {
         if (p) setActiveEditorText(p, confirmAllMarks(getActiveEditorText(p)));
         renderDoc();
       });
@@ -2305,7 +2905,9 @@
           openDialog(dr.n, full, [
             { text: '插入文书正文', cls: 'btn-primary', fn: () => {
               const p = getActivePatient();
-              p.draftText = p.draftText ? (p.draftText + '\n' + dosage) : dosage;
+              const cur = getActiveEditorText(p);
+              state.editorForceExpanded = true;
+              setActiveEditorText(p, cur ? (cur + '\n' + dosage) : dosage);
               closeDialog(); switchTab('doc'); toast('已插入药品用法用量');
             }}
           ]);
@@ -2338,7 +2940,9 @@
           openDialog(`${state.selectedFanwenCat} · ${title}`, item.text || '', [
             { text: '套用至文书', cls: 'btn-primary', fn: () => {
               const p = getActivePatient();
-              p.draftText = item.text || '';
+              state.editingDocId = null;
+              state.editorForceExpanded = true;
+              setActiveEditorText(p, item.text || '');
               closeDialog(); switchTab('doc'); toast('已套用范文：' + title);
             }}
           ]);
@@ -2577,6 +3181,7 @@
           createdAtMs: p.createdAtMs || 0,
           dischargedAtMs: p.discharged ? (p.dischargedAtMs || Date.now()) : 0,
           draftText: p.draftText || '',
+          docTypeDrafts: Object.assign({}, p.docTypeDrafts || {}),
           records: (p.docs || []).map(d => ({
             id: d.id, docType: d.type, title: d.type, content: d.text,
             createdAtMs: d.updatedAtMs || 0, updatedAtMs: d.updatedAtMs || 0,
@@ -2629,6 +3234,7 @@
           discharged: p.status === '已出院',
           dischargedAtMs: p.status === '已出院' ? (p.dischargedAtMs || Date.now()) : 0,
           createdAtMs: p.createdAtMs || 0, draftText: p.draftText || '',
+          docTypeDrafts: Object.assign({}, p.docTypeDrafts || {}),
           docs: (p.records || []).map(r => ({
             id: r.id, type: r.docType || r.title || '病历', date: r.date || '导入', time: r.time || '',
             updatedAtMs: r.updatedAtMs || 0, text: r.content || ''
@@ -2669,6 +3275,9 @@
         syncBleUi();
       };
     });
+    document.querySelectorAll('.enc-pill').forEach(el => {
+      el.onclick = () => setTypingMode(Number(el.dataset.enc), true);
+    });
     $('setLcdName').oninput = (e) => {
       e.target.value = e.target.value.replace(/[^a-zA-Z0-9 ._-]/g, '').toUpperCase().slice(0, 12);
     };
@@ -2691,10 +3300,13 @@
       admCreatedPatientId = null;
       $('admBed').value = '';
       $('admName').value = '';
+      $('admSex').value = '男';
       $('admAge').value = '';
       $('admNo').value = '';
       $('admDiag').value = '';
       $('admIncludeFirstCourse').checked = false;
+      $('admExtractStatus').classList.add('hidden');
+      $('admExtractStatus').textContent = '';
       $('admTemplate').innerHTML = state.templates.map(t => `<option value="${t.id}">${escapeHtml(t.name)} · ${escapeHtml(t.department)}</option>`).join('');
       updateAdmSummaries();
       $('admFormStage').classList.remove('hidden');
@@ -2706,20 +3318,61 @@
     function updateAdmSummaries() {
       $('admVoiceSummary').textContent = admCapturedSegments.length
         ? `已采集 ${admCapturedSegments.length} 段医患对话转写`
-        : '点击进入专注录音页，自动转写并标注医患角色';
+        : '先开口说一遍患者信息与病情，自动填入下方表单';
+      $('btnAdmReExtract').classList.toggle('hidden', admCapturedSegments.length === 0);
       $('admOcrSummary').textContent = admCapturedOcrs.length
         ? `已识别 ${admCapturedOcrs.length} 份检验/影像报告`
         : '尚未采集报告图片，支持高清拍照与相册识别';
     }
+
+    function extractAndFillAdmissionForm(customTranscript) {
+      const transcript = (customTranscript != null)
+        ? String(customTranscript)
+        : admCapturedSegments.map(s => s.text).join('，');
+      if (!transcript.trim()) return;
+      const info = extractPatientInfoByRegex(transcript);
+      let filled = 0;
+      if (info.bedNo) { $('admBed').value = info.bedNo; filled++; }
+      if (info.name) { $('admName').value = info.name; filled++; }
+      if (info.gender === '男' || info.gender === '女') { $('admSex').value = info.gender; filled++; }
+      if (info.age) { $('admAge').value = info.age; filled++; }
+      if (info.admNo) { $('admNo').value = info.admNo; filled++; }
+      if (info.diagnosis) { $('admDiag').value = info.diagnosis; filled++; }
+
+      let matchedTpl = '';
+      if (info.suggestedTemplateKeyword) {
+        const found = state.templates.find(t => docMatchesType(t.name, info.suggestedTemplateKeyword));
+        if (found) { $('admTemplate').value = found.id; matchedTpl = found.name; }
+      }
+      const statusEl = $('admExtractStatus');
+      statusEl.classList.remove('hidden');
+      if (filled > 0) {
+        const msg = `已从录音自动填入 ${filled} 项基础信息，可核对微调` + (matchedTpl ? ` · 匹配模板「${matchedTpl}」` : '');
+        statusEl.textContent = msg;
+        toast(msg);
+      } else {
+        statusEl.textContent = '已完成录音转写，未识别出明确基础信息，请手动填写';
+      }
+    }
+
+    window.simulateAdmissionVoiceTranscript = (transcriptText) => {
+      admCapturedSegments.push({ role: 'doctor', text: String(transcriptText || '') });
+      updateAdmSummaries();
+      extractAndFillAdmissionForm();
+    };
 
     $('btnCloseAdmission').onclick = () => $('admissionOverlay').classList.remove('show');
     $('btnAdmRecord').onclick = () => {
       openRecorder('新入院问诊录音', (segs) => {
         admCapturedSegments.push(...segs);
         updateAdmSummaries();
-        toast('问诊录音转写已返回建档页');
-      });
+        extractAndFillAdmissionForm();
+      }, [
+        { role: 'doctor', text: '16床王建军、男、54岁、住院证号2026122806、手机号13812345678、初步诊断：右上腹痛胆囊结石' },
+        { role: 'patient_or_other', text: '昨晚进食油腻后右上腹阵发性绞痛，伴恶心，无明显畏寒发热。' }
+      ]);
     };
+    $('btnAdmReExtract').onclick = () => extractAndFillAdmissionForm();
     $('btnAdmLabOcr').onclick = () => { admCapturedOcrs.push('【检验报告单】WBC 11.4×10⁹/L，中性粒细胞 82%，CRP 34 mg/L'); updateAdmSummaries(); toast('检验单 OCR 识别完成'); };
     $('btnAdmImgOcr').onclick = () => { admCapturedOcrs.push('【影像报告单】胸部 CT 示右肺下叶斑片状渗出影'); updateAdmSummaries(); toast('影像报告 OCR 识别完成'); };
     $('btnAdmGalOcr').onclick = () => { admCapturedOcrs.push('【相册报告单】空腹血糖 6.1 mmol/L，肝肾功能正常'); updateAdmSummaries(); toast('相册图片 OCR 识别完成'); };
@@ -2751,12 +3404,16 @@
         id: 'p_' + Date.now(), bedNo, name, gender, age, admNo, diagnosis,
         discharged: false, dischargedAtMs: 0, createdAtMs: Date.now(),
         draftText: '',
+        docTypeDrafts: {},
         docs: [newDoc]
       };
       state.patients.unshift(newPat);
       state.activePatientId = newPat.id;
+      state.activeDocType = '入院记录';
       state.editingDocId = newDoc.id;
+      state.editorForceExpanded = true;
       admCreatedPatientId = newPat.id;
+      $('docNotesInput').value = '';
       state.diarizedSegments = admCapturedSegments.length ? [...admCapturedSegments] : [];
       state.ocrSnippets = admCapturedOcrs.length ? [...admCapturedOcrs] : [];
 
@@ -2782,6 +3439,7 @@
     let recSec = 0;
     let recInterval = null;
     let recCallback = null;
+    let recMockSegments = null;
     let recResultSegments = [];
 
     function initWaveformBars() {
@@ -2789,8 +3447,9 @@
       wf.innerHTML = Array.from({ length: 24 }, () => '<div class="wave-bar" style="height:12px;"></div>').join('');
     }
 
-    function openRecorder(title, cb) {
+    function openRecorder(title, cb, mockSegments) {
       recCallback = cb;
+      recMockSegments = Array.isArray(mockSegments) ? mockSegments : null;
       recActive = false;
       recSec = 0;
       recResultSegments = [];
@@ -2838,11 +3497,13 @@
         $('recBtnCaption').textContent = '转写标注中';
         $('recHint').textContent = '正在转写音频（超过 110 秒自动分片）并标注医患角色...';
         setTimeout(() => {
-          recResultSegments = [
-            { role: 'doctor', text: '昨晚睡眠怎么样，胸闷气短有没有好转？' },
-            { role: 'patient_or_other', text: '比昨天轻了一些，夜间可以平卧，今天早上没再心慌。' },
-            { role: 'uncertain', text: '今天复查心肌酶和心电图，血钾注意再看一次。' }
-          ];
+          recResultSegments = recMockSegments
+            ? recMockSegments.map(s => ({ role: s.role, text: s.text }))
+            : [
+                { role: 'doctor', text: '昨晚睡眠怎么样，胸闷气短有没有好转？' },
+                { role: 'patient_or_other', text: '比昨天轻了一些，夜间可以平卧，今天早上没再心慌。' },
+                { role: 'uncertain', text: '今天复查心肌酶和心电图，血钾注意再看一次。' }
+              ];
           renderRecDiarization();
           $('recCaptureStage').classList.add('hidden');
           $('recReviewStage').classList.remove('hidden');
@@ -2872,7 +3533,7 @@
       });
     }
 
-    $('btnRecRestart').onclick = () => openRecorder($('recTitle').textContent, recCallback);
+    $('btnRecRestart').onclick = () => openRecorder($('recTitle').textContent, recCallback, recMockSegments);
     $('btnRecConfirm').onclick = () => {
       $('recorderOverlay').classList.remove('show');
       if (recCallback) recCallback(recResultSegments);
