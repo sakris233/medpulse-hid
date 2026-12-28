@@ -15,7 +15,7 @@ public final class TypingTextSanitizer {
             Pattern.compile("^[ \\t]{0,3}#{1,6}(?=[^#\\s])(.*)$");
     private static final Pattern FENCED_CODE_DELIMITER =
             Pattern.compile("^[ \\t]{0,3}(?:```|~~~).*$");
-    private static final Pattern BLOCKQUOTE_PREFIX = Pattern.compile("^[ \\t]{0,3}>[ \\t]?");
+    private static final Pattern BLOCKQUOTE_PREFIX = Pattern.compile("^[ \\t]{0,3}>(?:[ \\t]+|$)");
     private static final Pattern INLINE_CODE = Pattern.compile("`([^`\\n]+)`");
     private static final Pattern HORIZONTAL_RULE =
             Pattern.compile("^[ \\t]*(?:-{3,}|\\*{3,}|_{3,})[ \\t]*$");
@@ -52,7 +52,9 @@ public final class TypingTextSanitizer {
             if (FENCED_CODE_DELIMITER.matcher(line).matches()) {
                 continue;
             }
-            line = BLOCKQUOTE_PREFIX.matcher(line).replaceFirst("");
+            while (BLOCKQUOTE_PREFIX.matcher(line).find()) {
+                line = BLOCKQUOTE_PREFIX.matcher(line).replaceFirst("");
+            }
             if (FENCED_CODE_DELIMITER.matcher(line).matches()) {
                 continue;
             }

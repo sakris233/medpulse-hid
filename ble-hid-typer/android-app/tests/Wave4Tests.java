@@ -56,6 +56,8 @@ public final class Wave4Tests {
         runner.accept("Wave4 LLM-wins field-by-field fallback merge", checked(Wave4Tests::testExtractionMerge));
         runner.accept("Wave4 typing sanitizer Markdown removal and marker preservation", checked(Wave4Tests::testTypingSanitizer));
         runner.accept("Wave4 typing sanitizer fences inline code and blockquotes", checked(Wave4Tests::testTypingSanitizerBlocksAndInlineCode));
+        runner.accept("Wave4 typing sanitizer preserves line-start clinical inequalities",
+                checked(Wave4Tests::testTypingSanitizerPreservesClinicalInequalities));
         runner.accept("Wave4 clinical prompt plain-text contract", checked(Wave4Tests::testPlainTextPromptHardening));
         runner.accept("Wave4 PatientRecord per-document-type draft isolation", checked(Wave4Tests::testPatientRecordDrafts));
         runner.accept("Wave4 PatientRecord pending counts include per-document drafts", checked(Wave4Tests::testPatientRecordPendingCountsIncludeDocTypeDrafts));
@@ -527,7 +529,47 @@ public final class Wave4Tests {
         String quoted = "> 注意：患者青霉素过敏\n  >\t第二行\n    > 保留";
         assertEquals("注意：患者青霉素过敏\n第二行\n    > 保留",
                 TypingTextSanitizer.sanitizeForTyping(quoted),
-                "up to three spaces or tabs and one optional quote spacer are removed only at line start");
+                "up to three leading spaces or tabs and a quote marker followed by whitespace are removed only at line start");
+    }
+
+    private static void testTypingSanitizerPreservesClinicalInequalities() throws IOException {
+        assertEquals(">50ml", TypingTextSanitizer.sanitizeForTyping(">50ml"),
+                "line-start >50ml is a clinical inequality and keeps its leading >");
+        assertEquals(">38.5℃", TypingTextSanitizer.sanitizeForTyping(">38.5℃"),
+                "line-start >38.5℃ is a clinical inequality and keeps its leading >");
+        assertEquals(">38.5C", TypingTextSanitizer.sanitizeForTyping(">38.5C"),
+                "line-start >38.5C is a clinical inequality and keeps its leading >");
+        assertEquals(">140/90mmHg", TypingTextSanitizer.sanitizeForTyping(">140/90mmHg"),
+                "line-start >140/90mmHg is a clinical inequality and keeps its leading >");
+
+        String mixed = "> 注意：患者青霉素过敏\n> > 二级引用\n>50ml\n>38.5℃\n>38.5C\n>140/90mmHg";
+        assertEquals("注意：患者青霉素过敏\n二级引用\n>50ml\n>38.5℃\n>38.5C\n>140/90mmHg",
+                TypingTextSanitizer.sanitizeForTyping(mixed),
+                "real quotes strip, including nested markers, while clinical inequalities stay intact");
+        assertEquals("", TypingTextSanitizer.sanitizeForTyping(">"),
+                "a quote marker followed by end of line still strips");
+
+        String tightenedQuote = "^[ \\t]{0,3}>(?:[ \\t]+|$)";
+        Path preview = findExisting(
+                Paths.get("android-app", "preview.html"),
+                Paths.get("preview.html"));
+        String html = new String(Files.readAllBytes(preview), StandardCharsets.UTF_8);
+        assertTrue(html.contains("while (/" + tightenedQuote + "/.test(line))"),
+                "preview sanitizeForTyping loops with the tightened blockquote expression");
+        assertTrue(html.contains("line = line.replace(/" + tightenedQuote + "/, '');"),
+                "preview strips only quote markers followed by horizontal whitespace or end of line");
+        assertFalse(html.contains("^[ \\t]{0,3}>[ \\t]?"),
+                "preview no longer uses the loose optional-space blockquote expression");
+
+        Path javaSource = findExisting(
+                Paths.get("android-app", "src", "com", "bletyper", "app", "model", "TypingTextSanitizer.java"),
+                Paths.get("src", "com", "bletyper", "app", "model", "TypingTextSanitizer.java"));
+        String java = new String(Files.readAllBytes(javaSource), StandardCharsets.UTF_8);
+        String javaQuoteLiteral = "^[ \\\\t]{0,3}>(?:[ \\\\t]+|$)";
+        assertTrue(java.contains("Pattern.compile(\"" + javaQuoteLiteral + "\")"),
+                "Java sanitizer declares the same tightened blockquote expression as preview");
+        assertFalse(java.contains("[ \\\\t]?"),
+                "Java sanitizer no longer uses the loose optional-space blockquote expression");
     }
 
     private static void testPatientRecordPendingCountsIncludeDocTypeDrafts() {

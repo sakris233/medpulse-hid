@@ -1621,8 +1621,8 @@
         if (/^[ \t]{0,3}(?:`{3,}|~{3,}).*$/.test(line)) {
           continue;
         }
-        while (/^[ \t]{0,3}>[ \t]?/.test(line)) {
-          line = line.replace(/^[ \t]{0,3}>[ \t]?/, '');
+        while (/^[ \t]{0,3}>(?:[ \t]+|$)/.test(line)) {
+          line = line.replace(/^[ \t]{0,3}>(?:[ \t]+|$)/, '');
         }
         if (/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/.test(line)) {
           line = '';
