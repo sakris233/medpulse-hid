@@ -334,6 +334,7 @@ public final class LocalBackupCodec {
             object.put("createdAtMs", patient.createdAtMs);
             object.put("dischargedAtMs", patient.dischargedAtMs);
             object.put("draftText", safe(patient.draftText));
+            object.put("docTypeDrafts", encodeDocTypeDrafts(patient.docTypeDrafts, "patients[" + i + "].docTypeDrafts"));
             List<Object> records = new ArrayList<>(patient.records.size());
             java.util.Set<String> recordIds = new java.util.HashSet<>();
             for (int j = 0; j < patient.records.size(); j++) {
@@ -414,7 +415,7 @@ public final class LocalBackupCodec {
             StoreJson.requireKeys(object, location,
                     "id", "bedNo", "name", "gender", "age", "admNo", "phone",
                     "diagnosis", "templateId", "status", "createdAtMs", "dischargedAtMs",
-                    "records", "draftText", "bed", "sex", "diag");
+                    "records", "draftText", "docTypeDrafts", "bed", "sex", "diag");
             PatientRecord patient = new PatientRecord();
             patient.id = StoreJson.requiredString(object, "id", location);
             requireNonEmptyDecoded(patient.id, location + ".id");
@@ -437,6 +438,22 @@ public final class LocalBackupCodec {
             patient.createdAtMs = StoreJson.optionalLong(object, "createdAtMs", 0L);
             patient.dischargedAtMs = StoreJson.requiredLong(object, "dischargedAtMs", location);
             patient.draftText = StoreJson.optionalString(object, "draftText", "");
+            Object draftsValue = object.get("docTypeDrafts");
+            if (draftsValue != null) {
+                Map<String, Object> drafts = StoreJson.asObject(
+                        draftsValue, location + ".docTypeDrafts");
+                for (Map.Entry<String, Object> entry : drafts.entrySet()) {
+                    if (entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                        throw new IllegalArgumentException(
+                                location + ".docTypeDrafts contains an empty document type");
+                    }
+                    if (!(entry.getValue() instanceof String)) {
+                        throw new IllegalArgumentException(location + ".docTypeDrafts[" + entry.getKey()
+                                + "] must be a string");
+                    }
+                    patient.docTypeDrafts.put(entry.getKey(), (String) entry.getValue());
+                }
+            }
             if (patient.createdAtMs < 0L || patient.dischargedAtMs < 0L) {
                 throw new IllegalArgumentException(location + " timestamps must not be negative");
             }
@@ -558,6 +575,10 @@ public final class LocalBackupCodec {
             existing.createdAtMs = incoming.createdAtMs;
             existing.dischargedAtMs = incoming.dischargedAtMs;
             existing.draftText = incoming.draftText;
+            existing.docTypeDrafts = new LinkedHashMap<>();
+            if (incoming.docTypeDrafts != null) {
+                existing.docTypeDrafts.putAll(incoming.docTypeDrafts);
+            }
             changed = true;
         }
         LinkedHashMap<String, ClinicalDoc> docs = new LinkedHashMap<>();
@@ -615,6 +636,10 @@ public final class LocalBackupCodec {
         copy.createdAtMs = source.createdAtMs;
         copy.dischargedAtMs = source.dischargedAtMs;
         copy.draftText = source.draftText;
+        copy.docTypeDrafts = new LinkedHashMap<>();
+        if (source.docTypeDrafts != null) {
+            copy.docTypeDrafts.putAll(source.docTypeDrafts);
+        }
         copy.records = new ArrayList<>();
         if (source.records != null) {
             for (ClinicalDoc doc : source.records) {
@@ -645,6 +670,21 @@ public final class LocalBackupCodec {
 
     private static String safe(String value) {
         return value != null ? value : "";
+    }
+
+    private static Map<String, Object> encodeDocTypeDrafts(Map<String, String> drafts,
+                                                            String location) {
+        Map<String, Object> encoded = new LinkedHashMap<>();
+        if (drafts == null) {
+            return encoded;
+        }
+        for (Map.Entry<String, String> entry : drafts.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                throw new IllegalArgumentException(location + " contains an empty document type");
+            }
+            encoded.put(entry.getKey(), safe(entry.getValue()));
+        }
+        return encoded;
     }
 
     private static void requireText(String value, String location) {
