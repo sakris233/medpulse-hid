@@ -308,6 +308,13 @@ void lcdRender(const LcdStatus &st) {
   drawText(12, 4, st.bleConnected ? "BLE:ON" : "BLE:WAIT",
            st.bleConnected ? kColorGreen : kColorYellow, 1);
 
+  // Encoding mode badge centered between BLE and USB indicators
+  const bool isUnicode = (st.altMode == 2);
+  const char *modeText = isUnicode ? "UNI" : "GBK";
+  const uint16_t modeColor = isUnicode ? kColorYellow : kColorSky;
+  fbRectOutline(76, 2, 25, 11, isUnicode ? kColorYellow : kColorDarkGray);
+  drawText(80, 4, modeText, modeColor, 1);
+
   const char *usbText = st.usbReady ? "USB:OK" : "USB:--";
   drawText(kLcdW - textWidth(usbText, 1) - 4, 4, usbText,
            st.usbReady ? kColorCyan : kColorRed, 1);

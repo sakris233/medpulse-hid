@@ -13,6 +13,7 @@ import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * BLE HID typer protocol controller synchronized with {@link BleSessionManager}.
- * Preserves the ESP32-S3 NUS GATT protocol (CMD_BEGIN..CMD_SET_NAME) across all screens.
+ * Preserves the ESP32-S3 NUS GATT protocol (CMD_BEGIN..CMD_SET_MODE) across all screens.
  */
 public final class BleHidController {
 
@@ -44,14 +45,20 @@ public final class BleHidController {
     private static final byte CMD_STOP = 0x04;
     private static final byte CMD_STATUS = 0x05;
     private static final byte CMD_SET_NAME = 0x06;
+    private static final byte CMD_SET_MODE = 0x07;
+
+    private static final String PREFS_NAME = "ble_typer_hid_prefs";
+    private static final String KEY_TYPING_MODE = "typing_mode";
 
     public interface HardwareStatusListener {
         void onHardwareStatus(int usbReady, int numLockOn, String lcdName, String toastMsg);
     }
 
     private final Context appContext;
+    private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final BleSessionManager session = BleSessionManager.getInstance();
+    private final Object writeLock = new Object();
 
     private BluetoothAdapter btAdapter;
     private BluetoothLeScanner scanner;
@@ -63,6 +70,7 @@ public final class BleHidController {
     private volatile int chunkPayloadSize = 18;
     private volatile CountDownLatch writeLatch;
     private volatile int speedLevel = 2;
+    private volatile int typingMode = BleSessionManager.TYPING_MODE_GBK;
     private volatile int usbStatus = -1;
     private volatile int numLockStatus = -1;
     private volatile String lcdName = "DEEPSEEK";
@@ -70,6 +78,10 @@ public final class BleHidController {
 
     public BleHidController(Context context) {
         this.appContext = context.getApplicationContext();
+        this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.typingMode = BleSessionManager.normalizeTypingMode(
+                prefs.getInt(KEY_TYPING_MODE, BleSessionManager.TYPING_MODE_GBK));
+        session.updateTypingMode(this.typingMode);
         BluetoothManager bm = (BluetoothManager) appContext.getSystemService(Context.BLUETOOTH_SERVICE);
         if (bm != null) {
             this.btAdapter = bm.getAdapter();
@@ -110,6 +122,26 @@ public final class BleHidController {
                 return "稳妥";
             default:
                 return "标准";
+        }
+    }
+
+    public int getTypingMode() {
+        return typingMode;
+    }
+
+    public String getTypingModeLabel() {
+        return typingMode == BleSessionManager.TYPING_MODE_UNICODE
+                ? "Unicode (Word / Win11记事本)"
+                : "GBK (医院HIS / 传统记事本)";
+    }
+
+    public void setTypingMode(int mode) {
+        int normalized = BleSessionManager.normalizeTypingMode(mode);
+        this.typingMode = normalized;
+        prefs.edit().putInt(KEY_TYPING_MODE, normalized).apply();
+        session.updateTypingMode(normalized);
+        if (isConnected()) {
+            new Thread(() -> writePacketSync(new byte[]{CMD_SET_MODE, (byte) normalized}), "BleSetMode").start();
         }
     }
 
@@ -262,8 +294,12 @@ public final class BleHidController {
                 }
             } catch (SecurityException ignored) {
             }
+            session.updateTypingMode(typingMode);
             session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-            mainHandler.postDelayed(() -> new Thread(() -> writePacketSync(new byte[]{CMD_STATUS})).start(), 250);
+            mainHandler.postDelayed(() -> new Thread(() -> {
+                writePacketSync(new byte[]{CMD_SET_MODE, (byte) typingMode});
+                writePacketSync(new byte[]{CMD_STATUS});
+            }, "BleConnectSync").start(), 250);
         }
 
         @Override
@@ -285,29 +321,31 @@ public final class BleHidController {
     };
 
     private boolean writePacketSync(byte[] data) {
-        BluetoothGatt g = session.getGatt();
-        if (!isConnected() || g == null || rxChar == null) return false;
-        writeLatch = new CountDownLatch(1);
-        boolean ok;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ok = g.writeCharacteristic(rxChar, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-                        == android.bluetooth.BluetoothStatusCodes.SUCCESS;
-            } else {
-                rxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                rxChar.setValue(data);
-                ok = g.writeCharacteristic(rxChar);
+        synchronized (writeLock) {
+            BluetoothGatt g = session.getGatt();
+            if (!isConnected() || g == null || rxChar == null) return false;
+            writeLatch = new CountDownLatch(1);
+            boolean ok;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ok = g.writeCharacteristic(rxChar, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                            == android.bluetooth.BluetoothStatusCodes.SUCCESS;
+                } else {
+                    rxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                    rxChar.setValue(data);
+                    ok = g.writeCharacteristic(rxChar);
+                }
+            } catch (SecurityException e) {
+                return false;
             }
-        } catch (SecurityException e) {
-            return false;
+            if (!ok) return false;
+            try {
+                writeLatch.await(1500, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return true;
         }
-        if (!ok) return false;
-        try {
-            writeLatch.await(1500, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        return true;
     }
 
     public void sendCustomName(String name, AppCoordinator coordinator) {
@@ -342,7 +380,7 @@ public final class BleHidController {
 
         new Thread(() -> {
             try {
-                if (!writePacketSync(new byte[]{CMD_BEGIN, (byte) speedLevel})) {
+                if (!writePacketSync(new byte[]{CMD_BEGIN, (byte) speedLevel, (byte) typingMode})) {
                     throw new RuntimeException("起始帧写入失败");
                 }
                 int step = chunkPayloadSize;
@@ -401,6 +439,15 @@ public final class BleHidController {
             usbStatus = usb;
             numLockStatus = num;
             if (!name.isEmpty()) lcdName = name;
+            if (obj.has("mode")) {
+                int reportedMode = obj.optInt("mode", -1);
+                if (reportedMode == BleSessionManager.TYPING_MODE_GBK
+                        || reportedMode == BleSessionManager.TYPING_MODE_UNICODE) {
+                    typingMode = reportedMode;
+                    prefs.edit().putInt(KEY_TYPING_MODE, reportedMode).apply();
+                    session.updateTypingMode(reportedMode);
+                }
+            }
 
             String toastMsg = null;
             if ("typing".equals(state)) {
