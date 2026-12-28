@@ -51,6 +51,14 @@ public final class Wave5Tests {
         runner.accept("Wave5 HIS pending confirmation round-trip", checked(Wave5Tests::testPendingRoundTrip));
         runner.accept("Wave5 HIS null blank and untitled fallback", checked(Wave5Tests::testFallback));
         runner.accept("Wave5 HIS replacement guards invalid and stale sections", checked(Wave5Tests::testReplacementGuards));
+        runner.accept("Wave5 HIS admission template recognizes every default heading", checked(Wave5Tests::testAdmissionTemplateHeadings));
+        runner.accept("Wave5 HIS first course template recognizes every default heading", checked(Wave5Tests::testFirstCourseTemplateHeadings));
+        runner.accept("Wave5 HIS daily course template recognizes every default heading", checked(Wave5Tests::testDailyCourseTemplateHeadings));
+        runner.accept("Wave5 HIS director ward template recognizes every default heading", checked(Wave5Tests::testDirectorWardTemplateHeadings));
+        runner.accept("Wave5 HIS discharge template recognizes every default heading", checked(Wave5Tests::testDischargeTemplateHeadings));
+        runner.accept("Wave5 HIS generic bracketed heading parses and replaces exactly", checked(Wave5Tests::testExplicitBracketFallbackAndReplacement));
+        runner.accept("Wave5 HIS explicit bracket guards reject pending and prose lines", checked(Wave5Tests::testExplicitBracketGuards));
+        runner.accept("Wave5 HIS operative consultation rescue and handoff aliases", checked(Wave5Tests::testExpandedClinicalAliases));
         runner.accept("Wave5 sequential full three-section countdown flow", checked(Wave5Tests::testFullSequentialFlow));
         runner.accept("Wave5 sequential pause and resume uses full delay", checked(Wave5Tests::testPauseResume));
         runner.accept("Wave5 sequential skip advances and completes", checked(Wave5Tests::testSkip));
@@ -292,6 +300,214 @@ public final class Wave5Tests {
         assertThrows(IllegalArgumentException.class,
                 () -> HisSectionEngine.replaceSectionBody(sameLength, valid, "再次改写"),
                 "a same-length rewrite elsewhere still invalidates the parsed section");
+    }
+
+    private static void testAdmissionTemplateHeadings() {
+        String doc = "入院记录\n患者：张伟，男，56岁。\n"
+                + "【主诉】反复胸闷3天。\n"
+                + "【现病史】3天前受凉后出现胸闷、心悸。\n"
+                + "【既往史】否认高血压及糖尿病史。\n"
+                + "【体格检查】T 36.5℃，双肺呼吸音清。\n"
+                + "【辅助检查】肌钙蛋白I 0.48 ng/mL。\n"
+                + "【初步诊断】急性心肌炎。\n"
+                + "【诊疗计划】完善心肌酶谱及心脏彩超。\n";
+        assertTemplateDocument(
+                doc,
+                "admission",
+                new String[] {"主诉", "现病史", "既往史", "体格检查", "辅助检查", "初步诊断", "诊疗计划"},
+                new String[] {
+                        "反复胸闷3天。",
+                        "3天前受凉后出现胸闷、心悸。",
+                        "否认高血压及糖尿病史。",
+                        "T 36.5℃，双肺呼吸音清。",
+                        "肌钙蛋白I 0.48 ng/mL。",
+                        "急性心肌炎。",
+                        "完善心肌酶谱及心脏彩超。"
+                });
+    }
+
+    private static void testFirstCourseTemplateHeadings() {
+        String doc = "首次病程记录\n"
+                + "【病例特点】老年男性，急性起病。\n"
+                + "【拟诊讨论与诊断依据】结合病史及心肌酶升高支持急性心肌炎。\n"
+                + "【鉴别诊断】重点鉴别急性冠脉综合征。\n"
+                + "【诊疗计划】复查心肌酶谱并予营养心肌治疗。\n";
+        assertTemplateDocument(
+                doc,
+                "first course",
+                new String[] {"病例特点", "拟诊讨论与诊断依据", "鉴别诊断", "诊疗计划"},
+                new String[] {
+                        "老年男性，急性起病。",
+                        "结合病史及心肌酶升高支持急性心肌炎。",
+                        "重点鉴别急性冠脉综合征。",
+                        "复查心肌酶谱并予营养心肌治疗。"
+                });
+    }
+
+    private static void testDailyCourseTemplateHeadings() {
+        String doc = "日常病程记录\n"
+                + "【今日查房情况】患者体温正常，胸闷较前缓解。\n"
+                + "【辅助检查回报】血常规未见明显异常。\n"
+                + "【诊疗调整意见】继续当前治疗，明日复查心肌酶。\n";
+        assertTemplateDocument(
+                doc,
+                "daily course",
+                new String[] {"今日查房情况", "辅助检查回报", "诊疗调整意见"},
+                new String[] {
+                        "患者体温正常，胸闷较前缓解。",
+                        "血常规未见明显异常。",
+                        "继续当前治疗，明日复查心肌酶。"
+                });
+    }
+
+    private static void testDirectorWardTemplateHeadings() {
+        String doc = "主任医师查房记录\n查房日期：2026-12-29\n"
+                + "【查房医师与时间】王主任医师，2026-12-29 08:30。\n"
+                + "【病情汇报】住院医师汇报患者胸闷较前减轻。\n"
+                + "【查房查体与分析】双肺呼吸音清，考虑当前治疗有效。\n"
+                + "【诊疗调整意见】维持原方案，加强活动耐量评估。\n";
+        assertTemplateDocument(
+                doc,
+                "director ward",
+                new String[] {"查房医师与时间", "病情汇报", "查房查体与分析", "诊疗调整意见"},
+                new String[] {
+                        "王主任医师，2026-12-29 08:30。",
+                        "住院医师汇报患者胸闷较前减轻。",
+                        "双肺呼吸音清，考虑当前治疗有效。",
+                        "维持原方案，加强活动耐量评估。"
+                });
+    }
+
+    private static void testDischargeTemplateHeadings() {
+        String doc = "出院记录\n"
+                + "【入院情况】因反复胸闷3天入院。\n"
+                + "【诊疗经过】予营养心肌及对症治疗后症状缓解。\n"
+                + "【出院情况】无胸闷心悸，生命体征平稳。\n"
+                + "【出院诊断】急性心肌炎。\n"
+                + "【出院医嘱】规律作息，1周后门诊复查。\n";
+        assertTemplateDocument(
+                doc,
+                "discharge",
+                new String[] {"入院情况", "诊疗经过", "出院情况", "出院诊断", "出院医嘱"},
+                new String[] {
+                        "因反复胸闷3天入院。",
+                        "予营养心肌及对症治疗后症状缓解。",
+                        "无胸闷心悸，生命体征平稳。",
+                        "急性心肌炎。",
+                        "规律作息，1周后门诊复查。"
+                });
+    }
+
+    private static void testExplicitBracketFallbackAndReplacement() {
+        String doc = "入院记录\r\n"
+                + "【主诉】咳嗽3天\r\n"
+                + "【自定义临床小结】：夜间咳嗽减轻，精神可。\r\n"
+                + "## __【自定义随访安排】__：\r\n"
+                + "一周后门诊复诊。\r\n"
+                + "【诊疗计划】继续观察。\r\n";
+        List<HisSection> sections = HisSectionEngine.parseSections(doc);
+        assertEquals(Arrays.asList("主诉", "自定义临床小结", "自定义随访安排", "诊疗计划"),
+                titles(sections));
+        for (HisSection section : sections) {
+            assertSourceSpan(doc, section);
+        }
+
+        HisSection summary = sections.get(1);
+        assertEquals("【自定义临床小结】：", summary.rawHeader);
+        assertEquals("夜间咳嗽减轻，精神可。", summary.rawBody);
+        assertEquals("夜间咳嗽减轻，精神可。", summary.cleanBody);
+        assertFalse(summary.rawBody.contains("【自定义临床小结】"));
+        assertFalse(summary.cleanBody.contains("【自定义临床小结】"));
+
+        HisSection followUp = sections.get(2);
+        assertEquals("## __【自定义随访安排】__：\r\n", followUp.rawHeader);
+        assertEquals("一周后门诊复诊。", followUp.rawBody);
+        assertEquals("一周后门诊复诊。", followUp.cleanBody);
+        assertFalse(followUp.rawBody.contains("【自定义随访安排】"));
+        assertFalse(followUp.cleanBody.contains("【自定义随访安排】"));
+
+        String summaryReplacement = "夜间咳嗽明显减轻，睡眠改善。";
+        String afterSummary = HisSectionEngine.replaceSectionBody(doc, summary, summaryReplacement);
+        String expectedAfterSummary = doc.substring(0, summary.getBodyStartOffset())
+                + summaryReplacement + doc.substring(summary.endOffset);
+        assertEquals(expectedAfterSummary, afterSummary, "same-line custom body replacement must be exact");
+        assertTrue(afterSummary.contains("【自定义临床小结】：" + summaryReplacement + "\r\n"));
+        assertTrue(afterSummary.contains("【主诉】咳嗽3天\r\n"), "preceding section must stay intact");
+        assertTrue(afterSummary.contains("## __【自定义随访安排】__：\r\n一周后门诊复诊。\r\n"),
+                "following raw heading markup and body must stay intact");
+
+        List<HisSection> reparsed = HisSectionEngine.parseSections(afterSummary);
+        assertEquals(sections.size(), reparsed.size(), "replacement must not add or remove sections");
+        assertEquals(summaryReplacement, reparsed.get(1).rawBody);
+        assertEquals(followUp.rawHeader, reparsed.get(2).rawHeader);
+        assertEquals(followUp.rawBody, reparsed.get(2).rawBody);
+
+        HisSection reparsedFollowUp = reparsed.get(2);
+        String followUpReplacement = "两周后门诊复诊。";
+        String afterFollowUp = HisSectionEngine.replaceSectionBody(
+                afterSummary, reparsedFollowUp, followUpReplacement);
+        String expectedAfterFollowUp = afterSummary.substring(0, reparsedFollowUp.getBodyStartOffset())
+                + followUpReplacement + afterSummary.substring(reparsedFollowUp.endOffset);
+        assertEquals(expectedAfterFollowUp, afterFollowUp,
+                "newline custom body replacement must be exact");
+        assertTrue(afterFollowUp.contains("## __【自定义随访安排】__：\r\n" + followUpReplacement + "\r\n"));
+        assertTrue(afterFollowUp.contains("【自定义临床小结】：" + summaryReplacement + "\r\n"));
+        assertTrue(afterFollowUp.endsWith("【诊疗计划】继续观察。\r\n"),
+                "neighboring section bytes must remain untouched");
+    }
+
+    private static void testExplicitBracketGuards() {
+        String pendingLine = "【{{待核:复核内容}}】";
+        String barePendingLine = "【待核:复核内容】";
+        String punctuationLine = "【患者今日体温正常，无明显不适。】";
+        String overlongLine = "【这是一段超过十六个字符且不应被识别为标题的普通临床叙述内容】";
+        String doc = "【主诉】咳嗽3天\r\n"
+                + pendingLine + "\r\n"
+                + barePendingLine + "\r\n"
+                + punctuationLine + "\r\n"
+                + overlongLine + "\r\n"
+                + "【体格检查】T 36.5℃。\r\n";
+        List<HisSection> sections = HisSectionEngine.parseSections(doc);
+        assertEquals(Arrays.asList("主诉", "体格检查"), titles(sections),
+                "guarded bracketed prose must not become sections");
+        for (HisSection section : sections) {
+            assertSourceSpan(doc, section);
+        }
+
+        HisSection complaint = sections.get(0);
+        String expectedRawBody = "咳嗽3天\r\n" + pendingLine + "\r\n"
+                + barePendingLine + "\r\n" + punctuationLine + "\r\n" + overlongLine;
+        assertEquals(expectedRawBody, complaint.rawBody,
+                "rejected lines must remain in the preceding section body");
+        assertTrue(complaint.rawBody.contains("{{待核:复核内容}}"),
+                "pending marker syntax must remain in raw body text");
+        assertEquals(1, complaint.getPendingMarkerCount());
+        assertTrue(complaint.cleanBody.contains("复核内容"),
+                "pending content remains part of the section for typing");
+        assertTrue(sections.get(1).rawBody.contains("T 36.5℃。"));
+    }
+
+    private static void testExpandedClinicalAliases() {
+        String doc = "手术过程：常规消毒铺巾，顺利切除病灶。\n"
+                + "术后处置：\n抗感染、补液及对症支持。\n"
+                + "**会诊理由**：明确诊断并指导下一步治疗。\n"
+                + "### 会诊结论\n建议转科进一步治疗。\n"
+                + "【抢救过程】胸外按压及电除颤。\n"
+                + "交班记录：患者生命体征稳定。\n"
+                + "接班安排：\n每小时监测生命体征。\n";
+        assertTemplateDocument(
+                doc,
+                "expanded aliases",
+                new String[] {"手术经过", "术后处理", "会诊目的", "会诊意见", "抢救经过", "交班摘要", "接班计划"},
+                new String[] {
+                        "常规消毒铺巾，顺利切除病灶。",
+                        "抗感染、补液及对症支持。",
+                        "明确诊断并指导下一步治疗。",
+                        "建议转科进一步治疗。",
+                        "胸外按压及电除颤。",
+                        "患者生命体征稳定。",
+                        "每小时监测生命体征。"
+                });
     }
 
     private static void testFullSequentialFlow() {
@@ -890,6 +1106,43 @@ public final class Wave5Tests {
                 "rawBody must be byte-exact");
         assertEquals(HisSectionEngine.replaceSectionBody(doc, section, section.rawBody), doc,
                 "replacing a body with itself must be a byte-exact round trip");
+    }
+
+    private static void assertTemplateDocument(
+            String doc,
+            String label,
+            String[] expectedTitles,
+            String[] expectedBodies) {
+        assertEquals(expectedTitles.length, expectedBodies.length, label + " fixture length");
+        List<HisSection> sections = HisSectionEngine.parseSections(doc);
+        assertEquals(expectedTitles.length, sections.size(), label + " section count");
+        assertEquals(Arrays.asList(expectedTitles), titles(sections), label + " canonical titles");
+
+        StringBuilder joinedRaw = new StringBuilder();
+        StringBuilder joinedClean = new StringBuilder();
+        for (int i = 0; i < sections.size(); i++) {
+            HisSection section = sections.get(i);
+            String expectedTitle = expectedTitles[i];
+            assertSourceSpan(doc, section);
+            assertTrue(section.rawBody.contains(expectedBodies[i]),
+                    label + " raw content must land under " + expectedTitle);
+            assertTrue(section.cleanBody.contains(expectedBodies[i]),
+                    label + " clean content must land under " + expectedTitle);
+            assertFalse(section.rawBody.contains("【") || section.rawBody.contains("】"),
+                    label + " raw body leaked a bracketed heading under " + expectedTitle);
+            assertFalse(section.cleanBody.contains("【") || section.cleanBody.contains("】"),
+                    label + " clean body leaked a bracketed heading under " + expectedTitle);
+            if (joinedRaw.length() > 0) {
+                joinedRaw.append('\n');
+                joinedClean.append('\n');
+            }
+            joinedRaw.append(section.rawBody);
+            joinedClean.append(section.cleanBody);
+        }
+        assertFalse(joinedRaw.toString().contains("【") || joinedRaw.toString().contains("】"),
+                label + " joined raw bodies must not contain heading markup");
+        assertFalse(joinedClean.toString().contains("【") || joinedClean.toString().contains("】"),
+                label + " joined clean bodies must not contain heading markup");
     }
 
     private static String expectedChatUrl(ApiProviderPreset preset) {

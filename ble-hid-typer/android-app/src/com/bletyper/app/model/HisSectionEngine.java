@@ -19,6 +19,11 @@ public final class HisSectionEngine {
             "^([ \\t]*(?:#{1,6}[ \\t]*)?)(?:(\\*\\*|__)[ \\t]*)?([【\\[])[ \\t]*"
                     + "([^】\\]:：\\r\\n]+?)[ \\t]*([】\\]])"
                     + "(?:[ \\t]*(\\*\\*|__))?[ \\t]*([:：])?[ \\t]*");
+    private static final Pattern EXPLICIT_BRACKET_HEADER = Pattern.compile(
+            "^[ \\t]*(?:#{1,6}[ \\t]*)?(?:\\*\\*|__)?[ \\t]*"
+                    + "【([^【】\\r\\n]{2,16})】"
+                    + "(?:[ \\t]*(?:\\*\\*|__)?[ \\t]*[:：]?[ \\t]*(.*))?$",
+            Pattern.MULTILINE);
     private static final Pattern COLON_HEADER = Pattern.compile(
             "^([ \\t]*(?:#{1,6}[ \\t]*)?)(?:(\\*\\*|__)[ \\t]*)?"
                     + "([^:：\\r\\n*_]+?)[ \\t]*(?:(\\*\\*|__)[ \\t]*)?([:：])[ \\t]*");
@@ -45,12 +50,50 @@ public final class HisSectionEngine {
         addAlias(aliases, "初步诊断", "preliminarydiagnosis", "initialdiagnosis", "入院诊断");
         addAlias(aliases, "鉴别诊断", "differentialdiagnosis");
         addAlias(aliases, "拟诊讨论", "diagnosticdiscussion", "诊断讨论");
+        addAlias(aliases, "拟诊讨论与诊断依据", "拟诊讨论及诊断依据", "拟诊讨论和诊断依据",
+                "拟诊讨论诊断依据", "诊断依据");
         addAlias(aliases, "诊疗计划", "treatmentplan", "treatmentplanning", "诊治计划", "处理计划");
         addAlias(aliases, "入院情况", "admissionstatus", "admissioncondition");
         addAlias(aliases, "诊疗经过", "treatmentcourse", "诊治经过", "治疗经过", "住院经过");
         addAlias(aliases, "出院情况", "dischargestatus", "dischargecondition");
         addAlias(aliases, "出院诊断", "dischargediagnosis", "最后诊断", "finaldiagnosis");
         addAlias(aliases, "出院医嘱", "dischargeinstructions", "dischargeadvice", "出院指导", "出院带药");
+        addAlias(aliases, "今日查房情况", "今日查房", "查房情况", "当日查房情况");
+        addAlias(aliases, "辅助检查回报", "辅助检查结果回报", "检查回报", "检验检查回报", "检验回报");
+        addAlias(aliases, "诊疗调整意见", "诊疗调整", "治疗调整意见", "治疗调整", "处理调整意见");
+        addAlias(aliases, "查房医师与时间", "查房医师时间", "查房医师及时间", "查房医生与时间",
+                "查房医生时间", "查房医师", "查房时间");
+        addAlias(aliases, "病情汇报", "病情汇报及分析", "病情汇报分析");
+        addAlias(aliases, "查房查体与分析", "查房查体及分析", "查房查体", "查房分析");
+        addAlias(aliases, "中医辨病辨证依据", "中医辨证依据", "中医辨病辨证分析");
+        addAlias(aliases, "西医诊断依据");
+        addAlias(aliases, "中医诊断");
+        addAlias(aliases, "西医诊断");
+        addAlias(aliases, "辨证分析", "证候分析");
+        addAlias(aliases, "处理意见", "处理措施", "处理方案");
+        addAlias(aliases, "术前诊断");
+        addAlias(aliases, "手术名称");
+        addAlias(aliases, "麻醉方式");
+        addAlias(aliases, "手术经过", "手术过程", "术中经过", "手术所见及经过");
+        addAlias(aliases, "术后诊断");
+        addAlias(aliases, "术后处理", "术后处置", "术后处理措施", "术后治疗");
+        addAlias(aliases, "会诊目的", "会诊理由", "申请会诊目的", "申请会诊理由");
+        addAlias(aliases, "会诊科室");
+        addAlias(aliases, "会诊时间");
+        addAlias(aliases, "会诊医师");
+        addAlias(aliases, "会诊意见", "会诊结论", "会诊建议", "会诊意见记录");
+        addAlias(aliases, "抢救经过", "抢救过程", "抢救记录", "抢救情况");
+        addAlias(aliases, "抢救措施");
+        addAlias(aliases, "抢救结果");
+        addAlias(aliases, "交班摘要", "交班记录", "交接班摘要", "交班情况");
+        addAlias(aliases, "接班计划", "接班安排", "接班注意事项", "下一班计划");
+        addAlias(aliases, "转科记录", "转科情况");
+        addAlias(aliases, "阶段小结");
+        addAlias(aliases, "疑难病例讨论", "病例讨论");
+        addAlias(aliases, "随访计划", "出院随访", "随访安排");
+        addAlias(aliases, "死亡记录");
+        addAlias(aliases, "死亡诊断");
+        addAlias(aliases, "死亡原因");
         TITLE_ALIASES = Collections.unmodifiableMap(aliases);
     }
 
@@ -211,10 +254,10 @@ public final class HisSectionEngine {
             String line = documentText.substring(lineStart, contentEnd);
             HeaderMatch match = matchHeader(line);
             if (match != null) {
-                String canonicalTitle = canonicalTitle(match.rawTitle);
-                if (canonicalTitle != null) {
+                String resolvedTitle = resolveTitle(match);
+                if (resolvedTitle != null) {
                     headers.add(new DetectedHeader(
-                            lineStart, lineStart + match.matchedLength, canonicalTitle));
+                            lineStart, lineStart + match.matchedLength, resolvedTitle));
                 }
             }
             lineStart = lineEnd;
@@ -336,12 +379,59 @@ public final class HisSectionEngine {
         return TITLE_ALIASES.get(normalizeKey(rawTitle));
     }
 
+    private static String resolveTitle(HeaderMatch match) {
+        if (!match.explicitBracketFallback) {
+            return canonicalTitle(match.rawTitle);
+        }
+        String title = trimTitle(match.rawTitle);
+        if (!isSafeExplicitBracketTitle(title)) {
+            return null;
+        }
+        String canonical = canonicalTitle(title);
+        return canonical != null ? canonical : title;
+    }
+
+    private static String trimTitle(String rawTitle) {
+        if (rawTitle == null) {
+            return "";
+        }
+        int start = 0;
+        int end = rawTitle.length();
+        while (start < end && Character.isWhitespace(rawTitle.charAt(start))) {
+            start++;
+        }
+        while (end > start && Character.isWhitespace(rawTitle.charAt(end - 1))) {
+            end--;
+        }
+        return rawTitle.substring(start, end);
+    }
+
+    private static boolean isSafeExplicitBracketTitle(String title) {
+        if (title.length() < 2 || title.length() > 16) {
+            return false;
+        }
+        return title.indexOf('。') < 0
+                && title.indexOf('！') < 0
+                && title.indexOf('？') < 0
+                && title.indexOf('；') < 0
+                && !title.contains("{{")
+                && !title.contains("}}")
+                && !title.contains("待核:");
+    }
+
     private static String normalizeKey(String value) {
         String collapsed = value.trim().replaceAll("[\\s\\u3000]+", "");
         return collapsed.toLowerCase(Locale.ROOT);
     }
 
     private static HeaderMatch matchHeader(String line) {
+        Matcher explicitBracket = EXPLICIT_BRACKET_HEADER.matcher(line);
+        if (explicitBracket.find()) {
+            int matchedLength = explicitBracket.group(2) != null
+                    ? explicitBracket.start(2) : explicitBracket.end();
+            return new HeaderMatch(explicitBracket.group(1), matchedLength, true);
+        }
+
         Matcher bracket = BRACKET_HEADER.matcher(line);
         if (bracket.find()) {
             String openBold = bracket.group(2);
@@ -353,13 +443,13 @@ public final class HisSectionEngine {
             boolean matchingBold = (openBold == null && closeBold == null)
                     || (openBold != null && openBold.equals(closeBold));
             if (matchingBrackets && matchingBold) {
-                return new HeaderMatch(bracket.group(4), bracket.end());
+                return new HeaderMatch(bracket.group(4), bracket.end(), false);
             }
         }
 
         Matcher boldColon = BOLD_COLON_HEADER.matcher(line);
         if (boldColon.find()) {
-            return new HeaderMatch(boldColon.group(3), boldColon.end());
+            return new HeaderMatch(boldColon.group(3), boldColon.end(), false);
         }
 
         Matcher colon = COLON_HEADER.matcher(line);
@@ -369,13 +459,13 @@ public final class HisSectionEngine {
             boolean matchingBold = (openBold == null && closeBold == null)
                     || (openBold != null && openBold.equals(closeBold));
             if (matchingBold) {
-                return new HeaderMatch(colon.group(3), colon.end());
+                return new HeaderMatch(colon.group(3), colon.end(), false);
             }
         }
 
         Matcher markdown = MARKDOWN_ONLY_HEADER.matcher(line);
         if (markdown.matches()) {
-            return new HeaderMatch(markdown.group(2), markdown.end());
+            return new HeaderMatch(markdown.group(2), markdown.end(), false);
         }
         return null;
     }
@@ -383,10 +473,12 @@ public final class HisSectionEngine {
     private static final class HeaderMatch {
         final String rawTitle;
         final int matchedLength;
+        final boolean explicitBracketFallback;
 
-        HeaderMatch(String rawTitle, int matchedLength) {
+        HeaderMatch(String rawTitle, int matchedLength, boolean explicitBracketFallback) {
             this.rawTitle = rawTitle;
             this.matchedLength = matchedLength;
+            this.explicitBracketFallback = explicitBracketFallback;
         }
     }
 
