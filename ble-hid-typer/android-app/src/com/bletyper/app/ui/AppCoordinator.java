@@ -30,15 +30,36 @@ public interface AppCoordinator {
         public final String asrModel;
         public final String ocrModel;
         public final String apiKey;
+        public final boolean customOverrideEnabled;
+        public final String overrideBaseUrl;
+        public final String overrideChatModel;
+        public final String overrideAsrModel;
+        public final String overrideOcrModel;
 
         public ApiConfig(ApiProviderPreset preset, String baseUrl, String chatModel,
                          String asrModel, String ocrModel, String apiKey) {
+            this(preset, baseUrl, chatModel, asrModel, ocrModel, apiKey,
+                    preset != null && preset.doesRequireCustomEndpoint());
+        }
+
+        public ApiConfig(ApiProviderPreset preset, String overrideBaseUrl, String overrideChatModel,
+                         String overrideAsrModel, String overrideOcrModel, String apiKey,
+                         boolean customOverrideEnabled) {
             this.preset = preset != null ? preset : ApiProviderPreset.defaultPreset();
-            this.baseUrl = baseUrl != null ? baseUrl : "";
-            this.chatModel = chatModel != null ? chatModel : "";
-            this.asrModel = asrModel != null ? asrModel : "";
-            this.ocrModel = ocrModel != null ? ocrModel : "";
-            this.apiKey = apiKey != null ? apiKey : "";
+            this.customOverrideEnabled = this.preset.doesRequireCustomEndpoint() || customOverrideEnabled;
+            this.overrideBaseUrl = overrideBaseUrl != null ? overrideBaseUrl.trim() : "";
+            this.overrideChatModel = overrideChatModel != null ? overrideChatModel.trim() : "";
+            this.overrideAsrModel = overrideAsrModel != null ? overrideAsrModel.trim() : "";
+            this.overrideOcrModel = overrideOcrModel != null ? overrideOcrModel.trim() : "";
+            this.baseUrl = ApiProviderPreset.resolveEffectiveBaseUrl(
+                    this.preset, this.overrideBaseUrl, this.customOverrideEnabled);
+            this.chatModel = ApiProviderPreset.resolveEffectiveChatModel(
+                    this.preset, this.overrideChatModel, this.customOverrideEnabled);
+            this.asrModel = ApiProviderPreset.resolveEffectiveAsrModel(
+                    this.preset, this.overrideAsrModel, this.customOverrideEnabled);
+            this.ocrModel = ApiProviderPreset.resolveEffectiveOcrModel(
+                    this.preset, this.overrideOcrModel, this.customOverrideEnabled);
+            this.apiKey = apiKey != null ? apiKey.trim() : "";
         }
     }
 

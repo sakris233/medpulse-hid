@@ -24,8 +24,10 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * BLE HID typer protocol controller synchronized with {@link BleSessionManager}.
@@ -54,11 +56,22 @@ public final class BleHidController {
         void onHardwareStatus(int usbReady, int numLockOn, String lcdName, String toastMsg);
     }
 
+    public interface TypingEventListener {
+        void onTypingProgress(long batchId, int done, int total);
+        void onTypingCompleted(long batchId, int typedChars);
+        void onTypingStopped(long batchId, int done, int total);
+        void onTypingError(long batchId, String message);
+    }
+
     private final Context appContext;
     private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final BleSessionManager session = BleSessionManager.getInstance();
     private final Object writeLock = new Object();
+    private final Object batchLock = new Object();
+    private final AtomicLong typingBatchSeq = new AtomicLong(0L);
+    private volatile long activeTypingBatchId = 0L;
+    private final CopyOnWriteArrayList<TypingEventListener> typingListeners = new CopyOnWriteArrayList<>();
 
     private BluetoothAdapter btAdapter;
     private BluetoothLeScanner scanner;
@@ -90,6 +103,96 @@ public final class BleHidController {
 
     public void setHardwareStatusListener(HardwareStatusListener listener) {
         this.statusListener = listener;
+    }
+
+    public void addTypingEventListener(TypingEventListener listener) {
+        if (listener != null && !typingListeners.contains(listener)) {
+            typingListeners.add(listener);
+        }
+    }
+
+    public void removeTypingEventListener(TypingEventListener listener) {
+        if (listener != null) {
+            typingListeners.remove(listener);
+        }
+    }
+
+    private boolean hasLiveBleTransport() {
+        return session.getGatt() != null && rxChar != null && session.isConnected();
+    }
+
+    private void restoreConnectedIfAlive() {
+        if (hasLiveBleTransport()) {
+            session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+        }
+    }
+
+    private long consumeActiveBatchId() {
+        synchronized (batchLock) {
+            long id = activeTypingBatchId;
+            activeTypingBatchId = 0L;
+            return id;
+        }
+    }
+
+    private boolean consumeMatchingBatchId(long expectedBatchId) {
+        if (expectedBatchId <= 0L) return false;
+        synchronized (batchLock) {
+            if (activeTypingBatchId == expectedBatchId) {
+                activeTypingBatchId = 0L;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private void notifyTypingProgress(long batchId, int done, int total) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingProgress(batchId, done, total);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingCompleted(long batchId, int typedChars) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingCompleted(batchId, typedChars);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingStopped(long batchId, int done, int total) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingStopped(batchId, done, total);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingError(long batchId, String message) {
+        if (typingListeners.isEmpty()) return;
+        final String safeMsg = (message == null || message.trim().isEmpty()) ? "打字过程出错" : message.trim();
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingError(batchId, safeMsg);
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     public boolean isScanning() {
@@ -207,9 +310,12 @@ public final class BleHidController {
 
     public void disconnect() {
         stopScan();
+        consumeActiveBatchId();
         sending = false;
         rxChar = null;
         txChar = null;
+        CountDownLatch l = writeLatch;
+        if (l != null) l.countDown();
         session.disconnectAndClose();
     }
 
@@ -257,10 +363,17 @@ public final class BleHidController {
                 } catch (SecurityException ignored) {
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                long abortedBatch = consumeActiveBatchId();
+                boolean wasTyping = sending || session.isTyping() || abortedBatch > 0L;
                 sending = false;
                 rxChar = null;
                 txChar = null;
+                CountDownLatch l = writeLatch;
+                if (l != null) l.countDown();
                 session.disconnectAndClose();
+                if (wasTyping) {
+                    notifyTypingError(abortedBatch, "蓝牙打字机连接已断开");
+                }
             }
         }
 
@@ -343,8 +456,9 @@ public final class BleHidController {
                 writeLatch.await(1500, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
+                return false;
             }
-            return true;
+            return hasLiveBleTransport();
         }
     }
 
@@ -362,17 +476,28 @@ public final class BleHidController {
         }, "BleSetName").start();
     }
 
-    public void startSendText(String content, AppCoordinator coordinator) {
+    public long startSendText(String content, AppCoordinator coordinator) {
+        if (!hasLiveBleTransport()) {
+            coordinator.toast("蓝牙打字机未连接");
+            notifyTypingError(0L, "蓝牙打字机未连接");
+            return 0L;
+        }
         if (content == null || content.isEmpty()) {
             coordinator.toast("待发送内容为空");
-            return;
+            notifyTypingError(0L, "待发送内容为空");
+            return 0L;
         }
         byte[] utf8 = content.getBytes(StandardCharsets.UTF_8);
         if (utf8.length > 32 * 1024) {
             coordinator.toast("文本超过 32KB 上限，请分段发送");
-            return;
+            notifyTypingError(0L, "文本超过 32KB 上限，请分段发送");
+            return 0L;
         }
 
+        final long batchId = typingBatchSeq.incrementAndGet();
+        synchronized (batchLock) {
+            activeTypingBatchId = batchId;
+        }
         sending = true;
         session.clearStopTypingRequest();
         session.updateTypingProgress(0, content.length());
@@ -385,10 +510,15 @@ public final class BleHidController {
                 }
                 int step = chunkPayloadSize;
                 for (int offset = 0; offset < utf8.length; offset += step) {
-                    if (session.isStopTypingRequested()) {
-                        writePacketSync(new byte[]{CMD_STOP});
+                    if (session.isStopTypingRequested() || activeTypingBatchId != batchId) {
+                        if (hasLiveBleTransport()) {
+                            writePacketSync(new byte[]{CMD_STOP});
+                        }
                         sending = false;
-                        session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+                        restoreConnectedIfAlive();
+                        if (consumeMatchingBatchId(batchId)) {
+                            notifyTypingStopped(batchId, 0, content.length());
+                        }
                         return;
                     }
                     int len = Math.min(step, utf8.length - offset);
@@ -408,20 +538,26 @@ public final class BleHidController {
                 sending = false;
             } catch (Exception e) {
                 sending = false;
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                coordinator.runOnUi(() -> coordinator.toast("发送失败：" + e.getMessage()));
+                restoreConnectedIfAlive();
+                if (consumeMatchingBatchId(batchId)) {
+                    String err = "发送失败：" + e.getMessage();
+                    coordinator.runOnUi(() -> coordinator.toast(err));
+                    notifyTypingError(batchId, err);
+                }
             }
         }, "BleSendText").start();
+        return batchId;
     }
 
     public void sendStopCommand() {
+        consumeActiveBatchId();
         session.requestStopTyping();
         sending = false;
         new Thread(() -> {
-            writePacketSync(new byte[]{CMD_STOP});
-            if (session.isConnected()) {
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+            if (hasLiveBleTransport()) {
+                writePacketSync(new byte[]{CMD_STOP});
             }
+            restoreConnectedIfAlive();
         }, "BleStop").start();
     }
 
@@ -451,21 +587,37 @@ public final class BleHidController {
 
             String toastMsg = null;
             if ("typing".equals(state)) {
-                session.updateTypingProgress(done, total);
-                session.updateState(BleSessionManager.ConnectionState.TYPING);
+                long batchId = activeTypingBatchId;
+                if (batchId > 0L && hasLiveBleTransport()) {
+                    session.updateTypingProgress(done, total);
+                    session.updateState(BleSessionManager.ConnectionState.TYPING);
+                    notifyTypingProgress(batchId, done, total);
+                }
             } else if ("done".equals(state)) {
+                long batchId = consumeActiveBatchId();
                 sending = false;
                 session.updateTypingProgress(total, total);
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                toastMsg = "病历输入完成（共 " + done + " 字）";
+                restoreConnectedIfAlive();
+                if (batchId > 0L) {
+                    toastMsg = "病历输入完成（共 " + done + " 字）";
+                    notifyTypingCompleted(batchId, done);
+                }
             } else if ("stopped".equals(state)) {
+                long batchId = consumeActiveBatchId();
                 sending = false;
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                toastMsg = "已停止打字（已完成 " + done + "/" + total + " 字）";
+                restoreConnectedIfAlive();
+                if (batchId > 0L) {
+                    toastMsg = "已停止打字（已完成 " + done + "/" + total + " 字）";
+                    notifyTypingStopped(batchId, done, total);
+                }
             } else if ("error".equals(state)) {
+                long batchId = consumeActiveBatchId();
                 sending = false;
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                toastMsg = msg.isEmpty() ? "打字过程出错" : msg;
+                restoreConnectedIfAlive();
+                if (batchId > 0L) {
+                    toastMsg = msg.isEmpty() ? "打字过程出错" : msg;
+                    notifyTypingError(batchId, toastMsg);
+                }
             }
 
             final String finalToast = toastMsg;

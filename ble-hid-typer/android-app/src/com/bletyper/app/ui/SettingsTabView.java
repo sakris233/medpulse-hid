@@ -3,10 +3,13 @@ package com.bletyper.app.ui;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -15,6 +18,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -51,18 +55,35 @@ public final class SettingsTabView {
     // Theme accents
     private LinearLayout accentRow;
 
-    // API config
+    // API config (Minimal Single-Key + Collapsible Advanced)
+    private TextView tvPasteKey;
     private Spinner spPresets;
-    private TextView tvEndpointSummary;
+    private LinearLayout llCapabilityRow;
+    private ImageView ivCapabilityIcon;
+    private TextView tvCapabilityBadge;
+    private EditText etApiKey;
+    private ImageView ivKeyVisibility;
+    private Button btnTestConn;
+    private TextView tvTestResult;
+    private LinearLayout llAdvancedHeader;
+    private TextView tvAdvancedTag;
+    private ImageView ivAdvancedChevron;
+    private LinearLayout llAdvancedBody;
+    private LinearLayout llOverrideSwitchRow;
+    private Switch swCustomOverride;
+    private TextView tvCustomEndpointNote;
     private EditText etBaseUrl;
     private EditText etChatModel;
     private EditText etAsrModel;
     private EditText etOcrModel;
-    private EditText etApiKey;
-    private Button btnTestConn;
+    private TextView tvEndpointSummary;
+    private Button btnResetAdvanced;
     private Button btnSaveAi;
-    private TextView tvTestResult;
     private int lastBoundPresetIndex = -1;
+    private String activePresetId = null;
+    private boolean apiKeyVisible = false;
+    private boolean advancedExpanded = false;
+    private boolean syncingApiFields = false;
 
     // Privacy & Backup
     private Switch swMaskPrivacy;
@@ -105,7 +126,7 @@ public final class SettingsTabView {
         col.addView(buildPrivacyAndBackupCard());
         col.addView(buildBleCard());
 
-        TextView tvVersion = theme.makeMutedLabel("病历打字通 v0.4（v0.4.0） · 纯本地离线病历与蓝牙打字助手");
+        TextView tvVersion = theme.makeMutedLabel("病历打字通 v0.5（v0.5.0） · 纯本地离线病历与蓝牙打字助手");
         tvVersion.setGravity(Gravity.CENTER);
         tvVersion.setPadding(0, theme.dp(8), 0, theme.dp(8));
         theme.applyTabularNums(tvVersion);
@@ -206,8 +227,38 @@ public final class SettingsTabView {
 
     private LinearLayout buildApiConfigCard() {
         LinearLayout card = theme.makeCard();
-        card.addView(theme.makeSectionTitle("大模型 API 配置"));
 
+        // Card header: Title + subtle Paste Key action
+        LinearLayout head = new LinearLayout(context);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = theme.makeSectionTitle("大模型 API 配置");
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(title);
+
+        tvPasteKey = new TextView(context);
+        tvPasteKey.setText("粘贴 Key");
+        tvPasteKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvPasteKey.setTypeface(Typeface.DEFAULT_BOLD);
+        tvPasteKey.setTextColor(theme.accentColor());
+        tvPasteKey.setPadding(theme.dp(8), theme.dp(4), theme.dp(2), theme.dp(4));
+        tvPasteKey.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence txt = cm.getPrimaryClip().getItemAt(0).coerceToText(context);
+                if (txt != null && !txt.toString().trim().isEmpty()) {
+                    etApiKey.setText(txt.toString().trim());
+                    persistApiConfigSilently();
+                    coordinator.toast("已粘贴 API Key");
+                    return;
+                }
+            }
+            coordinator.toast("剪贴板为空");
+        });
+        head.addView(tvPasteKey);
+        card.addView(head);
+
+        // 1. Provider Preset Spinner (DeepSeek Official default #0)
         List<ApiProviderPreset> presets = ApiProviderPreset.presets();
         String[] presetLabels = new String[presets.size()];
         for (int i = 0; i < presets.size(); i++) {
@@ -218,9 +269,191 @@ public final class SettingsTabView {
         spPresets.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, presetLabels));
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.topMargin = theme.dp(8);
+        spLp.topMargin = theme.dp(10);
         spPresets.setLayoutParams(spLp);
         card.addView(spPresets);
+
+        // 2. Single-line Capability Badge (from ApiProviderPreset.getCapabilityBadge())
+        llCapabilityRow = new LinearLayout(context);
+        llCapabilityRow.setOrientation(LinearLayout.HORIZONTAL);
+        llCapabilityRow.setGravity(Gravity.CENTER_VERTICAL);
+        llCapabilityRow.setBackground(theme.rounded(theme.accentSoftBg(), 8));
+        llCapabilityRow.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+        LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        capLp.topMargin = theme.dp(8);
+        llCapabilityRow.setLayoutParams(capLp);
+
+        ivCapabilityIcon = UiIcons.makeIconView(context, UiIcons.Icon.SHIELD, 14, theme.accentColor());
+        LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(theme.dp(14), theme.dp(14));
+        ciLp.rightMargin = theme.dp(6);
+        ivCapabilityIcon.setLayoutParams(ciLp);
+        llCapabilityRow.addView(ivCapabilityIcon);
+
+        tvCapabilityBadge = new TextView(context);
+        tvCapabilityBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvCapabilityBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        tvCapabilityBadge.setTextColor(theme.accentColor());
+        tvCapabilityBadge.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        llCapabilityRow.addView(tvCapabilityBadge);
+        card.addView(llCapabilityRow);
+
+        // 3. Single-row API Key Input Group (masked input + linear eye toggle + inline Test Connection)
+        LinearLayout keyRow = new LinearLayout(context);
+        keyRow.setOrientation(LinearLayout.HORIZONTAL);
+        keyRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams krLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        krLp.topMargin = theme.dp(10);
+        keyRow.setLayoutParams(krLp);
+
+        LinearLayout keyInputWrap = new LinearLayout(context);
+        keyInputWrap.setOrientation(LinearLayout.HORIZONTAL);
+        keyInputWrap.setGravity(Gravity.CENTER_VERTICAL);
+        keyInputWrap.setBackground(theme.inputDrawable());
+        keyInputWrap.setPadding(theme.dp(12), theme.dp(2), theme.dp(4), theme.dp(2));
+        LinearLayout.LayoutParams kiwLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        kiwLp.rightMargin = theme.dp(8);
+        keyInputWrap.setLayoutParams(kiwLp);
+
+        etApiKey = new EditText(context);
+        etApiKey.setHint("输入 API Key（仅存本机）");
+        etApiKey.setHintTextColor(UiTheme.COLOR_TEXT_MUTED);
+        etApiKey.setSingleLine(true);
+        etApiKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        etApiKey.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        etApiKey.setBackgroundColor(Color.TRANSPARENT);
+        etApiKey.setPadding(0, theme.dp(8), theme.dp(4), theme.dp(8));
+        etApiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etApiKey.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        keyInputWrap.addView(etApiKey);
+
+        ivKeyVisibility = UiIcons.makeIconView(context, UiIcons.Icon.EYE, 18, UiTheme.COLOR_TEXT_SECONDARY);
+        ivKeyVisibility.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        ivKeyVisibility.setContentDescription("切换 API Key 显隐");
+        LinearLayout.LayoutParams eyeLp = new LinearLayout.LayoutParams(theme.dp(34), theme.dp(34));
+        ivKeyVisibility.setLayoutParams(eyeLp);
+        ivKeyVisibility.setOnClickListener(v -> {
+            apiKeyVisible = !apiKeyVisible;
+            applyApiKeyMaskStyle();
+        });
+        keyInputWrap.addView(ivKeyVisibility);
+        keyRow.addView(keyInputWrap);
+
+        btnTestConn = theme.makeCompactButton("测试连接", theme.accentColor(), Color.WHITE);
+        btnTestConn.setMinHeight(theme.dp(40));
+        btnTestConn.setMinimumHeight(theme.dp(40));
+        btnTestConn.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
+        btnTestConn.setOnClickListener(v -> runConnectionTest());
+        keyRow.addView(btnTestConn);
+        card.addView(keyRow);
+
+        // Instant connection status line
+        tvTestResult = theme.makeMutedLabel("");
+        tvTestResult.setVisibility(View.GONE);
+        tvTestResult.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
+        theme.applyTabularNums(tvTestResult);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = theme.dp(8);
+        tvTestResult.setLayoutParams(trLp);
+        card.addView(tvTestResult);
+
+        // 4. Collapsible Advanced Accordion (default collapsed for unified single-key providers)
+        View advDiv = theme.makeDivider();
+        ((LinearLayout.LayoutParams) advDiv.getLayoutParams()).topMargin = theme.dp(12);
+        card.addView(advDiv);
+
+        llAdvancedHeader = new LinearLayout(context);
+        llAdvancedHeader.setOrientation(LinearLayout.HORIZONTAL);
+        llAdvancedHeader.setGravity(Gravity.CENTER_VERTICAL);
+        llAdvancedHeader.setPadding(theme.dp(2), theme.dp(10), theme.dp(2), theme.dp(2));
+        llAdvancedHeader.setOnClickListener(v -> {
+            ApiProviderPreset cur = getSelectedPreset();
+            if (cur.doesRequireCustomEndpoint()) {
+                advancedExpanded = true;
+            } else {
+                advancedExpanded = !advancedExpanded;
+            }
+            updateAdvancedSectionUi(cur);
+        });
+
+        TextView tvAdvLabel = new TextView(context);
+        tvAdvLabel.setText("高级设置（自定义地址与模型覆写）");
+        tvAdvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvAdvLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        tvAdvLabel.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
+        tvAdvLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        llAdvancedHeader.addView(tvAdvLabel);
+
+        tvAdvancedTag = theme.makeBadge("默认路由", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_MUTED);
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        atLp.rightMargin = theme.dp(6);
+        tvAdvancedTag.setLayoutParams(atLp);
+        llAdvancedHeader.addView(tvAdvancedTag);
+
+        ivAdvancedChevron = UiIcons.makeIconView(context, UiIcons.Icon.CHEVRON_RIGHT, 16, UiTheme.COLOR_TEXT_MUTED);
+        llAdvancedHeader.addView(ivAdvancedChevron, new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16)));
+        card.addView(llAdvancedHeader);
+
+        // Collapsible Advanced Body
+        llAdvancedBody = new LinearLayout(context);
+        llAdvancedBody.setOrientation(LinearLayout.VERTICAL);
+        llAdvancedBody.setVisibility(View.GONE);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        abLp.topMargin = theme.dp(8);
+        llAdvancedBody.setLayoutParams(abLp);
+
+        // Override toggle switch (for non-custom presets)
+        llOverrideSwitchRow = new LinearLayout(context);
+        llOverrideSwitchRow.setOrientation(LinearLayout.HORIZONTAL);
+        llOverrideSwitchRow.setGravity(Gravity.CENTER_VERTICAL);
+        llOverrideSwitchRow.setBackground(theme.subtleSurfaceDrawable(8));
+        llOverrideSwitchRow.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+
+        LinearLayout swTextCol = new LinearLayout(context);
+        swTextCol.setOrientation(LinearLayout.VERTICAL);
+        swTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView swTitle = new TextView(context);
+        swTitle.setText("启用自定义覆写");
+        swTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        swTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        swTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        swTextCol.addView(swTitle);
+        TextView swSub = theme.makeMutedLabel("关闭时 100% 走当前厂商官方统一默认路由");
+        swSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        swTextCol.addView(swSub);
+        llOverrideSwitchRow.addView(swTextCol);
+
+        swCustomOverride = new Switch(context);
+        swCustomOverride.setChecked(false);
+        swCustomOverride.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (syncingApiFields) return;
+            ApiProviderPreset cur = getSelectedPreset();
+            updateAdvancedSectionUi(cur);
+            persistApiConfigSilently();
+            updateEndpointSummary(readConfigFromFields());
+        });
+        llOverrideSwitchRow.addView(swCustomOverride);
+        llAdvancedBody.addView(llOverrideSwitchRow);
+
+        tvCustomEndpointNote = theme.makeMutedLabel("自定义兼容端点需填写 API Base URL 与对应模型名");
+        tvCustomEndpointNote.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, 8));
+        tvCustomEndpointNote.setTextColor(UiTheme.COLOR_AMBER_TEXT);
+        tvCustomEndpointNote.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+        tvCustomEndpointNote.setVisibility(View.GONE);
+        llAdvancedBody.addView(tvCustomEndpointNote);
+
+        etBaseUrl = theme.makeInput("API Base URL（留空使用厂商默认）", "");
+        etChatModel = theme.makeInput("文书生成模型 (Chat)", "");
+        etAsrModel = theme.makeInput("语音转写模型 (ASR)", "");
+        etOcrModel = theme.makeInput("报告识别模型 (OCR)", "");
+        llAdvancedBody.addView(etBaseUrl);
+        llAdvancedBody.addView(etChatModel);
+        llAdvancedBody.addView(etAsrModel);
+        llAdvancedBody.addView(etOcrModel);
 
         tvEndpointSummary = theme.makeMutedLabel("");
         tvEndpointSummary.setBackground(theme.subtleSurfaceDrawable(8));
@@ -230,63 +463,66 @@ public final class SettingsTabView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         esLp.topMargin = theme.dp(8);
         tvEndpointSummary.setLayoutParams(esLp);
-        card.addView(tvEndpointSummary);
+        llAdvancedBody.addView(tvEndpointSummary);
 
-        etBaseUrl = theme.makeInput("API Base URL", "");
-        etChatModel = theme.makeInput("文书生成模型 (Chat)", "");
-        etAsrModel = theme.makeInput("语音转写模型 (ASR)", "");
-        etOcrModel = theme.makeInput("报告识别模型 (OCR)", "");
-        card.addView(etBaseUrl);
-        card.addView(etChatModel);
-        card.addView(etAsrModel);
-        card.addView(etOcrModel);
-
-        LinearLayout keyRow = new LinearLayout(context);
-        keyRow.setOrientation(LinearLayout.HORIZONTAL);
-        keyRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams krLp = new LinearLayout.LayoutParams(
+        LinearLayout advBtns = new LinearLayout(context);
+        advBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams advBLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        krLp.topMargin = theme.dp(8);
-        keyRow.setLayoutParams(krLp);
+        advBLp.topMargin = theme.dp(10);
+        advBtns.setLayoutParams(advBLp);
 
-        etApiKey = theme.makeInput("API Key（仅保存在手机本地，不进入备份）", "");
-        etApiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        LinearLayout.LayoutParams akLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        akLp.rightMargin = theme.dp(8);
-        etApiKey.setLayoutParams(akLp);
-        keyRow.addView(etApiKey);
+        btnResetAdvanced = theme.makeSecondaryButton("恢复默认");
+        LinearLayout.LayoutParams rstLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rstLp.rightMargin = theme.dp(8);
+        btnResetAdvanced.setLayoutParams(rstLp);
+        btnResetAdvanced.setOnClickListener(v -> resetCurrentPresetOverrides());
 
-        Button btnPaste = theme.makeCompactButton("粘贴", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
-        btnPaste.setOnClickListener(v -> {
-            ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
-                CharSequence txt = cm.getPrimaryClip().getItemAt(0).coerceToText(context);
-                if (txt != null) {
-                    etApiKey.setText(txt.toString().trim());
-                    coordinator.toast("已粘贴 API Key");
-                    return;
-                }
+        btnSaveAi = theme.makePrimaryButton("保存配置");
+        btnSaveAi.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnSaveAi.setOnClickListener(v -> saveCurrentApiConfig());
+
+        advBtns.addView(btnResetAdvanced);
+        advBtns.addView(btnSaveAi);
+        llAdvancedBody.addView(advBtns);
+        card.addView(llAdvancedBody);
+
+        // Auto-persist edits silently and keep resolved route summary live
+        TextWatcher liveSaver = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (syncingApiFields) return;
+                persistApiConfigSilently();
+                updateEndpointSummary(readConfigFromFields());
             }
-            coordinator.toast("剪贴板为空");
-        });
-        keyRow.addView(btnPaste);
-        card.addView(keyRow);
+        };
+        etApiKey.addTextChangedListener(liveSaver);
+        etBaseUrl.addTextChangedListener(liveSaver);
+        etChatModel.addTextChangedListener(liveSaver);
+        etAsrModel.addTextChangedListener(liveSaver);
+        etOcrModel.addTextChangedListener(liveSaver);
 
         spPresets.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                ApiProviderPreset p = presets.get(pos);
-                if (lastBoundPresetIndex >= 0 && pos != lastBoundPresetIndex) {
+                if (syncingApiFields) return;
+                ApiProviderPreset nextPreset = presets.get(pos);
+                if (activePresetId != null && !activePresetId.equals(nextPreset.id)) {
+                    // Persist previous vendor's own API Key and overrides before switching
+                    persistPresetFieldsForId(activePresetId);
                     lastBoundPresetIndex = pos;
-                    etBaseUrl.setText(p.baseUrl);
-                    etChatModel.setText(p.chatModel);
-                    etAsrModel.setText(p.asrModel);
-                    etOcrModel.setText(p.ocrModel);
+                    bindPresetFields(nextPreset);
+                    persistApiConfigSilently();
+                    tvTestResult.setVisibility(View.GONE);
+                    coordinator.refreshAllTabs();
                 } else {
+                    activePresetId = nextPreset.id;
                     lastBoundPresetIndex = pos;
+                    updateCapabilityBadgeUi(nextPreset);
+                    updateAdvancedSectionUi(nextPreset);
+                    updateEndpointSummary(readConfigFromFields());
                 }
-                updateEndpointSummary(p, etBaseUrl.getText().toString(), etChatModel.getText().toString(),
-                        etAsrModel.getText().toString(), etOcrModel.getText().toString());
             }
 
             @Override
@@ -294,70 +530,195 @@ public final class SettingsTabView {
             }
         });
 
-        LinearLayout btnRow = new LinearLayout(context);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        brLp.topMargin = theme.dp(12);
-        btnRow.setLayoutParams(brLp);
-
-        btnTestConn = theme.makeSecondaryButton("一键测试连接");
-        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tcLp.rightMargin = theme.dp(8);
-        btnTestConn.setLayoutParams(tcLp);
-        btnTestConn.setOnClickListener(v -> runConnectionTest());
-
-        btnSaveAi = theme.makePrimaryButton("保存配置");
-        btnSaveAi.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnSaveAi.setOnClickListener(v -> saveCurrentApiConfig());
-
-        btnRow.addView(btnTestConn);
-        btnRow.addView(btnSaveAi);
-        card.addView(btnRow);
-
-        tvTestResult = theme.makeMutedLabel("");
-        tvTestResult.setVisibility(View.GONE);
-        tvTestResult.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
-        theme.applyTabularNums(tvTestResult);
-        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        trLp.topMargin = theme.dp(8);
-        tvTestResult.setLayoutParams(trLp);
-        card.addView(tvTestResult);
-
         return card;
     }
 
-    private void updateEndpointSummary(ApiProviderPreset preset, String baseUrl, String chatModel,
-                                       String asrModel, String ocrModel) {
-        String effectiveBase = (baseUrl != null && !baseUrl.trim().isEmpty()) ? baseUrl.trim() : preset.baseUrl;
-        String chatUrl = AiProtocol.resolveChatUrl(preset, effectiveBase);
-        String asrUrl = AiProtocol.resolveAsrUrl(preset, effectiveBase);
-        String ocrUrl = AiProtocol.resolveOcrUrl(preset, effectiveBase);
-        String summary = "Chat: " + (chatModel.isEmpty() ? preset.chatModel : chatModel) + "  (" + chatUrl + ")\n"
-                + "ASR: " + (asrModel.isEmpty() ? preset.asrModel : asrModel) + "  (" + asrUrl + ")\n"
-                + "OCR: " + (ocrModel.isEmpty() ? preset.ocrModel : ocrModel) + "  (" + ocrUrl + ")";
+    private ApiProviderPreset getSelectedPreset() {
+        if (activePresetId != null && !activePresetId.isEmpty()) {
+            ApiProviderPreset active = ApiProviderPreset.findById(activePresetId);
+            if (active != null) return active;
+        }
+        List<ApiProviderPreset> presets = ApiProviderPreset.presets();
+        int idx = spPresets != null ? spPresets.getSelectedItemPosition() : 0;
+        if (idx < 0 || idx >= presets.size()) idx = 0;
+        return presets.get(idx);
+    }
+
+    private void applyApiKeyMaskStyle() {
+        if (etApiKey == null || ivKeyVisibility == null) return;
+        int selStart = Math.max(0, etApiKey.getSelectionStart());
+        int selEnd = Math.max(0, etApiKey.getSelectionEnd());
+        if (apiKeyVisible) {
+            etApiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            ivKeyVisibility.setImageDrawable(UiIcons.create(context, UiIcons.Icon.EYE_OFF, 18, theme.accentColor()));
+        } else {
+            etApiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            ivKeyVisibility.setImageDrawable(UiIcons.create(context, UiIcons.Icon.EYE, 18, UiTheme.COLOR_TEXT_SECONDARY));
+        }
+        etApiKey.setSelection(Math.min(selStart, etApiKey.length()), Math.min(selEnd, etApiKey.length()));
+    }
+
+    private void updateCapabilityBadgeUi(ApiProviderPreset preset) {
+        if (tvCapabilityBadge == null || preset == null) return;
+        tvCapabilityBadge.setText(preset.getCapabilityBadge());
+        boolean isCustom = preset.doesRequireCustomEndpoint();
+        int bg = isCustom ? UiTheme.COLOR_AMBER_BG : theme.accentSoftBg();
+        int fg = isCustom ? UiTheme.COLOR_AMBER_TEXT : theme.accentColor();
+        llCapabilityRow.setBackground(theme.rounded(bg, 8));
+        tvCapabilityBadge.setTextColor(fg);
+        ivCapabilityIcon.setImageDrawable(UiIcons.create(
+                context, isCustom ? UiIcons.Icon.ALERT : UiIcons.Icon.SHIELD, 14, fg));
+    }
+
+    private void updateAdvancedSectionUi(ApiProviderPreset preset) {
+        if (llAdvancedBody == null || preset == null) return;
+        boolean isCustom = preset.doesRequireCustomEndpoint();
+        if (isCustom) {
+            advancedExpanded = true;
+        }
+        boolean effectiveOverride = isCustom || (swCustomOverride != null && swCustomOverride.isChecked());
+
+        llAdvancedBody.setVisibility(advancedExpanded ? View.VISIBLE : View.GONE);
+        ivAdvancedChevron.setImageDrawable(UiIcons.create(
+                context,
+                advancedExpanded ? UiIcons.Icon.CHEVRON_DOWN : UiIcons.Icon.CHEVRON_RIGHT,
+                16,
+                UiTheme.COLOR_TEXT_MUTED));
+
+        if (isCustom) {
+            tvAdvancedTag.setText("需配置");
+            tvAdvancedTag.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, UiTheme.RADIUS_BADGE));
+            tvAdvancedTag.setTextColor(UiTheme.COLOR_AMBER_TEXT);
+        } else if (effectiveOverride) {
+            tvAdvancedTag.setText("已覆写");
+            tvAdvancedTag.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_BADGE));
+            tvAdvancedTag.setTextColor(theme.accentColor());
+        } else {
+            tvAdvancedTag.setText("默认路由");
+            tvAdvancedTag.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, UiTheme.RADIUS_BADGE));
+            tvAdvancedTag.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+        }
+
+        llOverrideSwitchRow.setVisibility(isCustom ? View.GONE : View.VISIBLE);
+        tvCustomEndpointNote.setVisibility(isCustom ? View.VISIBLE : View.GONE);
+        updateAdvancedInputsEnabled(preset, effectiveOverride);
+    }
+
+    private void updateAdvancedInputsEnabled(ApiProviderPreset preset, boolean overrideEnabled) {
+        boolean editable = preset.doesRequireCustomEndpoint() || overrideEnabled;
+        float alpha = editable ? 1.0f : 0.55f;
+        etBaseUrl.setEnabled(editable);
+        etChatModel.setEnabled(editable);
+        etAsrModel.setEnabled(editable);
+        etOcrModel.setEnabled(editable);
+        etBaseUrl.setAlpha(alpha);
+        etChatModel.setAlpha(alpha);
+        etAsrModel.setAlpha(alpha);
+        etOcrModel.setAlpha(alpha);
+
+        etBaseUrl.setHint(preset.baseUrl.isEmpty() ? "API Base URL（例如 https://api.example.com）" : ("默认：" + preset.baseUrl));
+        etChatModel.setHint("Chat 默认：" + preset.chatModel);
+        etAsrModel.setHint("ASR 默认：" + preset.asrModel);
+        etOcrModel.setHint("OCR 默认：" + preset.ocrModel);
+    }
+
+    private void bindPresetFields(ApiProviderPreset preset) {
+        SharedPreferences prefs = coordinator.getPrefs();
+        String pKey = preset.id;
+        boolean savedOverride = preset.doesRequireCustomEndpoint()
+                || prefs.getBoolean("ai_override_enabled_" + pKey, false);
+        String savedBase = prefs.getString("ai_override_base_" + pKey, "");
+        String savedChat = prefs.getString("ai_override_chat_" + pKey, "");
+        String savedAsr = prefs.getString("ai_override_asr_" + pKey, "");
+        String savedOcr = prefs.getString("ai_override_ocr_" + pKey, "");
+        String savedApiKey = prefs.getString("ai_api_key_" + pKey, "");
+
+        syncingApiFields = true;
+        activePresetId = pKey;
+        swCustomOverride.setChecked(savedOverride);
+        etApiKey.setText(savedApiKey);
+        etBaseUrl.setText(savedBase);
+        etChatModel.setText(savedChat);
+        etAsrModel.setText(savedAsr);
+        etOcrModel.setText(savedOcr);
+        // Auto-expand for custom endpoint; auto-collapse for standard vendor unless user explicitly enabled override
+        advancedExpanded = preset.doesRequireCustomEndpoint() || savedOverride;
+        syncingApiFields = false;
+
+        updateCapabilityBadgeUi(preset);
+        updateAdvancedSectionUi(preset);
+        updateEndpointSummary(readConfigFromFields());
+    }
+
+    private void persistPresetFieldsForId(String presetId) {
+        if (presetId == null || presetId.trim().isEmpty()) return;
+        ApiProviderPreset p = ApiProviderPreset.findById(presetId);
+        if (p == null) return;
+        boolean ov = p.doesRequireCustomEndpoint() || swCustomOverride.isChecked();
+        coordinator.getPrefs().edit()
+                .putBoolean("v05_api_key_migrated", true)
+                .putBoolean("ai_override_enabled_" + p.id, ov)
+                .putString("ai_api_key_" + p.id, etApiKey.getText().toString().trim())
+                .putString("ai_override_base_" + p.id, etBaseUrl.getText().toString().trim())
+                .putString("ai_override_chat_" + p.id, etChatModel.getText().toString().trim())
+                .putString("ai_override_asr_" + p.id, etAsrModel.getText().toString().trim())
+                .putString("ai_override_ocr_" + p.id, etOcrModel.getText().toString().trim())
+                .apply();
+    }
+
+    private void persistApiConfigSilently() {
+        AppCoordinator.ApiConfig cfg = readConfigFromFields();
+        coordinator.saveApiConfig(cfg);
+    }
+
+    private void resetCurrentPresetOverrides() {
+        ApiProviderPreset preset = getSelectedPreset();
+        syncingApiFields = true;
+        swCustomOverride.setChecked(preset.doesRequireCustomEndpoint());
+        etBaseUrl.setText("");
+        etChatModel.setText("");
+        etAsrModel.setText("");
+        etOcrModel.setText("");
+        if (!preset.doesRequireCustomEndpoint()) {
+            advancedExpanded = false;
+        }
+        syncingApiFields = false;
+        persistApiConfigSilently();
+        updateAdvancedSectionUi(preset);
+        updateEndpointSummary(readConfigFromFields());
+        coordinator.toast("已恢复 " + preset.displayName + " 官方默认路由");
+    }
+
+    private void updateEndpointSummary(AppCoordinator.ApiConfig cfg) {
+        if (tvEndpointSummary == null || cfg == null) return;
+        String chatUrl = AiProtocol.resolveChatUrl(cfg.preset, cfg.baseUrl);
+        String asrUrl = AiProtocol.resolveAsrUrl(cfg.preset, cfg.baseUrl);
+        String ocrUrl = AiProtocol.resolveOcrUrl(cfg.preset, cfg.baseUrl);
+        String summary = "Chat: " + cfg.chatModel + "  (" + (chatUrl.isEmpty() ? "未填写地址" : chatUrl) + ")\n"
+                + "ASR: " + cfg.asrModel + "  (" + (asrUrl.isEmpty() ? "未填写地址" : asrUrl) + ")\n"
+                + "OCR: " + cfg.ocrModel + "  (" + (ocrUrl.isEmpty() ? "未填写地址" : ocrUrl) + ")";
         tvEndpointSummary.setText(summary);
     }
 
     private AppCoordinator.ApiConfig readConfigFromFields() {
-        List<ApiProviderPreset> presets = ApiProviderPreset.presets();
-        int idx = Math.max(0, Math.min(spPresets.getSelectedItemPosition(), presets.size() - 1));
-        ApiProviderPreset p = presets.get(idx);
+        ApiProviderPreset p = getSelectedPreset();
+        boolean ovEnabled = p.doesRequireCustomEndpoint() || (swCustomOverride != null && swCustomOverride.isChecked());
         return new AppCoordinator.ApiConfig(
                 p,
                 etBaseUrl.getText().toString().trim(),
                 etChatModel.getText().toString().trim(),
                 etAsrModel.getText().toString().trim(),
                 etOcrModel.getText().toString().trim(),
-                etApiKey.getText().toString().trim()
+                etApiKey.getText().toString().trim(),
+                ovEnabled
         );
     }
 
     private void saveCurrentApiConfig() {
         AppCoordinator.ApiConfig cfg = readConfigFromFields();
         coordinator.saveApiConfig(cfg);
-        updateEndpointSummary(cfg.preset, cfg.baseUrl, cfg.chatModel, cfg.asrModel, cfg.ocrModel);
+        updateEndpointSummary(cfg);
+        updateAdvancedSectionUi(cfg.preset);
         coordinator.refreshAllTabs();
         coordinator.toast("接口配置已保存：" + cfg.preset.displayName);
     }
@@ -370,17 +731,17 @@ public final class SettingsTabView {
         tvTestResult.setVisibility(View.VISIBLE);
         tvTestResult.setBackground(theme.subtleSurfaceDrawable(8));
         tvTestResult.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
-        tvTestResult.setText("正在探测 " + cfg.preset.displayName + " 接口连通性...");
+        tvTestResult.setText("正在探测 " + cfg.preset.displayName + " 连通性...");
 
         AiMedicalClient.testConnection(cfg.preset, cfg.baseUrl, cfg.chatModel, cfg.apiKey, result ->
                 coordinator.runOnUi(() -> {
                     btnTestConn.setEnabled(true);
-                    btnTestConn.setText("一键测试连接");
+                    btnTestConn.setText("测试连接");
                     tvTestResult.setVisibility(View.VISIBLE);
                     if (result.success) {
                         tvTestResult.setBackground(theme.rounded(UiTheme.COLOR_GREEN_BG, 8));
                         tvTestResult.setTextColor(UiTheme.COLOR_GREEN_TEXT);
-                        tvTestResult.setText(result.message);
+                        tvTestResult.setText("已连接 · " + result.latencyMs + "ms · " + cfg.preset.displayName);
                     } else {
                         tvTestResult.setBackground(theme.rounded(UiTheme.COLOR_RED_BG, 8));
                         tvTestResult.setTextColor(UiTheme.COLOR_RED_TEXT);
@@ -660,16 +1021,30 @@ public final class SettingsTabView {
                 break;
             }
         }
+        syncingApiFields = true;
+        boolean presetChanged = (activePresetId == null || !activePresetId.equals(cfg.preset.id));
+        activePresetId = cfg.preset.id;
         lastBoundPresetIndex = idx;
         if (spPresets.getSelectedItemPosition() != idx) {
             spPresets.setSelection(idx, false);
         }
-        if (!etBaseUrl.hasFocus()) etBaseUrl.setText(cfg.baseUrl);
-        if (!etChatModel.hasFocus()) etChatModel.setText(cfg.chatModel);
-        if (!etAsrModel.hasFocus()) etAsrModel.setText(cfg.asrModel);
-        if (!etOcrModel.hasFocus()) etOcrModel.setText(cfg.ocrModel);
-        if (!etApiKey.hasFocus()) etApiKey.setText(cfg.apiKey);
-        updateEndpointSummary(cfg.preset, cfg.baseUrl, cfg.chatModel, cfg.asrModel, cfg.ocrModel);
+        if (presetChanged) {
+            advancedExpanded = cfg.preset.doesRequireCustomEndpoint() || cfg.customOverrideEnabled;
+        }
+        swCustomOverride.setChecked(cfg.customOverrideEnabled);
+        if (presetChanged || !etBaseUrl.hasFocus()) etBaseUrl.setText(cfg.overrideBaseUrl);
+        if (presetChanged || !etChatModel.hasFocus()) etChatModel.setText(cfg.overrideChatModel);
+        if (presetChanged || !etAsrModel.hasFocus()) etAsrModel.setText(cfg.overrideAsrModel);
+        if (presetChanged || !etOcrModel.hasFocus()) etOcrModel.setText(cfg.overrideOcrModel);
+        if (presetChanged || !etApiKey.hasFocus()) etApiKey.setText(cfg.apiKey);
+        syncingApiFields = false;
+
+        updateCapabilityBadgeUi(cfg.preset);
+        updateAdvancedSectionUi(cfg.preset);
+        updateEndpointSummary(cfg);
+        applyApiKeyMaskStyle();
+        if (tvPasteKey != null) tvPasteKey.setTextColor(theme.accentColor());
+        btnTestConn.setBackground(theme.rounded(theme.accentColor(), 8));
         btnSaveAi.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
 
         swMaskPrivacy.setChecked(coordinator.getStore().getMaskPhoneAndId());
