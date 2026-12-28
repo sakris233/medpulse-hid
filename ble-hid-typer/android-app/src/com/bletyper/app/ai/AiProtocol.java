@@ -68,14 +68,20 @@ public final class AiProtocol {
 
     public static String resolveChatUrl(ApiProviderPreset preset, String overrideBaseUrl) {
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
-        String base = firstNonBlank(overrideBaseUrl, p.baseUrl);
+        String base = ApiProviderPreset.resolveEffectiveBaseUrl(p, overrideBaseUrl);
+        if (base.isEmpty()) {
+            return "";
+        }
         String path = firstNonBlank(p.chatPath, "/v1/chat/completions");
         return resolveEndpoint(base, path);
     }
 
     public static String resolveAsrUrl(ApiProviderPreset preset, String overrideBaseUrl) {
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
-        String base = firstNonBlank(overrideBaseUrl, p.baseUrl);
+        String base = ApiProviderPreset.resolveEffectiveBaseUrl(p, overrideBaseUrl);
+        if (base.isEmpty()) {
+            return "";
+        }
         String defaultPath = (p.asrMode == ApiProviderPreset.AsrMode.DEEPSEEK_TOOLS_ASR)
                 ? "/v1/tools/asr"
                 : "/audio/transcriptions";
@@ -85,7 +91,10 @@ public final class AiProtocol {
 
     public static String resolveOcrUrl(ApiProviderPreset preset, String overrideBaseUrl) {
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
-        String base = firstNonBlank(overrideBaseUrl, p.baseUrl);
+        String base = ApiProviderPreset.resolveEffectiveBaseUrl(p, overrideBaseUrl);
+        if (base.isEmpty()) {
+            return "";
+        }
         String defaultPath = (p.ocrMode == ApiProviderPreset.OcrMode.DEEPSEEK_TOOLS_OCR)
                 ? "/v1/tools/ocr"
                 : "/chat/completions";
@@ -95,7 +104,10 @@ public final class AiProtocol {
 
     public static String resolveModelsUrl(ApiProviderPreset preset, String overrideBaseUrl) {
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
-        String base = firstNonBlank(overrideBaseUrl, p.baseUrl);
+        String base = ApiProviderPreset.resolveEffectiveBaseUrl(p, overrideBaseUrl);
+        if (base.isEmpty()) {
+            return "";
+        }
         String chatPath = firstNonBlank(p.chatPath, "/v1/chat/completions");
         String modelsPath;
         if (chatPath.endsWith("/chat/completions")) {
@@ -136,21 +148,28 @@ public final class AiProtocol {
     public static String resolveVisionModel(ApiProviderPreset preset, String configuredVisionModel) {
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
         if (p.ocrMode == ApiProviderPreset.OcrMode.DEEPSEEK_TOOLS_OCR) {
-            return firstNonBlank(p.ocrModel, "deepseek-ocr");
+            String toolsModel = ApiProviderPreset.resolveEffectiveOcrModel(p, null);
+            if (toolsModel.isEmpty()
+                    && ApiProviderPreset.ID_DEEPSEEK.equalsIgnoreCase(p.id)) {
+                return "deepseek-ocr";
+            }
+            return toolsModel;
         }
-        String candidate = configuredVisionModel == null ? "" : configuredVisionModel.trim();
+        String candidate = ApiProviderPreset.resolveEffectiveOcrModel(p, configuredVisionModel);
         if (isKnownTextOnlyModel(candidate)) {
-            if (!isKnownTextOnlyModel(p.ocrModel) && !p.ocrModel.trim().isEmpty()) {
-                return p.ocrModel.trim();
+            String presetDefault = ApiProviderPreset.resolveEffectiveOcrModel(p, null);
+            if (!presetDefault.equals(candidate)
+                    && !presetDefault.isEmpty()
+                    && !isKnownTextOnlyModel(presetDefault)) {
+                return presetDefault;
             }
             throw new IllegalArgumentException(
                     "视觉 OCR 模型不能使用纯文本模型（" + candidate + "），请切换为 DeepSeek 工具 OCR 或配置支持视觉的模型");
         }
-        String resolved = firstNonBlank(candidate, p.ocrModel);
-        if (resolved.isEmpty() || isKnownTextOnlyModel(resolved)) {
+        if (candidate.isEmpty()) {
             throw new IllegalArgumentException("请配置有效的视觉 OCR 模型名");
         }
-        return resolved;
+        return candidate;
     }
 
     public static boolean isKnownTextOnlyModel(String model) {
@@ -178,12 +197,15 @@ public final class AiProtocol {
         }
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
         String url = resolveAsrUrl(p, overrideBaseUrl);
+        if (url.isEmpty()) {
+            throw new IllegalArgumentException("请先填写有效的 API Base URL");
+        }
         String safeBoundary = firstNonBlank(boundary, "----BleTyperBoundary" + System.currentTimeMillis());
         String safeFilename = firstNonBlank(filename, "recording.wav");
 
         Map<String, String> fields = new LinkedHashMap<>();
         if (p.asrMode == ApiProviderPreset.AsrMode.OPENAI_AUDIO_TRANSCRIPTIONS) {
-            String model = firstNonBlank(overrideAsrModel, p.asrModel);
+            String model = ApiProviderPreset.resolveEffectiveAsrModel(p, overrideAsrModel);
             if (model.isEmpty()) {
                 throw new IllegalArgumentException("OpenAI 兼容 ASR 需要指定模型名");
             }
@@ -212,6 +234,9 @@ public final class AiProtocol {
         }
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
         String url = resolveOcrUrl(p, overrideBaseUrl);
+        if (url.isEmpty()) {
+            throw new IllegalArgumentException("请先填写有效的 API Base URL");
+        }
 
         if (p.ocrMode == ApiProviderPreset.OcrMode.DEEPSEEK_TOOLS_OCR) {
             String safeBoundary = firstNonBlank(boundary, "----BleTyperBoundary" + System.currentTimeMillis());
@@ -294,6 +319,34 @@ public final class AiProtocol {
     }
 
     /**
+     * Builds a provider-aware chat completion request using only the selected preset's effective
+     * endpoint and chat model. This is the pure-Java dispatch seam shared by client callers/tests.
+     */
+    public static HttpRequestSpec buildChatRequest(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String systemPrompt,
+            String userPrompt,
+            boolean stream,
+            double temperature,
+            Integer maxTokens) {
+        ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+        String url = resolveChatUrl(p, overrideBaseUrl);
+        if (url.isEmpty()) {
+            throw new IllegalArgumentException("请先填写有效的 API Base URL");
+        }
+        String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideChatModel);
+        if (model.isEmpty()) {
+            throw new IllegalArgumentException("Chat model must not be empty");
+        }
+        String json = buildChatRequestBody(
+                model, systemPrompt, userPrompt, stream, temperature, maxTokens);
+        return new HttpRequestSpec(
+                "POST", url, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
      * Builds the primary connectivity test request ({@code GET /models}).
      */
     public static HttpRequestSpec buildModelsProbeRequest(ApiProviderPreset preset, String overrideBaseUrl) {
@@ -310,7 +363,7 @@ public final class AiProtocol {
             String overrideChatModel) {
         ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
         String url = resolveChatUrl(p, overrideBaseUrl);
-        String model = firstNonBlank(overrideChatModel, p.chatModel);
+        String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideChatModel);
         String json = buildChatRequestBody(model, null, "ping", false, 0.0, 1);
         return new HttpRequestSpec("POST", url, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
     }
