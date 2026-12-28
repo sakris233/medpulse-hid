@@ -78,6 +78,15 @@ public final class MedicalPromptBuilder {
         sb.append("3. 严禁虚构患者未提供的具体化验数值、影像测量值或客观阳性主诉。\n");
         sb.append("4. 如提供了本患者已归档的历史病历（如入院记录或既往病程），必须保持诊断、病史时间线、用药方案与诊疗口径高度一致，不得前后矛盾。\n\n");
 
+        sb.append("【输出格式：医院 HIS/Word 纯文本】\n");
+        sb.append("1. 最终病历必须使用医院标准纯文本，可直接输入 HIS 或 Word；禁止使用任何 Markdown 语法或富文本装饰，"
+                + "包括标题井号（#、##、###）、加粗或斜体星号/下划线（**、__、*、_）、水平分隔线（---、***、___）、"
+                + "代码围栏、表格和 Markdown 列表符号。\n");
+        sb.append("2. 文书标题与栏目直接写中文纯文本，例如「入院记录」「姓名：王建军」「【主诉】」「【现病史】」，"
+                + "不要写成「# 入院记录」「**姓名**：王建军」「## 【主诉】」或「---」。\n");
+        sb.append("3. ").append(YellowMarkEngine.MARKER_PREFIX).append("...")
+                .append(YellowMarkEngine.MARKER_SUFFIX).append(" 是系统内部待核验标记，必须原样保留；除此以外不要添加装饰符号。\n\n");
+
         sb.append("【本次书写模式要求】\n");
         switch (effectiveMode) {
             case ADMISSION_WITH_FIRST_COURSE:
