@@ -6,6 +6,7 @@ import com.bletyper.app.ai.PatientInfoExtractor;
 import com.bletyper.app.ai.PatientInfoExtractor.ExtractedPatientInfo;
 import com.bletyper.app.ai.SimpleJson;
 import com.bletyper.app.model.ApiProviderPreset;
+import com.bletyper.app.model.ClinicalDoc;
 import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.TypingTextSanitizer;
 import com.bletyper.app.model.YellowMarkEngine;
@@ -51,15 +52,19 @@ public final class Wave4Tests {
         runner.accept("Wave4 strict JSON extraction and normalization", checked(Wave4Tests::testStrictJsonExtraction));
         runner.accept("Wave4 fenced/prose JSON tolerance and malformed input", checked(Wave4Tests::testTolerantExtractionParsing));
         runner.accept("Wave4 regex fallback realistic and labeled transcripts", checked(Wave4Tests::testRegexFallback));
+        runner.accept("Wave4 regex fallback extracts letter-prefixed beds", checked(Wave4Tests::testLetterPrefixedBedExtraction));
         runner.accept("Wave4 LLM-wins field-by-field fallback merge", checked(Wave4Tests::testExtractionMerge));
         runner.accept("Wave4 typing sanitizer Markdown removal and marker preservation", checked(Wave4Tests::testTypingSanitizer));
+        runner.accept("Wave4 typing sanitizer fences inline code and blockquotes", checked(Wave4Tests::testTypingSanitizerBlocksAndInlineCode));
         runner.accept("Wave4 clinical prompt plain-text contract", checked(Wave4Tests::testPlainTextPromptHardening));
         runner.accept("Wave4 PatientRecord per-document-type draft isolation", checked(Wave4Tests::testPatientRecordDrafts));
+        runner.accept("Wave4 PatientRecord pending counts include per-document drafts", checked(Wave4Tests::testPatientRecordPendingCountsIncludeDocTypeDrafts));
         runner.accept("Wave4 PatientStore draft bridge source contract", Wave4Tests::testPatientStoreDraftBridgeContract);
         runner.accept("Wave4 backup docTypeDrafts round-trip and old-payload default", checked(Wave4Tests::testBackupDraftRoundTrip));
         runner.accept("Wave4 backup merge and deep-copy draft isolation", checked(Wave4Tests::testBackupDraftIsolation));
         runner.accept("Wave4 AI extraction redaction and malformed fallback seam", checked(Wave4Tests::testAiExtractionRedactionAndFallback));
         runner.accept("Wave4 async extraction callback error path", checked(Wave4Tests::testAiExtractionAsyncError));
+        runner.accept("Wave4 pending statistics include admitted drafts and reconcile confirmations", checked(Wave4Tests::testAggregateStatisticsWithDraftTypesAndReconciliation));
     }
 
     private static void testExtractionPrompts() {
@@ -482,6 +487,182 @@ public final class Wave4Tests {
         assertNull(result.get(), "no fabricated result is sent when offline and regex found nothing");
         assertNotNull(error.get(), "user-facing error path is used when no usable fallback exists");
         assertFalse(error.get().trim().isEmpty());
+    }
+
+    private static void testLetterPrefixedBedExtraction() {
+        ExtractedPatientInfo lettered = PatientInfoExtractor.extractByRegexFallback(
+                "A12床，王建军，男，54岁");
+        assertEquals("A12床", lettered.bedNo, "unlabeled bed must retain its single-letter prefix");
+        assertEquals("王建军", lettered.name);
+
+        assertEquals("16床", PatientInfoExtractor.extractByRegexFallback("16床，王建军，男，54岁").bedNo);
+        assertEquals("16床", PatientInfoExtractor.extractByRegexFallback("16 床，王建军，男，54岁").bedNo);
+        assertEquals("B8床", PatientInfoExtractor.extractByRegexFallback(
+                "床号：B8 床，患者姓名：李娜，性别女").bedNo);
+    }
+
+    private static void testTypingSanitizerBlocksAndInlineCode() {
+        String inline = "`WBC 12.5×10^9/L`，`HBsAg_pos`，3*4cm，3×4cm，10^9/L，【主诉】，"
+                + "{{待核:复查 **保留**}}";
+        assertEquals("WBC 12.5×10^9/L，HBsAg_pos，3*4cm，3×4cm，10^9/L，【主诉】，"
+                        + "{{待核:复查 **保留**}}",
+                TypingTextSanitizer.sanitizeForTyping(inline),
+                "inline-code wrappers are removed while clinical symbols and protected markers survive");
+
+        assertEquals("未闭合 `WBC 12.5", TypingTextSanitizer.sanitizeForTyping("未闭合 `WBC 12.5"),
+                "an unmatched inline-code backtick is preserved");
+        assertEquals("相邻 `` 反引号", TypingTextSanitizer.sanitizeForTyping("相邻 `` 反引号"),
+                "empty backtick pairs are not treated as inline code");
+
+        String fenced = "检查结果：\n  ```text\n**WBC 12.5×10^9/L**\n`HBsAg_pos`\n  ```\n"
+                + "~~~text\n【主诉】\n~~~\n结论";
+        assertEquals("检查结果：\nWBC 12.5×10^9/L\nHBsAg_pos\n【主诉】\n结论",
+                TypingTextSanitizer.sanitizeForTyping(fenced),
+                "backtick and tilde fence delimiters disappear while fenced clinical text stays sanitized");
+
+        String indentedFence = "    ```text\n  正文\n    ```";
+        assertEquals(indentedFence, TypingTextSanitizer.sanitizeForTyping(indentedFence),
+                "four-space-indented backticks are outside the delimiter prefix contract");
+
+        String quoted = "> 注意：患者青霉素过敏\n  >\t第二行\n    > 保留";
+        assertEquals("注意：患者青霉素过敏\n第二行\n    > 保留",
+                TypingTextSanitizer.sanitizeForTyping(quoted),
+                "up to three spaces or tabs and one optional quote spacer are removed only at line start");
+    }
+
+    private static void testPatientRecordPendingCountsIncludeDocTypeDrafts() {
+        PatientRecord patient = new PatientRecord();
+        ClinicalDoc archived = new ClinicalDoc(
+                "record-1", "入院记录", "入院记录",
+                "{{待核:A}} {{待核:B}}", 1L, 1L, 0);
+        patient.records.add(archived);
+        patient.records.add(null);
+        patient.draftText = "{{待核:C}}";
+        patient.setDraftForDocType("入院记录", "{{待核:D}} {{待核:E}}");
+        patient.setDraftForDocType("日常病程记录", "无待核内容");
+        patient.setDraftForDocType("出院记录", "{{待核:F}}");
+        patient.docTypeDrafts.put("空草稿", "");
+        patient.docTypeDrafts.put("空值草稿", null);
+
+        assertEquals(2, patient.countRecordPendingYellow(),
+                "archived pending marks are recomputed from content instead of a stale cache");
+        assertEquals(4, patient.countDraftPendingYellow(),
+                "legacy draft plus both pending per-document drafts are counted once");
+        assertEquals(6, patient.totalPendingYellowCount());
+        assertTrue(patient.hasPendingYellow());
+
+        YellowMarkEngine.Statistics stats = YellowMarkEngine.aggregateStatistics(patient);
+        assertEquals(1, stats.admittedTotal);
+        assertEquals(4, stats.docsWithPendingMarks,
+                "one archived document, legacy draftText, and two pending docTypeDrafts entries");
+        assertEquals(patient.totalPendingYellowCount(), stats.totalPendingYellowMarks,
+                "PatientRecord total and aggregate total use the same pending-mark semantics");
+        assertEquals(patient.countRecordPendingYellow() + patient.countDraftPendingYellow(),
+                stats.totalPendingYellowMarks);
+
+        archived.content = YellowMarkEngine.confirmAll(archived.content);
+        archived.pendingYellowCount = 7;
+        patient.draftText = YellowMarkEngine.confirmAll(patient.draftText);
+        patient.setDraftForDocType("入院记录",
+                YellowMarkEngine.confirmAll(patient.getDraftForDocType("入院记录")));
+        patient.setDraftForDocType("出院记录",
+                YellowMarkEngine.confirmAll(patient.getDraftForDocType("出院记录")));
+
+        assertEquals(0, patient.countRecordPendingYellow(), "a stale cached field cannot revive confirmed marks");
+        assertEquals(0, patient.countDraftPendingYellow());
+        assertEquals(0, patient.totalPendingYellowCount());
+        assertFalse(patient.hasPendingYellow());
+        YellowMarkEngine.Statistics reconciled = YellowMarkEngine.aggregateStatistics(patient);
+        assertEquals(0, reconciled.docsWithPendingMarks);
+        assertEquals(0, reconciled.totalPendingYellowMarks);
+
+        PatientRecord nullDraftMap = new PatientRecord();
+        nullDraftMap.docTypeDrafts = null;
+        nullDraftMap.draftText = "{{待核:遗留}}";
+        assertEquals(1, nullDraftMap.countDraftPendingYellow(), "a null docTypeDrafts map is safe");
+        assertEquals(1, nullDraftMap.totalPendingYellowCount());
+    }
+
+    private static void testAggregateStatisticsWithDraftTypesAndReconciliation() {
+        PatientRecord admitted = new PatientRecord();
+        admitted.id = "stats-admitted";
+        ClinicalDoc archived = new ClinicalDoc(
+                "stats-doc", "入院记录", "入院记录",
+                "体温 {{待核:38.2℃}}，心率 {{待核:90次/分}}", 1L, 1L, 0);
+        ClinicalDoc clean = new ClinicalDoc(
+                "stats-clean", "日常病程记录", "日常病程记录",
+                "病情平稳", 1L, 1L, 99);
+        admitted.records.add(archived);
+        admitted.records.add(null);
+        admitted.records.add(clean);
+        admitted.draftText = "主诉 {{待核:腹痛}}";
+        admitted.setDraftForDocType("入院记录", "{{待核:年龄}} {{待核:性别}}");
+        admitted.setDraftForDocType("日常病程记录", "病情平稳");
+        admitted.setDraftForDocType("出院记录", "{{待核:随访}}");
+        admitted.docTypeDrafts.put("空草稿", "");
+        admitted.docTypeDrafts.put("空值草稿", null);
+
+        PatientRecord secondAdmitted = new PatientRecord();
+        secondAdmitted.id = "stats-admitted-2";
+        secondAdmitted.records = null;
+        secondAdmitted.setDraftForDocType("病程记录", "{{待核:咳嗽}} {{待核:体温}}");
+
+        PatientRecord discharged = new PatientRecord();
+        discharged.id = "stats-discharged";
+        discharged.status = PatientRecord.STATUS_DISCHARGED;
+        discharged.dischargedAtMs = 2000L;
+        ClinicalDoc dischargedDoc = new ClinicalDoc(
+                "stats-discharged-doc", "出院记录", "出院记录",
+                "{{待核:转归}} {{待核:复诊}}", 1L, 1L, 0);
+        discharged.records.add(dischargedDoc);
+        discharged.draftText = "{{待核:旧草稿}}";
+        discharged.setDraftForDocType("出院记录", "{{待核:新草稿}}");
+
+        List<PatientRecord> patients = Arrays.asList(admitted, null, secondAdmitted, discharged);
+        YellowMarkEngine.Statistics stats = YellowMarkEngine.aggregateStatistics(patients);
+        assertEquals(2, stats.admittedTotal);
+        assertEquals(5, stats.docsWithPendingMarks,
+                "admitted archived docs, legacy drafts, and docTypeDrafts each count once");
+        assertEquals(11, stats.totalPendingYellowMarks,
+                "all admitted marks plus the discharged patient's legacy archived and draftText marks");
+        assertEquals(stats.admittedTotal, YellowMarkEngine.statistics(patients).admittedTotal);
+        assertEquals(stats.docsWithPendingMarks, YellowMarkEngine.statistics(patients).docsWithPendingMarks);
+        assertEquals(stats.totalPendingYellowMarks, YellowMarkEngine.statistics(patients).totalPendingYellowMarks);
+
+        archived.content = YellowMarkEngine.confirmAll(archived.content);
+        archived.refreshPendingYellowCount();
+        admitted.draftText = YellowMarkEngine.confirmAll(admitted.draftText);
+        admitted.setDraftForDocType("入院记录",
+                YellowMarkEngine.confirmAll(admitted.getDraftForDocType("入院记录")));
+        admitted.setDraftForDocType("出院记录",
+                YellowMarkEngine.confirmAll(admitted.getDraftForDocType("出院记录")));
+        assertEquals(0, admitted.totalPendingYellowCount());
+
+        YellowMarkEngine.Statistics partial = YellowMarkEngine.aggregateStatistics(patients);
+        assertEquals(2, partial.admittedTotal);
+        assertEquals(1, partial.docsWithPendingMarks, "the second admitted patient's draft still counts");
+        assertEquals(5, partial.totalPendingYellowMarks,
+                "two admitted map marks remain plus three legacy discharged-patient marks");
+
+        secondAdmitted.setDraftForDocType("病程记录",
+                YellowMarkEngine.confirmAll(secondAdmitted.getDraftForDocType("病程记录")));
+        YellowMarkEngine.Statistics admittedReconciled = YellowMarkEngine.aggregateStatistics(patients);
+        assertEquals(0, admittedReconciled.docsWithPendingMarks,
+                "confirmed admitted documents and drafts no longer count as pending documents");
+        assertEquals(3, admittedReconciled.totalPendingYellowMarks,
+                "discharged archived records and legacy draftText retain backward-compatible total coverage");
+        assertEquals(0, admittedReconciled.docsWithPendingMarks,
+                "discharged legacy marks do not inflate the admitted-only document count");
+
+        dischargedDoc.content = YellowMarkEngine.confirmAll(dischargedDoc.content);
+        dischargedDoc.refreshPendingYellowCount();
+        discharged.draftText = YellowMarkEngine.confirmAll(discharged.draftText);
+        discharged.setDraftForDocType("出院记录",
+                YellowMarkEngine.confirmAll(discharged.getDraftForDocType("出院记录")));
+        YellowMarkEngine.Statistics reconciled = YellowMarkEngine.aggregateStatistics(patients);
+        assertEquals(0, reconciled.docsWithPendingMarks);
+        assertEquals(0, reconciled.totalPendingYellowMarks);
+        assertEquals(0, discharged.totalPendingYellowCount());
     }
 
     private static HttpServer startChatServer(String assistantContent,

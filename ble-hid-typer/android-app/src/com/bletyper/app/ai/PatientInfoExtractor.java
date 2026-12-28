@@ -29,7 +29,7 @@ public final class PatientInfoExtractor {
     private static final Pattern FENCED_BLOCK =
             Pattern.compile("(?is)```(?:json)?\\s*(.*?)```");
     private static final Pattern BED_NUMBER =
-            Pattern.compile("(?<!\\d)(\\d{1,4})\\s*床(?:位)?");
+            Pattern.compile("(?<![A-Za-z0-9])([A-Za-z]?\\d{1,4})\\s*床(?:位)?");
     private static final Pattern LABELED_BED =
             Pattern.compile("(?:床位|床号)\\s*[:：为是]?\\s*([A-Za-z]?\\d{1,4})(?:\\s*床)?");
     private static final Pattern LABELED_NAME = Pattern.compile(

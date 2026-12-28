@@ -131,15 +131,23 @@ public class PatientRecord {
         }
         int total = 0;
         for (ClinicalDoc doc : this.records) {
-            if (doc != null && doc.pendingYellowCount > 0) {
-                total += doc.pendingYellowCount;
+            if (doc != null) {
+                total += YellowMarkEngine.countPending(doc.content);
             }
         }
         return total;
     }
 
     public int countDraftPendingYellow() {
-        return YellowMarkEngine.countPending(this.draftText);
+        int total = YellowMarkEngine.countPending(this.draftText);
+        if (this.docTypeDrafts != null && !this.docTypeDrafts.isEmpty()) {
+            for (String draft : this.docTypeDrafts.values()) {
+                if (draft != null && !draft.isEmpty()) {
+                    total += YellowMarkEngine.countPending(draft);
+                }
+            }
+        }
+        return total;
     }
 
     public int totalPendingYellowCount() {
