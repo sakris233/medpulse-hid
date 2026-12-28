@@ -104,7 +104,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("clinical_typer_v3", MODE_PRIVATE);
-        repo = new OfflineDataRepo(this);
+        repo = new OfflineDataRepo(getApplicationContext());
         store = new PatientStore(this);
         store.refreshDischargeRetention(System.currentTimeMillis());
 
@@ -147,16 +147,16 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             prefs.edit().putBoolean("v3_legacy_draft_migrated", true).apply();
         }
         docTab.onActivePatientChanged(initialPatient);
+        repo.setOnStateChangedListener(() -> runOnUi(() -> {
+            if (libraryTab != null) libraryTab.refresh();
+        }));
+        repo.preloadAsync(false);
         switchTab(TAB_HOME);
         refreshAllTabs();
 
-        // Background load offline drug/disease/fanwen repositories
-        new Thread(() -> {
-            repo.ensureKbLoaded();
-            repo.ensureDrugIndexLoaded();
-            PhotoCaptureHelper.cleanupOldPhotos(this, 24L * 60L * 60L * 1000L);
-            runOnUi(this::refreshAllTabs);
-        }, "OfflineRepoInit").start();
+        // Background cleanup of expired temporary camera photos
+        new Thread(() -> PhotoCaptureHelper.cleanupOldPhotos(getApplicationContext(), 24L * 60L * 60L * 1000L),
+                "PhotoCacheCleanup").start();
     }
 
     @Override
@@ -185,6 +185,9 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     protected void onDestroy() {
         super.onDestroy();
         bleSession.removeListener(this);
+        if (repo != null) {
+            repo.setOnStateChangedListener(null);
+        }
         if (isFinishing() && bleController != null) {
             bleController.disconnect();
         }
@@ -363,7 +366,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         updateBottomNavStyle();
         if (tabIndex == TAB_HOME) homeTab.refresh();
         else if (tabIndex == TAB_DOC) docTab.refresh();
-        else if (tabIndex == TAB_LIBRARY) libraryTab.refresh();
+        else if (tabIndex == TAB_LIBRARY) {
+            if (repo != null && repo.hasIdleDatasets()) {
+                repo.preloadAsync(false);
+            }
+            libraryTab.refresh();
+        }
         else if (tabIndex == TAB_SETTINGS) settingsTab.refresh();
     }
 

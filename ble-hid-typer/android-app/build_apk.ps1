@@ -22,12 +22,11 @@ Write-Host "[1/6] Compiling resources with aapt2..."
 & "$btDir\aapt2.exe" compile --dir "$appDir\res" -o $resZip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 
-Write-Host "[2/6] Linking resources + offline assets (KB & 19,900 drugs)..."
+Write-Host "[2/6] Linking resources (assets packaged with POSIX '/' in Step 5)..."
 & "$btDir\aapt2.exe" link `
     -o "$buildDir\unsigned.apk" `
     -I $androidJar `
     --manifest "$appDir\AndroidManifest.xml" `
-    -A "$appDir\assets" `
     --java $genDir `
     --auto-add-overlay `
     $resZip
@@ -59,13 +58,39 @@ if ($LASTEXITCODE -ne 0) { throw "jar packaging failed" }
 & "$btDir\d8.bat" --lib $androidJar --output $dexDir --min-api 26 $classesJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
-Write-Host "[5/6] Packaging classes.dex and aligning APK..."
+Write-Host "[5/6] Packaging classes.dex + offline assets (POSIX '/') and aligning APK..."
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $unsignedFull = (Resolve-Path "$buildDir\unsigned.apk").Path
 $dexFull = (Resolve-Path "$dexDir\classes.dex").Path
+$assetsDir = "$appDir\assets"
+if (-not (Test-Path $assetsDir)) { throw "Missing assets directory: $assetsDir" }
+$assetsRoot = (Resolve-Path $assetsDir).Path.TrimEnd('\', '/')
+$noCompressExts = @(".gz", ".png", ".jpg", ".jpeg", ".webp", ".zip", ".mp3", ".ogg", ".m4a")
+
 $zip = [System.IO.Compression.ZipFile]::Open($unsignedFull, "Update")
-[System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $dexFull, "classes.dex", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
-$zip.Dispose()
+try {
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+        $zip, $dexFull, "classes.dex", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+
+    $assetFiles = Get-ChildItem -Path $assetsRoot -Recurse -File | Sort-Object FullName
+    foreach ($file in $assetFiles) {
+        $relPath = $file.FullName.Substring($assetsRoot.Length).TrimStart('\', '/').Replace('\', '/')
+        $entryName = "assets/$relPath"
+        if ($entryName.Contains('\')) {
+            throw "Invalid ZIP entry name containing backslash: $entryName"
+        }
+        $ext = $file.Extension.ToLowerInvariant()
+        $level = if ($noCompressExts -contains $ext) {
+            [System.IO.Compression.CompressionLevel]::NoCompression
+        } else {
+            [System.IO.Compression.CompressionLevel]::Optimal
+        }
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $file.FullName, $entryName, $level) | Out-Null
+    }
+} finally {
+    $zip.Dispose()
+}
 
 & "$btDir\zipalign.exe" -f 4 "$buildDir\unsigned.apk" "$buildDir\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
@@ -82,6 +107,33 @@ $outApk = "BLE-Typer-S3.apk"
 if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed" }
 & "$btDir\apksigner.bat" verify $outApk
 if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed" }
+
+# Sanity-check packaged APK assets: strictly POSIX '/' paths & required offline datasets present
+$verifyZip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $outApk).Path)
+try {
+    $entrySet = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($e in $verifyZip.Entries) {
+        if ($e.FullName.Contains('\')) {
+            throw "APK contains non-POSIX backslash ZIP entry: $($e.FullName)"
+        }
+        $entrySet.Add($e.FullName) | Out-Null
+    }
+    $requiredAssets = @(
+        "assets/kb/fanwen.json",
+        "assets/kb/disease_kb.json",
+        "assets/drugdb/drug-index.json"
+    )
+    for ($i = 0; $i -lt 20; $i++) {
+        $requiredAssets += ("assets/drugdb/drug-detail-{0:D2}.json.gz" -f $i)
+    }
+    foreach ($req in $requiredAssets) {
+        if (-not $entrySet.Contains($req)) {
+            throw "APK missing required offline asset: $req"
+        }
+    }
+} finally {
+    $verifyZip.Dispose()
+}
 
 Write-Host "SUCCESS: Built $outApk"
 Get-Item $outApk | Select-Object FullName, Length
