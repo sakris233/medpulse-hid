@@ -121,7 +121,24 @@ public final class DocTabView {
     }
 
     public void onActivePatientChanged(PatientStore.Patient p) {
+        if (etNotes != null && etNotes.length() > 0) {
+            syncingText = true;
+            etNotes.setText("");
+            syncingText = false;
+        }
         loadActiveCourseContent(p);
+    }
+
+    private void migrateLegacyDraftIfNeeded(PatientStore.Patient p, boolean persist) {
+        if (p == null || p.draftText == null || p.draftText.trim().isEmpty()) return;
+        String existingAdm = p.getDraftForDocType("入院记录");
+        if (existingAdm.trim().isEmpty()) {
+            p.setDraftForDocType("入院记录", p.draftText);
+            p.draftText = "";
+            if (persist) {
+                coordinator.getStore().save();
+            }
+        }
     }
 
     private void loadActiveCourseContent(PatientStore.Patient p) {
@@ -133,15 +150,14 @@ public final class DocTabView {
             activeDocType = normType;
         }
 
+        // Always migrate v0.3 legacy draftText into 入院记录 regardless of active course
+        migrateLegacyDraftIfNeeded(p, true);
+
         String nextText = "";
         if (p != null) {
             String typeDraft = p.getDraftForDocType(normType);
             if (!typeDraft.trim().isEmpty()) {
                 nextText = typeDraft;
-            } else if ("入院记录".equals(normType) && p.draftText != null && !p.draftText.trim().isEmpty()) {
-                nextText = p.draftText;
-                p.setDraftForDocType(normType, nextText);
-                p.draftText = "";
             } else if (p.docs != null) {
                 for (PatientStore.DocRecord doc : p.docs) {
                     if (doc != null && docMatchesType(doc.type, normType)
@@ -169,6 +185,8 @@ public final class DocTabView {
 
     public void flushActiveBodyToPatient(PatientStore.Patient p) {
         if (p == null || etSourceBody == null) return;
+        migrateLegacyDraftIfNeeded(p, false);
+        String normType = PatientRecord.normalizeDocType(activeDocType);
         String cur = etSourceBody.getText().toString();
         if (editingDocId != null) {
             for (PatientStore.DocRecord d : p.docs) {
@@ -176,18 +194,22 @@ public final class DocTabView {
                     d.text = cur;
                     d.updatedAtMs = System.currentTimeMillis();
                     d.pendingYellowCount = YellowMarkEngine.countPending(cur);
-                    p.clearDraftForDocType(activeDocType);
-                    p.draftText = "";
+                    p.clearDraftForDocType(normType);
+                    if ("入院记录".equals(normType)) {
+                        p.draftText = "";
+                    }
                     return;
                 }
             }
         }
         if (cur.trim().isEmpty()) {
-            p.clearDraftForDocType(activeDocType);
+            p.clearDraftForDocType(normType);
         } else {
-            p.setDraftForDocType(activeDocType, cur);
+            p.setDraftForDocType(normType, cur);
         }
-        p.draftText = "";
+        if ("入院记录".equals(normType)) {
+            p.draftText = "";
+        }
     }
 
     public void setBodyText(String text) {
@@ -221,6 +243,10 @@ public final class DocTabView {
 
     public void loadArchivedDoc(PatientStore.DocRecord doc) {
         if (doc == null) return;
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再载入其他文书");
+            return;
+        }
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null && (editingDocId == null || !editingDocId.equals(doc.id))) {
             flushActiveBodyToPatient(p);
@@ -255,6 +281,10 @@ public final class DocTabView {
     }
 
     public void selectCourseDocType(String docType) {
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再切换病程");
+            return;
+        }
         String nextType = PatientRecord.normalizeDocType(docType);
         if (nextType.isEmpty()) return;
 
@@ -540,6 +570,7 @@ public final class DocTabView {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
+                if (syncingText) return;
                 coordinator.getStore().saveDraft(s.toString(), getCurrentBodyText());
             }
         });
@@ -1372,7 +1403,9 @@ public final class DocTabView {
                 p.docs.add(0, rec);
             }
             p.clearDraftForDocType(activeDocType);
-            p.draftText = "";
+            if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
+                p.draftText = "";
+            }
             coordinator.getStore().save();
         }
         editingDocId = null;
@@ -1645,6 +1678,10 @@ public final class DocTabView {
     }
 
     private void showTemplatePickerDialog() {
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再切换模板");
+            return;
+        }
         List<PatientStore.CustomTemplate> list = coordinator.getStore().templates;
         if (list.isEmpty()) return;
         String[] names = new String[list.size()];
@@ -1727,6 +1764,9 @@ public final class DocTabView {
         MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.fromLegacy(activeGenMode, targetName);
         boolean maskEnabled = coordinator.getStore().getMaskPhoneAndId();
 
+        final String requestPatientId = p.id;
+        final String requestDocType = PatientRecord.normalizeDocType(activeDocType);
+
         aiBusy = true;
         editorForceExpanded = true;
         updateEditorCardVisibility();
@@ -1753,6 +1793,7 @@ public final class DocTabView {
                     @Override
                     public void onDelta(String chunk) {
                         coordinator.runOnUi(() -> {
+                            if (!isSameGenerationTarget(requestPatientId, requestDocType)) return;
                             syncingText = true;
                             etSourceBody.append(chunk);
                             syncingText = false;
@@ -1766,11 +1807,21 @@ public final class DocTabView {
                         coordinator.runOnUi(() -> {
                             aiBusy = false;
                             btnGenerate.setEnabled(true);
-                            setBodyText(fullText, true);
-                            reviewMode = true;
-                            updateEditorModeUi();
-                            refresh();
-                            coordinator.toast("文书生成完成，标黄项可单点确认");
+                            if (isSameGenerationTarget(requestPatientId, requestDocType)) {
+                                setBodyText(fullText, true);
+                                reviewMode = true;
+                                updateEditorModeUi();
+                                refresh();
+                                coordinator.toast("文书生成完成，标黄项可单点确认");
+                            } else {
+                                PatientStore.Patient targetPat = findPatientById(requestPatientId);
+                                if (targetPat != null) {
+                                    targetPat.setDraftForDocType(requestDocType, fullText);
+                                    coordinator.getStore().save();
+                                }
+                                refresh();
+                                coordinator.toast("原患者《" + requestDocType + "》已生成并保存至对应病程草稿");
+                            }
                         });
                     }
 
@@ -1784,6 +1835,21 @@ public final class DocTabView {
                         });
                     }
                 });
+    }
+
+    private boolean isSameGenerationTarget(String reqPatientId, String reqDocType) {
+        PatientStore.Patient cur = coordinator.getActivePatient();
+        return cur != null
+                && reqPatientId != null && reqPatientId.equals(cur.id)
+                && reqDocType != null && reqDocType.equals(PatientRecord.normalizeDocType(activeDocType));
+    }
+
+    private PatientStore.Patient findPatientById(String patientId) {
+        if (patientId == null || patientId.isEmpty()) return null;
+        for (PatientStore.Patient candidate : coordinator.getStore().patients) {
+            if (candidate != null && patientId.equals(candidate.id)) return candidate;
+        }
+        return null;
     }
 
     private void onSendButtonClicked() {
@@ -1887,7 +1953,9 @@ public final class DocTabView {
                                 d.pendingYellowCount = YellowMarkEngine.countPending(txt);
                                 d.time = PatientStore.nowTimeLabel() + "(改)";
                                 p.clearDraftForDocType(activeDocType);
-                                p.draftText = "";
+                                if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
+                                    p.draftText = "";
+                                }
                                 coordinator.getStore().save();
                                 finishArchiveCollapseIfConfirmed(d.pendingYellowCount, "已覆盖更新原记录");
                             })
@@ -1906,7 +1974,9 @@ public final class DocTabView {
                 null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), typeName, txt, now, now);
         p.docs.add(0, rec);
         p.clearDraftForDocType(activeDocType);
-        p.draftText = "";
+        if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
+            p.draftText = "";
+        }
         editingDocId = rec.id;
         coordinator.getStore().save();
         finishArchiveCollapseIfConfirmed(rec.pendingYellowCount, "已归档至 " + p.bed + " " + p.name);
@@ -1947,6 +2017,8 @@ public final class DocTabView {
     private void saveBodyToActivePatient(String text, boolean persistImmediately) {
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
+            migrateLegacyDraftIfNeeded(p, false);
+            String normType = PatientRecord.normalizeDocType(activeDocType);
             boolean updatedDoc = false;
             if (editingDocId != null) {
                 for (PatientStore.DocRecord d : p.docs) {
@@ -1954,8 +2026,10 @@ public final class DocTabView {
                         d.text = text;
                         d.updatedAtMs = System.currentTimeMillis();
                         d.pendingYellowCount = YellowMarkEngine.countPending(text);
-                        p.clearDraftForDocType(activeDocType);
-                        p.draftText = "";
+                        p.clearDraftForDocType(normType);
+                        if ("入院记录".equals(normType)) {
+                            p.draftText = "";
+                        }
                         updatedDoc = true;
                         break;
                     }
@@ -1963,11 +2037,13 @@ public final class DocTabView {
             }
             if (!updatedDoc) {
                 if (text == null || text.trim().isEmpty()) {
-                    p.clearDraftForDocType(activeDocType);
+                    p.clearDraftForDocType(normType);
                 } else {
-                    p.setDraftForDocType(activeDocType, text);
+                    p.setDraftForDocType(normType, text);
                 }
-                p.draftText = "";
+                if ("入院记录".equals(normType)) {
+                    p.draftText = "";
+                }
             }
         }
         if (persistImmediately) {
@@ -1976,6 +2052,10 @@ public final class DocTabView {
     }
 
     private void showPatientSwitcherDialog() {
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再切换患者");
+            return;
+        }
         List<PatientStore.Patient> list = coordinator.getStore().patients;
         if (list.isEmpty()) return;
         String[] labels = new String[list.size()];

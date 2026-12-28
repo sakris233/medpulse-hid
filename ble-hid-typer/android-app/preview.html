@@ -1615,7 +1615,15 @@
         return r;
       };
 
-      const lines = protectedStr.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').map(line => {
+      const rawLines = protectedStr.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      const lines = [];
+      for (let line of rawLines) {
+        if (/^[ \t]{0,3}(?:`{3,}|~{3,}).*$/.test(line)) {
+          continue;
+        }
+        while (/^[ \t]{0,3}>[ \t]?/.test(line)) {
+          line = line.replace(/^[ \t]{0,3}>[ \t]?/, '');
+        }
         if (/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/.test(line)) {
           line = '';
         } else {
@@ -1629,8 +1637,9 @@
           m = line.match(/^([ \t]*)[-*][ \t]+(.*)$/);
           if (m) line = `${m[1]}· ${m[2]}`;
         }
-        return stripEmph(stripEmph(line));
-      });
+        line = line.replace(/`([^`\n]+)`/g, '$1');
+        lines.push(stripEmph(stripEmph(line)));
+      }
 
       let out = lines.join('\n').replace(/\n{3,}/g, '\n\n');
       markers.forEach((mk, idx) => {
@@ -1638,6 +1647,7 @@
       });
       return out;
     }
+    window.sanitizeForTyping = sanitizeForTyping;
 
     // ==================== PatientInfoExtractor (1:1 Mirror) ====================
     function extractPatientInfoByRegex(transcript) {
@@ -1816,6 +1826,7 @@
       ocrType: '数值检验单',
       genMode: '要点成文',
       reviewMode: true,
+      aiBusy: false,
       editorForceExpanded: false,
       editingDocId: null,
       activePatientId: 'p1',
@@ -1955,8 +1966,16 @@
           const c = countPendingMarks(doc.text);
           if (c > 0) { pendingDocs++; pendingMarks += c; }
         });
-        pendingMarks += countPendingMarks(p.draftText || '');
-        Object.values(p.docTypeDrafts || {}).forEach(v => { pendingMarks += countPendingMarks(v); });
+        if (p.draftText && p.draftText.trim()) {
+          const c = countPendingMarks(p.draftText);
+          if (c > 0) { pendingDocs++; pendingMarks += c; }
+        }
+        Object.values(p.docTypeDrafts || {}).forEach(v => {
+          if (v && v.trim()) {
+            const c = countPendingMarks(v);
+            if (c > 0) { pendingDocs++; pendingMarks += c; }
+          }
+        });
       });
       $('kpiAdmitted').textContent = admitted;
       $('kpiPendingDocs').textContent = pendingDocs;
@@ -2072,19 +2091,25 @@
     };
 
     // ==================== Active Document/Draft Binding Helpers ====================
+    function migrateLegacyDraftIfNeeded(p) {
+      if (!p || !p.draftText || !p.draftText.trim()) return;
+      const existingAdm = getDraftForDocType(p, '入院记录');
+      if (!existingAdm || !existingAdm.trim()) {
+        setDraftForDocType(p, '入院记录', p.draftText);
+        p.draftText = '';
+      }
+    }
+
     function loadActiveCourseForPatient(p) {
       state.editingDocId = null;
       state.editorForceExpanded = false;
       if (!p) return;
       const normType = normalizeDocType(state.activeDocType) || '入院记录';
       state.activeDocType = normType;
+      // Always migrate v0.3 legacy draftText into 入院记录 regardless of active course
+      migrateLegacyDraftIfNeeded(p);
       const draft = getDraftForDocType(p, normType);
       if (draft && draft.trim()) return;
-      if (normType === '入院记录' && p.draftText && p.draftText.trim()) {
-        setDraftForDocType(p, normType, p.draftText);
-        p.draftText = '';
-        return;
-      }
       const pendingDoc = (p.docs || []).find(d => docMatchesType(d.type, normType) && countPendingMarks(d.text) > 0);
       if (pendingDoc) {
         state.editingDocId = pendingDoc.id;
@@ -2092,10 +2117,15 @@
     }
 
     function selectActivePatient(patientId) {
+      if (state.aiBusy) {
+        toast('文书正在流式生成，请等待完成后再切换患者');
+        return;
+      }
       if (!patientId || patientId === state.activePatientId) return;
       state.activePatientId = patientId;
       state.diarizedSegments = [];
       state.ocrSnippets = [];
+      $('docNotesInput').value = '';
       loadActiveCourseForPatient(getActivePatient());
     }
 
@@ -2110,23 +2140,26 @@
 
     function setActiveEditorText(p, text) {
       if (!p) return;
+      migrateLegacyDraftIfNeeded(p);
+      const normType = normalizeDocType(state.activeDocType);
       const safe = text || '';
       if (state.editingDocId) {
         const doc = (p.docs || []).find(d => d.id === state.editingDocId);
         if (doc) {
           doc.text = safe;
           doc.updatedAtMs = Date.now();
-          clearDraftForDocType(p, state.activeDocType);
-          p.draftText = '';
+          clearDraftForDocType(p, normType);
+          if (normType === '入院记录') p.draftText = '';
           return;
         }
       }
-      setDraftForDocType(p, state.activeDocType, safe);
-      p.draftText = '';
+      setDraftForDocType(p, normType, safe);
+      if (normType === '入院记录') p.draftText = '';
     }
 
     function loadArchivedDocIntoEditor(doc) {
       if (!doc) return;
+      if (state.aiBusy) return toast('文书正在流式生成，请等待完成后再载入其他文书');
       state.activeDocType = resolveDocTypeForDoc(doc.type);
       const foundTpl = state.templates.find(t => docMatchesType(t.name, state.activeDocType));
       if (foundTpl) state.activeTemplateId = foundTpl.id;
@@ -2332,7 +2365,7 @@
         });
       }
       clearDraftForDocType(p, state.activeDocType);
-      p.draftText = '';
+      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
       state.editingDocId = null;
       state.editorForceExpanded = false;
       $('docSourceEdit').value = '';
@@ -2423,6 +2456,7 @@
 
     $('docCourseRow').querySelectorAll('.pill').forEach(pill => {
       pill.onclick = () => {
+        if (state.aiBusy) return toast('文书正在流式生成，请等待完成后再切换病程');
         const p = getActivePatient();
         const target = normalizeDocType(pill.dataset.course);
         if (!target) return;
@@ -2513,8 +2547,11 @@
     });
 
     $('btnDocGenerate').onclick = () => {
+      if (state.aiBusy) return;
       const p = getActivePatient();
       const tpl = getActiveTemplate();
+      const reqPatientId = p ? p.id : '';
+      const reqDocType = normalizeDocType(state.activeDocType);
       const voiceTxt = state.diarizedSegments.map(s => s.text).join('；') || '患者诉近期症状持续';
       const ocrTxt = state.ocrSnippets.join('；') || '{{待核:完善血常规、心肌酶谱及心电图}}';
       const generated = tpl.content.split('\n').map(h => {
@@ -2528,6 +2565,7 @@
       }).join('\n');
 
       if (state.genMode !== '润色纠错') state.editingDocId = null;
+      state.aiBusy = true;
       state.editorForceExpanded = true;
       setActiveEditorText(p, '');
       updateEditorCardVisibility();
@@ -2535,16 +2573,27 @@
       let i = 0;
       const iv = setInterval(() => {
         i += 14;
-        setActiveEditorText(p, generated.slice(0, i));
-        $('docSourceEdit').value = getActiveEditorText(p);
-        renderYellowReview();
-        syncBleUi();
+        const sameTarget = getActivePatient()?.id === reqPatientId && normalizeDocType(state.activeDocType) === reqDocType;
+        if (sameTarget) {
+          setActiveEditorText(p, generated.slice(0, i));
+          $('docSourceEdit').value = getActiveEditorText(p);
+          renderYellowReview();
+          syncBleUi();
+        }
         if (i >= generated.length) {
           clearInterval(iv);
+          state.aiBusy = false;
           $('btnDocGenerate').disabled = false;
-          state.reviewMode = true;
-          renderDoc();
-          toast('文书生成完成，标黄项可单点确认');
+          if (sameTarget) {
+            state.reviewMode = true;
+            renderDoc();
+            toast('文书生成完成，标黄项可单点确认');
+          } else {
+            const targetPat = state.patients.find(x => x.id === reqPatientId);
+            if (targetPat) setDraftForDocType(targetPat, reqDocType, generated);
+            renderDoc();
+            toast(`原患者《${reqDocType}》已生成并保存至对应病程草稿`);
+          }
         }
       }, 22);
     };
@@ -2609,7 +2658,7 @@
           doc.time = timeStr + '(改)';
           doc.updatedAtMs = Date.now();
           clearDraftForDocType(p, state.activeDocType);
-          p.draftText = '';
+          if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
           if (pending === 0) {
             state.editingDocId = null;
             state.editorForceExpanded = false;
@@ -2628,7 +2677,7 @@
       const doc = { id: 'd_' + Date.now(), type: state.activeDocType || getActiveTemplate().name, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: timeStr, updatedAtMs: Date.now(), text: txt };
       p.docs.unshift(doc);
       clearDraftForDocType(p, state.activeDocType);
-      p.draftText = '';
+      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
       if (pending === 0) {
         state.editingDocId = null;
         state.editorForceExpanded = false;
@@ -2649,7 +2698,7 @@
       state.editingDocId = null;
       state.editorForceExpanded = false;
       clearDraftForDocType(p, state.activeDocType);
-      p.draftText = '';
+      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
       $('docSourceEdit').value = '';
       renderDoc();
     };
@@ -3364,6 +3413,7 @@
       state.editingDocId = newDoc.id;
       state.editorForceExpanded = true;
       admCreatedPatientId = newPat.id;
+      $('docNotesInput').value = '';
       state.diarizedSegments = admCapturedSegments.length ? [...admCapturedSegments] : [];
       state.ocrSnippets = admCapturedOcrs.length ? [...admCapturedOcrs] : [];
 

@@ -200,6 +200,7 @@ public final class AdmissionModal {
             String label = (!bedStr.isEmpty() || !nameStr.isEmpty())
                     ? (bedStr + " " + nameStr + " · 新入院问诊") : "新入院问诊录音";
             coordinator.openRecorderModal(label.trim(), (segments, formattedText) -> {
+                if (!isDialogAlive()) return;
                 capturedSegments.addAll(segments);
                 updateCapturedSummaries();
                 extractAndFillFromCapturedTranscript();
@@ -492,10 +493,15 @@ public final class AdmissionModal {
         return col;
     }
 
+    private boolean isDialogAlive() {
+        return dialog != null && dialog.isShowing();
+    }
+
     private AppCoordinator.PhotoOcrCallback makeOcrCb() {
         return new AppCoordinator.PhotoOcrCallback() {
             @Override
             public void onOcrSuccess(String extractedText) {
+                if (!isDialogAlive()) return;
                 capturedOcrTexts.add(extractedText);
                 updateCapturedSummaries();
                 coordinator.toast("报告识别完成，已加入建档素材");
@@ -503,6 +509,7 @@ public final class AdmissionModal {
 
             @Override
             public void onOcrError(String message) {
+                if (!isDialogAlive()) return;
                 coordinator.toast(message);
             }
         };
@@ -597,6 +604,7 @@ public final class AdmissionModal {
                     public void onSuccess(PatientInfoExtractor.ExtractedPatientInfo info) {
                         coordinator.runOnUi(() -> {
                             extractingInfo = false;
+                            if (!isDialogAlive()) return;
                             if (btnReExtract != null) btnReExtract.setEnabled(true);
                             applyExtractedInfo(info);
                         });
@@ -606,6 +614,7 @@ public final class AdmissionModal {
                     public void onError(String message) {
                         coordinator.runOnUi(() -> {
                             extractingInfo = false;
+                            if (!isDialogAlive()) return;
                             if (btnReExtract != null) btnReExtract.setEnabled(true);
                             tvExtractStatus.setVisibility(View.VISIBLE);
                             tvExtractStatus.setText("未从录音中识别出完整基础信息，请手动填写或重新提取");
@@ -744,6 +753,7 @@ public final class AdmissionModal {
                 : MedicalPromptBuilder.GenerationMode.ADMISSION_RECORD;
 
         submitting = true;
+        if (dialog != null) dialog.setCancelable(false);
         btnSubmit.setEnabled(false);
         btnSubmit.setText(includeFirstCourse ? "正在生成入院记录与首次病程..." : "正在生成入院记录...");
 
@@ -769,9 +779,11 @@ public final class AdmissionModal {
                     public void onComplete(String fullText) {
                         coordinator.runOnUi(() -> {
                             submitting = false;
+                            if (dialog != null) dialog.setCancelable(true);
+                            saveGeneratedAdmissionDocs(p, tplName, fullText, includeFirstCourse);
+                            if (!isDialogAlive()) return;
                             btnSubmit.setEnabled(true);
                             btnSubmit.setText("建档并生成入院记录");
-                            saveGeneratedAdmissionDocs(p, tplName, fullText, includeFirstCourse);
                             showCompletionPage(p, fullText, includeFirstCourse, false);
                         });
                     }
@@ -780,11 +792,13 @@ public final class AdmissionModal {
                     public void onError(String message) {
                         coordinator.runOnUi(() -> {
                             submitting = false;
-                            btnSubmit.setEnabled(true);
-                            btnSubmit.setText("建档并生成入院记录");
+                            if (dialog != null) dialog.setCancelable(true);
                             String fallback = buildLocalDraftWithYellowMarks(p, includeFirstCourse);
                             saveGeneratedAdmissionDocs(p, tplName, fallback, includeFirstCourse);
                             coordinator.toast("接口生成失败（" + message + "），已保留本地建档与草稿");
+                            if (!isDialogAlive()) return;
+                            btnSubmit.setEnabled(true);
+                            btnSubmit.setText("建档并生成入院记录");
                             showCompletionPage(p, fallback, includeFirstCourse, true);
                         });
                     }
