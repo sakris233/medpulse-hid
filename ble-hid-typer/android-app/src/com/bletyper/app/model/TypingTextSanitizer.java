@@ -13,6 +13,10 @@ public final class TypingTextSanitizer {
     private static final Pattern HEADING = Pattern.compile("^[ \\t]{0,3}#{1,6}[ \\t]+(.*)$");
     private static final Pattern HEADING_WITHOUT_SPACE =
             Pattern.compile("^[ \\t]{0,3}#{1,6}(?=[^#\\s])(.*)$");
+    private static final Pattern FENCED_CODE_DELIMITER =
+            Pattern.compile("^[ \\t]{0,3}(?:```|~~~).*$");
+    private static final Pattern BLOCKQUOTE_PREFIX = Pattern.compile("^[ \\t]{0,3}>[ \\t]?");
+    private static final Pattern INLINE_CODE = Pattern.compile("`([^`\\n]+)`");
     private static final Pattern HORIZONTAL_RULE =
             Pattern.compile("^[ \\t]*(?:-{3,}|\\*{3,}|_{3,})[ \\t]*$");
     private static final Pattern UNORDERED_LIST = Pattern.compile("^([ \\t]*)[-*][ \\t]+(.*)$");
@@ -42,8 +46,16 @@ public final class TypingTextSanitizer {
         String text = protectedText.text.replace("\r\n", "\n").replace('\r', '\n');
         String[] lines = text.split("\n", -1);
         StringBuilder cleaned = new StringBuilder(text.length());
+        boolean wroteLine = false;
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
+            if (FENCED_CODE_DELIMITER.matcher(line).matches()) {
+                continue;
+            }
+            line = BLOCKQUOTE_PREFIX.matcher(line).replaceFirst("");
+            if (FENCED_CODE_DELIMITER.matcher(line).matches()) {
+                continue;
+            }
             if (HORIZONTAL_RULE.matcher(line).matches()) {
                 line = "";
             } else {
@@ -62,12 +74,14 @@ public final class TypingTextSanitizer {
                     line = list.group(1) + "· " + list.group(2);
                 }
             }
+            line = INLINE_CODE.matcher(line).replaceAll("$1");
             line = stripEmphasis(line);
             line = stripEmphasis(line);
-            cleaned.append(line);
-            if (i < lines.length - 1) {
+            if (wroteLine) {
                 cleaned.append('\n');
             }
+            cleaned.append(line);
+            wroteLine = true;
         }
 
         String normalized = EXCESSIVE_LINE_BREAKS.matcher(cleaned).replaceAll("\n\n");
