@@ -24,6 +24,7 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -54,11 +55,19 @@ public final class BleHidController {
         void onHardwareStatus(int usbReady, int numLockOn, String lcdName, String toastMsg);
     }
 
+    public interface TypingEventListener {
+        void onTypingProgress(int done, int total);
+        void onTypingCompleted(int typedChars);
+        void onTypingStopped(int done, int total);
+        void onTypingError(String message);
+    }
+
     private final Context appContext;
     private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final BleSessionManager session = BleSessionManager.getInstance();
     private final Object writeLock = new Object();
+    private final CopyOnWriteArrayList<TypingEventListener> typingListeners = new CopyOnWriteArrayList<>();
 
     private BluetoothAdapter btAdapter;
     private BluetoothLeScanner scanner;
@@ -90,6 +99,67 @@ public final class BleHidController {
 
     public void setHardwareStatusListener(HardwareStatusListener listener) {
         this.statusListener = listener;
+    }
+
+    public void addTypingEventListener(TypingEventListener listener) {
+        if (listener != null && !typingListeners.contains(listener)) {
+            typingListeners.add(listener);
+        }
+    }
+
+    public void removeTypingEventListener(TypingEventListener listener) {
+        if (listener != null) {
+            typingListeners.remove(listener);
+        }
+    }
+
+    private void notifyTypingProgress(int done, int total) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingProgress(done, total);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingCompleted(int typedChars) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingCompleted(typedChars);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingStopped(int done, int total) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingStopped(done, total);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingError(String message) {
+        if (typingListeners.isEmpty()) return;
+        final String safeMsg = (message == null || message.trim().isEmpty()) ? "打字过程出错" : message.trim();
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingError(safeMsg);
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     public boolean isScanning() {
@@ -257,10 +327,14 @@ public final class BleHidController {
                 } catch (SecurityException ignored) {
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                boolean wasTyping = sending || session.isTyping();
                 sending = false;
                 rxChar = null;
                 txChar = null;
                 session.disconnectAndClose();
+                if (wasTyping) {
+                    notifyTypingError("蓝牙打字机连接已断开");
+                }
             }
         }
 
@@ -365,11 +439,13 @@ public final class BleHidController {
     public void startSendText(String content, AppCoordinator coordinator) {
         if (content == null || content.isEmpty()) {
             coordinator.toast("待发送内容为空");
+            notifyTypingError("待发送内容为空");
             return;
         }
         byte[] utf8 = content.getBytes(StandardCharsets.UTF_8);
         if (utf8.length > 32 * 1024) {
             coordinator.toast("文本超过 32KB 上限，请分段发送");
+            notifyTypingError("文本超过 32KB 上限，请分段发送");
             return;
         }
 
@@ -389,6 +465,7 @@ public final class BleHidController {
                         writePacketSync(new byte[]{CMD_STOP});
                         sending = false;
                         session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+                        notifyTypingStopped(0, content.length());
                         return;
                     }
                     int len = Math.min(step, utf8.length - offset);
@@ -409,7 +486,9 @@ public final class BleHidController {
             } catch (Exception e) {
                 sending = false;
                 session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                coordinator.runOnUi(() -> coordinator.toast("发送失败：" + e.getMessage()));
+                String err = "发送失败：" + e.getMessage();
+                coordinator.runOnUi(() -> coordinator.toast(err));
+                notifyTypingError(err);
             }
         }, "BleSendText").start();
     }
@@ -453,19 +532,23 @@ public final class BleHidController {
             if ("typing".equals(state)) {
                 session.updateTypingProgress(done, total);
                 session.updateState(BleSessionManager.ConnectionState.TYPING);
+                notifyTypingProgress(done, total);
             } else if ("done".equals(state)) {
                 sending = false;
                 session.updateTypingProgress(total, total);
                 session.updateState(BleSessionManager.ConnectionState.CONNECTED);
                 toastMsg = "病历输入完成（共 " + done + " 字）";
+                notifyTypingCompleted(done);
             } else if ("stopped".equals(state)) {
                 sending = false;
                 session.updateState(BleSessionManager.ConnectionState.CONNECTED);
                 toastMsg = "已停止打字（已完成 " + done + "/" + total + " 字）";
+                notifyTypingStopped(done, total);
             } else if ("error".equals(state)) {
                 sending = false;
                 session.updateState(BleSessionManager.ConnectionState.CONNECTED);
                 toastMsg = msg.isEmpty() ? "打字过程出错" : msg;
+                notifyTypingError(toastMsg);
             }
 
             final String finalToast = toastMsg;

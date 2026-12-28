@@ -37,6 +37,12 @@ public final class UiIcons {
         PLUS,
         CLOSE,
         CHEVRON_RIGHT,
+        CHEVRON_DOWN,
+        EYE,
+        EYE_OFF,
+        PLAY,
+        PAUSE,
+        SKIP_FORWARD,
         SEND,
         STOP,
         SHIELD,
@@ -273,6 +279,46 @@ public final class UiIcons {
                     path.lineTo(15, 12);
                     path.lineTo(9, 18);
                     c.drawPath(path, p);
+                    break;
+                case CHEVRON_DOWN:
+                    path.moveTo(6, 9);
+                    path.lineTo(12, 15);
+                    path.lineTo(18, 9);
+                    c.drawPath(path, p);
+                    break;
+                case EYE:
+                    path.moveTo(2.5f, 12f);
+                    path.quadTo(12f, 4.5f, 21.5f, 12f);
+                    path.quadTo(12f, 19.5f, 2.5f, 12f);
+                    c.drawPath(path, p);
+                    c.drawCircle(12f, 12f, 2.8f, p);
+                    break;
+                case EYE_OFF:
+                    path.moveTo(3f, 12f);
+                    path.quadTo(12f, 5f, 21f, 12f);
+                    path.quadTo(12f, 19f, 3f, 12f);
+                    c.drawPath(path, p);
+                    c.drawCircle(12f, 12f, 2.6f, p);
+                    c.drawLine(4.5f, 4.5f, 19.5f, 19.5f, p);
+                    break;
+                case PLAY:
+                    path.moveTo(7.5f, 5.5f);
+                    path.lineTo(18.5f, 12f);
+                    path.lineTo(7.5f, 18.5f);
+                    path.close();
+                    c.drawPath(path, p);
+                    break;
+                case PAUSE:
+                    c.drawRoundRect(new RectF(6.5f, 5.5f, 10.2f, 18.5f), 1f, 1f, p);
+                    c.drawRoundRect(new RectF(13.8f, 5.5f, 17.5f, 18.5f), 1f, 1f, p);
+                    break;
+                case SKIP_FORWARD:
+                    path.moveTo(5.5f, 6f);
+                    path.lineTo(14.5f, 12f);
+                    path.lineTo(5.5f, 18f);
+                    path.close();
+                    c.drawPath(path, p);
+                    c.drawLine(18f, 6f, 18f, 18f, p);
                     break;
                 case SEND:
                     path.moveTo(4, 12);

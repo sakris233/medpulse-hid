@@ -185,6 +185,9 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     protected void onDestroy() {
         super.onDestroy();
         bleSession.removeListener(this);
+        if (docTab != null) {
+            docTab.onActivityDestroyed();
+        }
         if (repo != null) {
             repo.setOnStateChangedListener(null);
         }
@@ -336,18 +339,31 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public ApiConfig getApiConfig() {
         String presetId = prefs.getString("ai_preset_id", ApiProviderPreset.ID_DEEPSEEK);
         ApiProviderPreset preset = ApiProviderPreset.findByIdOrDefault(presetId);
-        String baseUrl = prefs.getString("ai_base_url", preset.baseUrl);
-        String chatModel = prefs.getString("ai_chat_model", preset.chatModel);
-        String asrModel = prefs.getString("ai_asr_model", preset.asrModel);
-        String ocrModel = prefs.getString("ai_ocr_model", preset.ocrModel);
+        String pKey = preset.id;
+        boolean overrideEnabled = preset.doesRequireCustomEndpoint()
+                || prefs.getBoolean("ai_override_enabled_" + pKey, false);
+        String overrideBase = prefs.getString("ai_override_base_" + pKey,
+                preset.doesRequireCustomEndpoint() ? prefs.getString("ai_base_url", "") : "");
+        String overrideChat = prefs.getString("ai_override_chat_" + pKey, "");
+        String overrideAsr = prefs.getString("ai_override_asr_" + pKey, "");
+        String overrideOcr = prefs.getString("ai_override_ocr_" + pKey, "");
         String apiKey = prefs.getString("ai_api_key", "");
-        return new ApiConfig(preset, baseUrl, chatModel, asrModel, ocrModel, apiKey);
+        return new ApiConfig(preset, overrideBase, overrideChat, overrideAsr, overrideOcr, apiKey, overrideEnabled);
     }
 
     @Override
     public void saveApiConfig(ApiConfig config) {
+        if (config == null) return;
+        String pKey = config.preset.id;
+        boolean effectiveOverride = config.preset.doesRequireCustomEndpoint() || config.customOverrideEnabled;
         prefs.edit()
-                .putString("ai_preset_id", config.preset.id)
+                .putString("ai_preset_id", pKey)
+                .putBoolean("ai_custom_override_enabled", effectiveOverride)
+                .putBoolean("ai_override_enabled_" + pKey, effectiveOverride)
+                .putString("ai_override_base_" + pKey, config.overrideBaseUrl)
+                .putString("ai_override_chat_" + pKey, config.overrideChatModel)
+                .putString("ai_override_asr_" + pKey, config.overrideAsrModel)
+                .putString("ai_override_ocr_" + pKey, config.overrideOcrModel)
                 .putString("ai_base_url", config.baseUrl)
                 .putString("ai_chat_model", config.chatModel)
                 .putString("ai_asr_model", config.asrModel)
