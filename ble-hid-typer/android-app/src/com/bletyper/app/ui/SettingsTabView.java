@@ -80,6 +80,7 @@ public final class SettingsTabView {
     private Button btnResetAdvanced;
     private Button btnSaveAi;
     private int lastBoundPresetIndex = -1;
+    private String activePresetId = null;
     private boolean apiKeyVisible = false;
     private boolean advancedExpanded = false;
     private boolean syncingApiFields = false;
@@ -507,15 +508,16 @@ public final class SettingsTabView {
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 if (syncingApiFields) return;
                 ApiProviderPreset nextPreset = presets.get(pos);
-                if (lastBoundPresetIndex >= 0 && pos != lastBoundPresetIndex) {
-                    // Persist previous preset's own overrides before switching
-                    persistPresetFieldsForIndex(lastBoundPresetIndex);
+                if (activePresetId != null && !activePresetId.equals(nextPreset.id)) {
+                    // Persist previous vendor's own API Key and overrides before switching
+                    persistPresetFieldsForId(activePresetId);
                     lastBoundPresetIndex = pos;
-                    bindPresetOverrideFields(nextPreset);
+                    bindPresetFields(nextPreset);
                     persistApiConfigSilently();
                     tvTestResult.setVisibility(View.GONE);
                     coordinator.refreshAllTabs();
                 } else {
+                    activePresetId = nextPreset.id;
                     lastBoundPresetIndex = pos;
                     updateCapabilityBadgeUi(nextPreset);
                     updateAdvancedSectionUi(nextPreset);
@@ -532,6 +534,10 @@ public final class SettingsTabView {
     }
 
     private ApiProviderPreset getSelectedPreset() {
+        if (activePresetId != null && !activePresetId.isEmpty()) {
+            ApiProviderPreset active = ApiProviderPreset.findById(activePresetId);
+            if (active != null) return active;
+        }
         List<ApiProviderPreset> presets = ApiProviderPreset.presets();
         int idx = spPresets != null ? spPresets.getSelectedItemPosition() : 0;
         if (idx < 0 || idx >= presets.size()) idx = 0;
@@ -616,7 +622,7 @@ public final class SettingsTabView {
         etOcrModel.setHint("OCR 默认：" + preset.ocrModel);
     }
 
-    private void bindPresetOverrideFields(ApiProviderPreset preset) {
+    private void bindPresetFields(ApiProviderPreset preset) {
         SharedPreferences prefs = coordinator.getPrefs();
         String pKey = preset.id;
         boolean savedOverride = preset.doesRequireCustomEndpoint()
@@ -625,9 +631,12 @@ public final class SettingsTabView {
         String savedChat = prefs.getString("ai_override_chat_" + pKey, "");
         String savedAsr = prefs.getString("ai_override_asr_" + pKey, "");
         String savedOcr = prefs.getString("ai_override_ocr_" + pKey, "");
+        String savedApiKey = prefs.getString("ai_api_key_" + pKey, "");
 
         syncingApiFields = true;
+        activePresetId = pKey;
         swCustomOverride.setChecked(savedOverride);
+        etApiKey.setText(savedApiKey);
         etBaseUrl.setText(savedBase);
         etChatModel.setText(savedChat);
         etAsrModel.setText(savedAsr);
@@ -641,13 +650,15 @@ public final class SettingsTabView {
         updateEndpointSummary(readConfigFromFields());
     }
 
-    private void persistPresetFieldsForIndex(int presetIdx) {
-        List<ApiProviderPreset> presets = ApiProviderPreset.presets();
-        if (presetIdx < 0 || presetIdx >= presets.size()) return;
-        ApiProviderPreset p = presets.get(presetIdx);
+    private void persistPresetFieldsForId(String presetId) {
+        if (presetId == null || presetId.trim().isEmpty()) return;
+        ApiProviderPreset p = ApiProviderPreset.findById(presetId);
+        if (p == null) return;
         boolean ov = p.doesRequireCustomEndpoint() || swCustomOverride.isChecked();
         coordinator.getPrefs().edit()
+                .putBoolean("v05_api_key_migrated", true)
                 .putBoolean("ai_override_enabled_" + p.id, ov)
+                .putString("ai_api_key_" + p.id, etApiKey.getText().toString().trim())
                 .putString("ai_override_base_" + p.id, etBaseUrl.getText().toString().trim())
                 .putString("ai_override_chat_" + p.id, etChatModel.getText().toString().trim())
                 .putString("ai_override_asr_" + p.id, etAsrModel.getText().toString().trim())
@@ -1011,7 +1022,8 @@ public final class SettingsTabView {
             }
         }
         syncingApiFields = true;
-        boolean presetChanged = (lastBoundPresetIndex != idx);
+        boolean presetChanged = (activePresetId == null || !activePresetId.equals(cfg.preset.id));
+        activePresetId = cfg.preset.id;
         lastBoundPresetIndex = idx;
         if (spPresets.getSelectedItemPosition() != idx) {
             spPresets.setSelection(idx, false);
@@ -1020,11 +1032,11 @@ public final class SettingsTabView {
             advancedExpanded = cfg.preset.doesRequireCustomEndpoint() || cfg.customOverrideEnabled;
         }
         swCustomOverride.setChecked(cfg.customOverrideEnabled);
-        if (!etBaseUrl.hasFocus()) etBaseUrl.setText(cfg.overrideBaseUrl);
-        if (!etChatModel.hasFocus()) etChatModel.setText(cfg.overrideChatModel);
-        if (!etAsrModel.hasFocus()) etAsrModel.setText(cfg.overrideAsrModel);
-        if (!etOcrModel.hasFocus()) etOcrModel.setText(cfg.overrideOcrModel);
-        if (!etApiKey.hasFocus()) etApiKey.setText(cfg.apiKey);
+        if (presetChanged || !etBaseUrl.hasFocus()) etBaseUrl.setText(cfg.overrideBaseUrl);
+        if (presetChanged || !etChatModel.hasFocus()) etChatModel.setText(cfg.overrideChatModel);
+        if (presetChanged || !etAsrModel.hasFocus()) etAsrModel.setText(cfg.overrideAsrModel);
+        if (presetChanged || !etOcrModel.hasFocus()) etOcrModel.setText(cfg.overrideOcrModel);
+        if (presetChanged || !etApiKey.hasFocus()) etApiKey.setText(cfg.apiKey);
         syncingApiFields = false;
 
         updateCapabilityBadgeUi(cfg.preset);

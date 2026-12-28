@@ -65,6 +65,8 @@ public final class HisSectionModal {
     private int selectedDelaySeconds = SequentialTypingState.DEFAULT_SWITCH_DELAY_SECONDS;
     private boolean sequentialActive = false;
     private int singleTypingIndex = -1;
+    private long activeSeqBatchId = 0L;
+    private long activeSingleBatchId = 0L;
     private boolean dismissed = false;
 
     // UI references
@@ -109,18 +111,24 @@ public final class HisSectionModal {
     private final BleHidController.TypingEventListener bleTypingListener =
             new BleHidController.TypingEventListener() {
                 @Override
-                public void onTypingProgress(int done, int total) {
-                    if (dismissed) return;
-                    if (sequentialActive && sequentialState.getPhase() == Phase.TYPING && pbSeqTyping != null) {
+                public void onTypingProgress(long batchId, int done, int total) {
+                    if (dismissed || batchId <= 0L) return;
+                    if (sequentialActive
+                            && batchId == activeSeqBatchId
+                            && sequentialState.getPhase() == Phase.TYPING
+                            && pbSeqTyping != null) {
                         int pct = total > 0 ? Math.min(100, Math.round((done * 100f) / total)) : 0;
                         pbSeqTyping.setProgress(pct);
                     }
                 }
 
                 @Override
-                public void onTypingCompleted(int typedChars) {
-                    if (dismissed) return;
-                    if (sequentialActive && sequentialState.getPhase() == Phase.TYPING) {
+                public void onTypingCompleted(long batchId, int typedChars) {
+                    if (dismissed || batchId <= 0L) return;
+                    if (sequentialActive
+                            && batchId == activeSeqBatchId
+                            && sequentialState.getPhase() == Phase.TYPING) {
+                        activeSeqBatchId = 0L;
                         Snapshot next = sequentialState.onCurrentSectionTyped();
                         renderAll();
                         if (next.getPhase() == Phase.COUNTDOWN) {
@@ -128,7 +136,8 @@ public final class HisSectionModal {
                         } else if (next.getPhase() == Phase.COMPLETED) {
                             coordinator.toast("HIS 全部段落录入完成");
                         }
-                    } else if (singleTypingIndex >= 0) {
+                    } else if (singleTypingIndex >= 0 && batchId == activeSingleBatchId) {
+                        activeSingleBatchId = 0L;
                         singleTypedIndexes.add(singleTypingIndex);
                         singleTypingIndex = -1;
                         renderSectionList();
@@ -136,27 +145,35 @@ public final class HisSectionModal {
                 }
 
                 @Override
-                public void onTypingStopped(int done, int total) {
-                    if (dismissed) return;
-                    if (sequentialActive && sequentialState.getPhase() == Phase.TYPING) {
+                public void onTypingStopped(long batchId, int done, int total) {
+                    if (dismissed || batchId <= 0L) return;
+                    if (sequentialActive
+                            && batchId == activeSeqBatchId
+                            && sequentialState.getPhase() == Phase.TYPING) {
+                        activeSeqBatchId = 0L;
                         cancelTickTimer();
                         sequentialState.pause();
                         renderAll();
-                    } else if (singleTypingIndex >= 0) {
+                    } else if (singleTypingIndex >= 0 && batchId == activeSingleBatchId) {
+                        activeSingleBatchId = 0L;
                         singleTypingIndex = -1;
                         renderSectionList();
                     }
                 }
 
                 @Override
-                public void onTypingError(String message) {
-                    if (dismissed) return;
-                    if (sequentialActive && sequentialState.getPhase() == Phase.TYPING) {
+                public void onTypingError(long batchId, String message) {
+                    if (dismissed || batchId <= 0L) return;
+                    if (sequentialActive
+                            && batchId == activeSeqBatchId
+                            && sequentialState.getPhase() == Phase.TYPING) {
+                        activeSeqBatchId = 0L;
                         cancelTickTimer();
                         sequentialState.pause();
                         renderAll();
                         coordinator.toast("录入中断，已暂停：" + message);
-                    } else if (singleTypingIndex >= 0) {
+                    } else if (singleTypingIndex >= 0 && batchId == activeSingleBatchId) {
+                        activeSingleBatchId = 0L;
                         singleTypingIndex = -1;
                         renderSectionList();
                     }
@@ -206,9 +223,13 @@ public final class HisSectionModal {
         if (dismissed) return;
         dismissed = true;
         cancelTickTimer();
-        coordinator.getBle().removeTypingEventListener(bleTypingListener);
         boolean wasTyping = (sequentialActive && sequentialState.getPhase() == Phase.TYPING)
-                || singleTypingIndex >= 0;
+                || singleTypingIndex >= 0
+                || activeSeqBatchId > 0L
+                || activeSingleBatchId > 0L;
+        activeSeqBatchId = 0L;
+        activeSingleBatchId = 0L;
+        coordinator.getBle().removeTypingEventListener(bleTypingListener);
         if (wasTyping) {
             coordinator.getBle().sendStopCommand();
         }
@@ -768,10 +789,17 @@ public final class HisSectionModal {
             coordinator.toast("「" + sec.getTitle() + "」正文为空");
             return;
         }
+        activeSingleBatchId = 0L;
         singleTypingIndex = sectionIdx;
         renderSectionList();
         coordinator.toast("正在向 HIS 录入「" + sec.getTitle() + "」纯正文");
-        coordinator.getBle().startSendText(cleanBody, coordinator);
+        long batchId = coordinator.getBle().startSendText(cleanBody, coordinator);
+        if (batchId <= 0L) {
+            singleTypingIndex = -1;
+            renderSectionList();
+            return;
+        }
+        activeSingleBatchId = batchId;
     }
 
     // ==================== Mode B: Sequential 3s Switch-Delay Typing ====================
@@ -820,6 +848,8 @@ public final class HisSectionModal {
 
     private void startSequentialRun() {
         cancelTickTimer();
+        activeSeqBatchId = 0L;
+        activeSingleBatchId = 0L;
         singleTypingIndex = -1;
         sequentialActive = true;
         Snapshot snap = sequentialState.start(sections, selectedDelaySeconds);
@@ -832,6 +862,14 @@ public final class HisSectionModal {
     private void dispatchCurrentSequentialSection(Snapshot snap) {
         HisSection cur = snap.getCurrentSection();
         if (cur == null) return;
+        if (!coordinator.getBle().isConnected()) {
+            cancelTickTimer();
+            activeSeqBatchId = 0L;
+            sequentialState.pause();
+            renderAll();
+            coordinator.toast("蓝牙打字机已断开，顺序连打已暂停，重连后可继续");
+            return;
+        }
         String cleanBody = cur.getCleanBody();
         if (cleanBody.trim().isEmpty()) {
             coordinator.toast("「" + cur.getTitle() + "」正文为空，已自动推进下一段");
@@ -843,13 +881,23 @@ public final class HisSectionModal {
             return;
         }
         if (pbSeqTyping != null) pbSeqTyping.setProgress(0);
-        coordinator.getBle().startSendText(cleanBody, coordinator);
+        activeSeqBatchId = 0L;
+        long batchId = coordinator.getBle().startSendText(cleanBody, coordinator);
+        if (batchId <= 0L) {
+            cancelTickTimer();
+            sequentialState.pause();
+            renderAll();
+            coordinator.toast("蓝牙打字机已断开，顺序连打已暂停，重连后可继续");
+            return;
+        }
+        activeSeqBatchId = batchId;
     }
 
     private void onPauseResumeClicked() {
         Phase phase = sequentialState.getPhase();
         if (phase == Phase.COUNTDOWN || phase == Phase.TYPING) {
             cancelTickTimer();
+            activeSeqBatchId = 0L;
             if (phase == Phase.TYPING) {
                 coordinator.getBle().sendStopCommand();
             }
@@ -867,6 +915,7 @@ public final class HisSectionModal {
     private void onSkipClicked() {
         Phase phase = sequentialState.getPhase();
         cancelTickTimer();
+        activeSeqBatchId = 0L;
         if (phase == Phase.TYPING) {
             coordinator.getBle().sendStopCommand();
         }
@@ -880,6 +929,7 @@ public final class HisSectionModal {
     private void onRetryClicked() {
         Phase phase = sequentialState.getPhase();
         cancelTickTimer();
+        activeSeqBatchId = 0L;
         if (phase == Phase.TYPING) {
             coordinator.getBle().sendStopCommand();
         }
@@ -893,6 +943,7 @@ public final class HisSectionModal {
     private void onStopClicked() {
         Phase phase = sequentialState.getPhase();
         cancelTickTimer();
+        activeSeqBatchId = 0L;
         if (phase == Phase.TYPING) {
             coordinator.getBle().sendStopCommand();
         }

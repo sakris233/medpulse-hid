@@ -1906,36 +1906,70 @@
       add('初步诊断', 'preliminarydiagnosis', 'initialdiagnosis', '入院诊断');
       add('鉴别诊断', 'differentialdiagnosis');
       add('拟诊讨论', 'diagnosticdiscussion', '诊断讨论');
+      add('拟诊讨论与诊断依据', '诊断依据', '拟诊讨论及诊断依据');
       add('诊疗计划', 'treatmentplan', 'treatmentplanning', '诊治计划', '处理计划');
+      add('今日查房情况', '查房情况', '今日病情');
+      add('辅助检查回报', '检查回报', '辅助检查结果回报');
+      add('诊疗调整意见', '诊疗意见', '治疗调整意见', '查房意见');
+      add('查房医师与时间', '查房时间', '查房医师');
+      add('病情汇报', '病史汇报');
+      add('查房查体与分析', '查体与分析', '查房分析');
       add('入院情况', 'admissionstatus', 'admissioncondition');
       add('诊疗经过', 'treatmentcourse', '诊治经过', '治疗经过', '住院经过');
       add('出院情况', 'dischargestatus', 'dischargecondition');
       add('出院诊断', 'dischargediagnosis', '最后诊断', 'finaldiagnosis');
       add('出院医嘱', 'dischargeinstructions', 'dischargeadvice', '出院指导', '出院带药');
+      add('术前诊断', 'preoperativediagnosis');
+      add('手术名称', 'operationname', 'procedurename');
+      add('手术经过', 'operationcourse', 'operativeprocedure');
+      add('术后处理', 'postoperativemanagement', '术后医嘱');
+      add('会诊目的', 'consultationpurpose');
+      add('会诊意见', 'consultationopinion');
+      add('抢救经过', 'resuscitationcourse');
+      add('交班摘要', 'handoversummary', '交班小结');
+      add('接班计划', 'takeoverplan', '接班诊疗计划');
       return { get: (raw) => map.get(norm(raw)) || null };
     })();
 
     const HIS_BRACKET_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(?:(\*\*|__)[ \t]*)?([【\[])[ \t]*([^】\]:：\r\n]+?)[ \t]*([】\]])(?:[ \t]*(\*\*|__))?[ \t]*([:：])?[ \t]*/;
+    const HIS_EXPLICIT_FULLWIDTH_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(?:(\*\*|__)[ \t]*)?【([^【】\r\n]{2,16})】(?:[ \t]*(\*\*|__))?[ \t]*([:：])?[ \t]*/;
     const HIS_BOLD_COLON_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(\*\*|__)[ \t]*([^:：\r\n*_]+?)[ \t]*[:：][ \t]*(\2)[ \t]*/;
     const HIS_COLON_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(?:(\*\*|__)[ \t]*)?([^:：\r\n*_]+?)[ \t]*(?:(\*\*|__)[ \t]*)?([:：])[ \t]*/;
     const HIS_MD_ONLY_RE = /^([ \t]*#{1,6}[ \t]*)([^:：【】\[\]\r\n]+?)[ \t]*$/;
+
+    function isValidCustomBracketTitle(raw) {
+      const t = String(raw || '').trim();
+      if (t.length < 2 || t.length > 16) return false;
+      if (/[。！？；]/.test(t)) return false;
+      if (t.includes('{{') || t.includes('}}') || t.includes('待核:') || t.includes('待核：')) return false;
+      return true;
+    }
 
     function matchHisHeaderLine(line) {
       let m = line.match(HIS_BRACKET_RE);
       if (m) {
         const matchB = (m[3] === '【' && m[5] === '】') || (m[3] === '[' && m[5] === ']');
         const matchEm = (!m[2] && !m[6]) || (m[2] && m[2] === m[6]);
-        if (matchB && matchEm) return { rawTitle: m[4], matchedLength: m[0].length };
+        if (matchB && matchEm) {
+          return { rawTitle: m[4], matchedLength: m[0].length, explicitFullwidth: m[3] === '【' };
+        }
+      }
+      m = line.match(HIS_EXPLICIT_FULLWIDTH_RE);
+      if (m) {
+        const matchEm = (!m[2] && !m[4]) || (m[2] && m[2] === m[4]);
+        if (matchEm) {
+          return { rawTitle: m[3], matchedLength: m[0].length, explicitFullwidth: true };
+        }
       }
       m = line.match(HIS_BOLD_COLON_RE);
-      if (m) return { rawTitle: m[3], matchedLength: m[0].length };
+      if (m) return { rawTitle: m[3], matchedLength: m[0].length, explicitFullwidth: false };
       m = line.match(HIS_COLON_RE);
       if (m) {
         const matchEm = (!m[2] && !m[4]) || (m[2] && m[2] === m[4]);
-        if (matchEm) return { rawTitle: m[3], matchedLength: m[0].length };
+        if (matchEm) return { rawTitle: m[3], matchedLength: m[0].length, explicitFullwidth: false };
       }
       m = line.match(HIS_MD_ONLY_RE);
-      if (m) return { rawTitle: m[2], matchedLength: m[0].length };
+      if (m) return { rawTitle: m[2], matchedLength: m[0].length, explicitFullwidth: false };
       return null;
     }
 
@@ -1957,7 +1991,11 @@
         const match = matchHisHeaderLine(line);
         if (match) {
           const canon = HIS_TITLE_ALIASES.get(match.rawTitle);
-          if (canon) headers.push({ lineStart, matchedPrefixEnd: lineStart + match.matchedLength, canonicalTitle: canon });
+          if (canon) {
+            headers.push({ lineStart, matchedPrefixEnd: lineStart + match.matchedLength, canonicalTitle: canon });
+          } else if (match.explicitFullwidth && isValidCustomBracketTitle(match.rawTitle)) {
+            headers.push({ lineStart, matchedPrefixEnd: lineStart + match.matchedLength, canonicalTitle: match.rawTitle.trim() });
+          }
         }
         lineStart = lineEnd;
       }
@@ -2287,6 +2325,15 @@
         ocrModel: API_PRESETS[0].ocrModel,
         apiKey: ''
       },
+      apiKeys: (() => {
+        const defaults = { deepseek: '', siliconflow: '', zhipu: '', dashscope: '', custom: '' };
+        try {
+          const saved = JSON.parse(localStorage.getItem('bt_api_keys') || '{}');
+          return Object.assign(defaults, saved && typeof saved === 'object' ? saved : {});
+        } catch (_) {
+          return defaults;
+        }
+      })(),
       apiKeyVisible: false,
       apiAdvancedExpanded: false,
       apiOverrides: {
@@ -3442,6 +3489,13 @@
     function dispatchHisSequentialCurrent(snap) {
       const cur = snap.currentSection;
       if (!cur) return;
+      if (!state.bleConnected) {
+        clearTimeout(hisCtx.seqTimer);
+        hisCtx.seqState.pause();
+        renderHisModal();
+        toast('蓝牙打字机已断开，顺序连打已暂停，重连后可继续');
+        return;
+      }
       if (!cur.cleanBody || !cur.cleanBody.trim()) {
         const next = hisCtx.seqState.onCurrentSectionTyped();
         renderHisModal();
@@ -4007,6 +4061,12 @@
       return state.apiOverrides[presetId];
     }
 
+    function persistApiKeysLocal() {
+      try {
+        localStorage.setItem('bt_api_keys', JSON.stringify(state.apiKeys));
+      } catch (_) {}
+    }
+
     function syncEffectiveApiConfig() {
       const p = getPreset(state.apiConfig.presetId);
       const ov = getPresetOverride(p.id);
@@ -4015,6 +4075,7 @@
       state.apiConfig.chatModel = resolveEffectiveChatModel(p, ov.chatModel, enabled);
       state.apiConfig.asrModel = resolveEffectiveAsrModel(p, ov.asrModel, enabled);
       state.apiConfig.ocrModel = resolveEffectiveOcrModel(p, ov.ocrModel, enabled);
+      state.apiConfig.apiKey = String(state.apiKeys[p.id] || '').trim();
     }
 
     function renderApiKeyVisibility() {
@@ -4049,7 +4110,7 @@
         ? '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5M12 16v.3"/>'
         : '<path d="M12 3.5L19 6.5V12c0 5.5-7 8.5-7 8.5S5 17.5 5 12V6.5l7-3z"/>';
 
-      $('setApiKey').value = state.apiConfig.apiKey;
+      $('setApiKey').value = state.apiKeys[p.id] || '';
       renderApiKeyVisibility();
 
       // Collapsible Advanced Accordion
@@ -4132,8 +4193,11 @@
 
     $('btnPasteApiKey').onclick = () => {
       const demoKey = 'sk-medpulse-demo-key-v05';
+      const curId = state.apiConfig.presetId;
       $('setApiKey').value = demoKey;
+      state.apiKeys[curId] = demoKey;
       state.apiConfig.apiKey = demoKey;
+      persistApiKeysLocal();
       toast('已粘贴 API Key');
     };
 
@@ -4157,6 +4221,16 @@
     };
 
     $('setApiPreset').onchange = (e) => {
+      const prevId = state.apiConfig.presetId;
+      if (prevId) {
+        const prevOv = getPresetOverride(prevId);
+        prevOv.baseUrl = $('setBaseUrl').value.trim();
+        prevOv.chatModel = $('setChatModel').value.trim();
+        prevOv.asrModel = $('setAsrModel').value.trim();
+        prevOv.ocrModel = $('setOcrModel').value.trim();
+        state.apiKeys[prevId] = $('setApiKey').value.trim();
+        persistApiKeysLocal();
+      }
       const nextId = e.target.value;
       const p = getPreset(nextId);
       const ov = getPresetOverride(p.id);
@@ -4175,7 +4249,9 @@
       ov.chatModel = $('setChatModel').value.trim();
       ov.asrModel = $('setAsrModel').value.trim();
       ov.ocrModel = $('setOcrModel').value.trim();
-      state.apiConfig.apiKey = $('setApiKey').value.trim();
+      state.apiKeys[p.id] = $('setApiKey').value.trim();
+      state.apiConfig.apiKey = state.apiKeys[p.id];
+      persistApiKeysLocal();
       updateEndpointSummary();
     };
     ['setApiKey', 'setBaseUrl', 'setChatModel', 'setAsrModel', 'setOcrModel'].forEach(id => {

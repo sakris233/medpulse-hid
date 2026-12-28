@@ -340,14 +340,22 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         String presetId = prefs.getString("ai_preset_id", ApiProviderPreset.ID_DEEPSEEK);
         ApiProviderPreset preset = ApiProviderPreset.findByIdOrDefault(presetId);
         String pKey = preset.id;
+        String perVendorKeyPref = "ai_api_key_" + pKey;
+        if (!prefs.getBoolean("v05_api_key_migrated", false)) {
+            String legacyKey = prefs.getString("ai_api_key", "");
+            SharedPreferences.Editor ed = prefs.edit().putBoolean("v05_api_key_migrated", true);
+            if (!prefs.contains(perVendorKeyPref) && legacyKey != null && !legacyKey.trim().isEmpty()) {
+                ed.putString(perVendorKeyPref, legacyKey.trim());
+            }
+            ed.apply();
+        }
         boolean overrideEnabled = preset.doesRequireCustomEndpoint()
                 || prefs.getBoolean("ai_override_enabled_" + pKey, false);
-        String overrideBase = prefs.getString("ai_override_base_" + pKey,
-                preset.doesRequireCustomEndpoint() ? prefs.getString("ai_base_url", "") : "");
+        String overrideBase = prefs.getString("ai_override_base_" + pKey, "");
         String overrideChat = prefs.getString("ai_override_chat_" + pKey, "");
         String overrideAsr = prefs.getString("ai_override_asr_" + pKey, "");
         String overrideOcr = prefs.getString("ai_override_ocr_" + pKey, "");
-        String apiKey = prefs.getString("ai_api_key", "");
+        String apiKey = prefs.getString(perVendorKeyPref, "");
         return new ApiConfig(preset, overrideBase, overrideChat, overrideAsr, overrideOcr, apiKey, overrideEnabled);
     }
 
@@ -357,6 +365,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         String pKey = config.preset.id;
         boolean effectiveOverride = config.preset.doesRequireCustomEndpoint() || config.customOverrideEnabled;
         prefs.edit()
+                .putBoolean("v05_api_key_migrated", true)
                 .putString("ai_preset_id", pKey)
                 .putBoolean("ai_custom_override_enabled", effectiveOverride)
                 .putBoolean("ai_override_enabled_" + pKey, effectiveOverride)
@@ -368,7 +377,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
                 .putString("ai_chat_model", config.chatModel)
                 .putString("ai_asr_model", config.asrModel)
                 .putString("ai_ocr_model", config.ocrModel)
-                .putString("ai_api_key", config.apiKey)
+                .putString("ai_api_key_" + pKey, config.apiKey)
                 .apply();
     }
 
