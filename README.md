@@ -10,12 +10,12 @@ English | [简体中文](./README.zh-CN.md)
 
 ```mermaid
 flowchart LR
-    A["16kHz PCM WAV Voice<br/>(WavAudioRecorder + WavSplitter)<br/>& Full-Res Camera Photo<br/>(LocalPhotoProvider + PhotoCaptureHelper)"]
-    B["Cloud LLM API<br/>DeepSeek Official (Default):<br/>/v1/tools/asr · /v1/tools/ocr · /v1/chat/completions<br/>(SiliconFlow / Zhipu AI / DashScope / Custom)"]
-    C["Clinical Review & Guard<br/>Yellow-Mark Verification<br/>{{待核:...}} & One-Tap Confirm"]
-    D["BLE NUS Transport<br/>BLE-Typer-S3 · MTU 247<br/>Framing Opcodes 0x01–0x06"]
-    E["ESP32-S3 USB HID Dongle<br/>Windows Alt+GBK Keystroke Engine<br/>0.96&quot; ST7735S LCD Status"]
-    F["Air-Gapped Hospital PC<br/>HIS / EMR Editor"]
+    A["16kHz WAV and Photo Capture"]
+    B["Cloud LLM API - DeepSeek Default"]
+    C["Yellow-Mark Review and Guard"]
+    D["BLE NUS - MTU 247 Opcodes 0x01-0x06"]
+    E["ESP32-S3 USB HID and 0.96-inch LCD"]
+    F["Air-Gapped Hospital HIS and EMR"]
 
     A --> B --> C --> D --> E --> F
 ```
@@ -106,7 +106,11 @@ medpulse-hid/
 
 ## Quick Start
 
-### 1. Run Pure Java Unit Tests (No Android SDK Required)
+### 1. Pre-built APK Download
+
+If you prefer not to set up a JDK or Android SDK to compile from source, download the latest pre-built, signed Android APK directly from **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases)** (for example, `BLE-Typer-S3.apk` / display name `MedPulse-HID-v0.3-Android.apk` under `v0.3`) and install it on any **Android 8.0+ (API 26+)** phone.
+
+### 2. Run Pure Java Unit Tests (No Android SDK Required)
 
 Requires **JDK 11+** (`javac` and `java` on `PATH`). From the repository root:
 
@@ -116,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.p
 
 This compiles the pure-Java `model`, `ai`, `store`, `WavSplitter`, and `WorkSessionState` modules with `javac --release 11` and runs all **29 unit tests** via `com.bletyper.app.tests.AllTests`.
 
-### 2. Build the Android APK (Zero Gradle)
+### 3. Build the Android APK (Zero Gradle)
 
 Prerequisites:
 - **JDK 11+** (`javac`, `jar`, `keytool`)
@@ -134,7 +138,7 @@ powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/build_apk.ps1
 
 The signed APK is output to `ble-hid-typer/BLE-Typer-S3.apk`.
 
-### 3. Build & Flash the ESP32-S3 Firmware
+### 4. Build & Flash the ESP32-S3 Firmware
 
 Target configuration in [platformio.ini](./ble-hid-typer/firmware/platformio.ini):
 - Environment: `dongle_s3_ble` (`espressif32@6.12.0`, `esp32-s3-devkitc-1`, 16 MB Flash, `dio`)
@@ -157,9 +161,41 @@ pio run --target upload --upload-port COM4
 
 **Host PC Note**: Ensure **Num Lock** is enabled on the target Windows computer for `Alt+GBK` numpad input. The dongle monitors USB HID keyboard LEDs and warns on its LCD and over BLE if Num Lock is off.
 
-### 4. Desktop 1:1 UI Preview
+### 5. Desktop 1:1 UI Preview
 
 Open [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html) directly in any modern browser to explore the 4-tab clinical UI, theme accent switcher, offline knowledge preview, and synchronized 0.96" LCD simulator without building the APK.
+
+---
+
+## Using with AI Coding Agents
+
+MedPulse-HID has a zero-Gradle, zero-AndroidX codebase that is friendly to AI coding agents such as **Claude Code**, **Cursor**, **Codex**, **Antigravity**, and **Orca**.
+
+### Onboarding Context
+
+After cloning the repository, ask your agent to read [README.md](./README.md) (or [README.zh-CN.md](./README.zh-CN.md)) and [ble-hid-typer/PROJECT_HANDOFF.md](./ble-hid-typer/PROJECT_HANDOFF.md) first so it understands the zero-Gradle build pipeline, BLE NUS framing protocol, and clinical workflow constraints.
+
+### Ready-to-Copy Prompt Examples
+
+1. **Customize Specialty Clinical Templates**:
+   ```text
+   Read README.md and ble-hid-typer/PROJECT_HANDOFF.md first. Add a Cardiology Pre-PCI Consultation Note template with structured sections to the built-in template catalog, preserve yellow-mark ({{待核:...}}) guard behavior, and keep preview.html synced.
+   ```
+2. **Adjust UI / Interactions or Add a Feature**:
+   ```text
+   Read README.md and ble-hid-typer/PROJECT_HANDOFF.md first. Add a one-tap "Copy Clean Text" button next to the BLE Send button in DocTabView that runs YellowMarkEngine.checkBeforeTyping before copying, and mirror the change in preview.html.
+   ```
+3. **Inspect Firmware Protocol or Build the APK**:
+   ```text
+   Read README.md, ble-hid-typer/PROJECT_HANDOFF.md, ble-hid-typer/firmware/src/main.cpp, and BleHidController.java. Verify BLE NUS opcode framing and MTU chunking alignment, then run unit tests and build the signed APK.
+   ```
+
+### Standard Verification After Agent Edits
+
+Ask the agent to verify its changes with the standard checks before finishing:
+- **Pure Java unit tests**: `powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1` ([test_runner.ps1](./ble-hid-typer/android-app/test_runner.ps1))
+- **Signed APK build**: `powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/build_apk.ps1` ([build_apk.ps1](./ble-hid-typer/android-app/build_apk.ps1))
+- **1:1 UI visual check**: Open [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html) in a browser to verify layout, themes, and interactive flows.
 
 ---
 

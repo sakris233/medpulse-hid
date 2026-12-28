@@ -10,12 +10,12 @@
 
 ```mermaid
 flowchart LR
-    A["16kHz PCM WAV 语音口述<br/>(WavAudioRecorder + WavSplitter)<br/>与高清原图拍照<br/>(LocalPhotoProvider + PhotoCaptureHelper)"]
-    B["云端大模型 API<br/>默认首位 DeepSeek 官方：<br/>/v1/tools/asr · /v1/tools/ocr · /v1/chat/completions<br/>（兼容硅基流动 / 智谱 AI / 阿里云百炼 / 自定义）"]
-    C["临床校对与防呆拦截<br/>{{待核:...}} 标黄待核<br/>逐条 / 一键确认"]
-    D["BLE NUS 蓝牙传输<br/>BLE-Typer-S3 · MTU 247<br/>协议指令 0x01–0x06"]
-    E["ESP32-S3 USB HID 硬件棒<br/>Windows Alt+GBK 模拟输入<br/>0.96 寸 ST7735S LCD 状态显示"]
-    F["物理隔离医院内网电脑<br/>HIS / EMR 病历编辑器"]
+    A["16kHz WAV 语音与高清拍照采集"]
+    B["云端大模型 API - 默认 DeepSeek"]
+    C["标黄待核校验与发前拦截"]
+    D["BLE NUS 传输 - MTU 247 指令 0x01-0x06"]
+    E["ESP32-S3 USB HID 棒与 0.96 寸屏"]
+    F["物理隔离医院内网 HIS 与 EMR"]
 
     A --> B --> C --> D --> E --> F
 ```
@@ -106,7 +106,11 @@ medpulse-hid/
 
 ## 快速开始
 
-### 1. 运行纯 Java 单元测试（无需 Android SDK）
+### 1. 直接下载预编译 APK
+
+如果不想在本机配置 JDK 或 Android SDK 自行编译，可直接前往 **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases)** 下载最新已签名 APK（例如 `v0.3` 下的 `BLE-Typer-S3.apk` / 显示名 `MedPulse-HID-v0.3-Android.apk`），直接安装到 **Android 8.0+（API 26+）** 手机即可使用。
+
+### 2. 运行纯 Java 单元测试（无需 Android SDK）
 
 仅需在系统 `PATH` 中安装 **JDK 11+**（`javac` 与 `java`）。在仓库根目录执行：
 
@@ -116,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.p
 
 脚本使用 `javac --release 11` 编译 `model`、`ai`、`store`、`WavSplitter` 与 `WorkSessionState` 等纯 Java 模块，并通过 `com.bletyper.app.tests.AllTests` 运行全部 **29 项单元测试**。
 
-### 2. 零 Gradle 构建 Android APK
+### 3. 零 Gradle 构建 Android APK
 
 环境依赖：
 - **JDK 11+**（提供 `javac`、`jar`、`keytool`）
@@ -134,7 +138,7 @@ powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/build_apk.ps1
 
 构建完成后将在 `ble-hid-typer/BLE-Typer-S3.apk` 输出已签名 APK。
 
-### 3. 编译与烧录 ESP32-S3 固件
+### 4. 编译与烧录 ESP32-S3 固件
 
 固件配置见 [platformio.ini](./ble-hid-typer/firmware/platformio.ini)：
 - PlatformIO 环境：`dongle_s3_ble`（`espressif32@6.12.0`、`esp32-s3-devkitc-1`、16 MB Flash、`dio`）
@@ -157,9 +161,41 @@ pio run --target upload --upload-port COM4
 
 **目标电脑提示**：Windows 下 `Alt+GBK` 小键盘输码依赖 **Num Lock** 开启；固件会实时监听 USB HID 键盘灯状态，若未开启将在 0.96 寸屏与 App 端同步告警。
 
-### 4. 电脑端 1:1 界面预览
+### 5. 电脑端 1:1 界面预览
 
 直接在任意现代浏览器中打开 [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html)，即可免编译体验 4 Tab 临床工作流、主题强调色切换、离线资料库预览及右侧 0.96 寸屏联动模拟。
+
+---
+
+## 直接用 AI Agent 接手使用与定制
+
+MedPulse-HID 采用零 Gradle、零 AndroidX 的轻量级原生工程结构，非常适合通过 **Claude Code**、**Cursor**、**Codex**、**Antigravity**、**Orca** 等 AI Coding Agent 直接接手定制与维护。
+
+### 接手上下文
+
+克隆仓库后，请先让 Agent 阅读 [README.zh-CN.md](./README.zh-CN.md)（或 [README.md](./README.md)）与 [ble-hid-typer/PROJECT_HANDOFF.md](./ble-hid-typer/PROJECT_HANDOFF.md)，以便快速掌握零 Gradle 构建流程、BLE NUS 通信协议及临床防呆约束。
+
+### 可直接复制的典型 Prompt 示例
+
+1. **定制专科病历模板**：
+   ```text
+   请先阅读 README.zh-CN.md 和 ble-hid-typer/PROJECT_HANDOFF.md。在内置模板目录中新增一份「心内科 PCI 术前讨论记录」结构化模板，保留 {{待核:...}} 标黄待核校验逻辑，并同步更新 preview.html。
+   ```
+2. **调整 UI / 交互或新增功能**：
+   ```text
+   请先阅读 README.zh-CN.md 和 ble-hid-typer/PROJECT_HANDOFF.md。在 DocTabView 的蓝牙发送按钮旁新增一个「复制洁净正文」按钮，复制前先执行 YellowMarkEngine.checkBeforeTyping 检查并剥离待核标记，同时保持 preview.html 1:1 同步。
+   ```
+3. **排查固件协议或打包 APK**：
+   ```text
+   请先阅读 README.zh-CN.md、ble-hid-typer/PROJECT_HANDOFF.md、ble-hid-typer/firmware/src/main.cpp 与 BleHidController.java。核对 BLE NUS 指令帧与 MTU 分包逻辑是否对齐，随后运行单元测试并重新打包已签名 APK。
+   ```
+
+### Agent 修改后的标准验证指令
+
+完成改动后，请让 Agent 按以下标准流程完成验证：
+- **纯 Java 单元测试**：`powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1`（[test_runner.ps1](./ble-hid-typer/android-app/test_runner.ps1)）
+- **签名 APK 打包**：`powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/build_apk.ps1`（[build_apk.ps1](./ble-hid-typer/android-app/build_apk.ps1)）
+- **1:1 界面核验**：在浏览器中打开 [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html) 检查布局、主题配色与交互联动。
 
 ---
 
