@@ -42,10 +42,14 @@ public final class AllTests {
         Wave1BTests.registerAll(AllTests::run);
         int wave1BCount = (passed + failed) - wave0Count - wave1ACount;
 
+        Wave4Tests.registerAll(AllTests::run);
+        int wave4Count = (passed + failed) - wave0Count - wave1ACount - wave1BCount;
+
         int total = passed + failed;
         System.out.println("========================================");
         System.out.println("Summary: Total=" + total + ", Passed=" + passed + ", Failed=" + failed
-                + " (Wave0=" + wave0Count + ", Wave1A=" + wave1ACount + ", Wave1B=" + wave1BCount + ")");
+                + " (Wave0=" + wave0Count + ", Wave1A=" + wave1ACount + ", Wave1B=" + wave1BCount
+                + ", Wave4=" + wave4Count + ")");
         System.out.println("========================================");
         System.exit(failed > 0 ? 1 : 0);
     }

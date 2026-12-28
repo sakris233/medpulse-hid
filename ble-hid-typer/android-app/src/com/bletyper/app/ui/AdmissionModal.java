@@ -2,7 +2,9 @@ package com.bletyper.app.ui;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -22,6 +24,7 @@ import com.bletyper.app.AiMedicalClient;
 import com.bletyper.app.PatientStore;
 import com.bletyper.app.ai.DiarizedSegment;
 import com.bletyper.app.ai.MedicalPromptBuilder;
+import com.bletyper.app.ai.PatientInfoExtractor;
 import com.bletyper.app.model.YellowMarkEngine;
 
 import java.util.ArrayList;
@@ -34,6 +37,8 @@ import java.util.List;
  * + completion confirmation page explaining yellow pending marks.
  */
 public final class AdmissionModal {
+
+    private static final String[] GENDER_OPTIONS = {"男", "女", "未指定"};
 
     private final Context context;
     private final AppCoordinator coordinator;
@@ -52,6 +57,8 @@ public final class AdmissionModal {
     private Spinner spGender;
     private Spinner spTemplate;
     private TextView tvVoiceSummary;
+    private TextView tvExtractStatus;
+    private Button btnReExtract;
     private TextView tvOcrSummary;
     private CheckBox cbIncludeFirstCourse;
     private Button btnSubmit;
@@ -65,6 +72,7 @@ public final class AdmissionModal {
     private final List<String> capturedOcrTexts = new ArrayList<>();
     private String createdPatientId = null;
     private boolean submitting = false;
+    private boolean extractingInfo = false;
 
     public AdmissionModal(Context context, AppCoordinator coordinator) {
         this.context = context;
@@ -130,7 +138,105 @@ public final class AdmissionModal {
         col.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(16));
         sv.addView(col);
 
-        // 1. Basic Patient Info Card
+        // 1. Topmost Prominent Voice Auto-Fill Card (Medical Blue solid tint, zero gradients)
+        LinearLayout recCard = new LinearLayout(context);
+        recCard.setOrientation(LinearLayout.VERTICAL);
+        recCard.setBackground(theme.rounded(
+                UiTheme.COLOR_VOICE_BG, UiTheme.RADIUS_CARD, UiTheme.COLOR_VOICE_BORDER, 1));
+        recCard.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(14));
+        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcLp.bottomMargin = theme.dp(12);
+        recCard.setLayoutParams(rcLp);
+
+        LinearLayout recHead = new LinearLayout(context);
+        recHead.setOrientation(LinearLayout.HORIZONTAL);
+        recHead.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout micBadge = new LinearLayout(context);
+        micBadge.setGravity(Gravity.CENTER);
+        micBadge.setBackground(theme.rounded(Color.WHITE, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_VOICE_BORDER, 1));
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(theme.dp(36), theme.dp(36));
+        mbLp.rightMargin = theme.dp(10);
+        micBadge.setLayoutParams(mbLp);
+        ImageView ivMic = UiIcons.makeIconView(context, UiIcons.Icon.MIC, 19, UiTheme.COLOR_VOICE_ICON);
+        micBadge.addView(ivMic, new LinearLayout.LayoutParams(theme.dp(19), theme.dp(19)));
+        recHead.addView(micBadge);
+
+        LinearLayout recTextCol = new LinearLayout(context);
+        recTextCol.setOrientation(LinearLayout.VERTICAL);
+        recTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvRecTitle = new TextView(context);
+        tvRecTitle.setText("问诊录音（语音自动识别填表）");
+        tvRecTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvRecTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvRecTitle.setTextColor(UiTheme.COLOR_VOICE_TITLE);
+        recTextCol.addView(tvRecTitle);
+
+        tvVoiceSummary = new TextView(context);
+        tvVoiceSummary.setText("先开口说一遍患者信息与病情，自动填入下方表单");
+        tvVoiceSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvVoiceSummary.setTextColor(UiTheme.COLOR_VOICE_SUB);
+        tvVoiceSummary.setPadding(0, theme.dp(2), 0, 0);
+        recTextCol.addView(tvVoiceSummary);
+        recHead.addView(recTextCol);
+        recCard.addView(recHead);
+
+        LinearLayout recBtnRow = new LinearLayout(context);
+        recBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        recBtnRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rbrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbrLp.topMargin = theme.dp(12);
+        recBtnRow.setLayoutParams(rbrLp);
+
+        Button btnRec = theme.makeCompactButton("开始语音录入", UiTheme.COLOR_VOICE_ICON, Color.WHITE);
+        btnRec.setPadding(theme.dp(14), theme.dp(9), theme.dp(14), theme.dp(9));
+        btnRec.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnRec.setOnClickListener(v -> {
+            String bedStr = etBed.getText().toString().trim();
+            String nameStr = etName.getText().toString().trim();
+            String label = (!bedStr.isEmpty() || !nameStr.isEmpty())
+                    ? (bedStr + " " + nameStr + " · 新入院问诊") : "新入院问诊录音";
+            coordinator.openRecorderModal(label.trim(), (segments, formattedText) -> {
+                if (!isDialogAlive()) return;
+                capturedSegments.addAll(segments);
+                updateCapturedSummaries();
+                extractAndFillFromCapturedTranscript();
+            });
+        });
+        recBtnRow.addView(btnRec);
+
+        btnReExtract = theme.makeCompactButton("从当前录音重新提取", Color.WHITE, UiTheme.COLOR_VOICE_TITLE);
+        btnReExtract.setBackground(theme.rounded(Color.WHITE, 8, UiTheme.COLOR_VOICE_BORDER, 1));
+        btnReExtract.setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9));
+        LinearLayout.LayoutParams reLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reLp.leftMargin = theme.dp(8);
+        btnReExtract.setLayoutParams(reLp);
+        btnReExtract.setVisibility(View.GONE);
+        btnReExtract.setOnClickListener(v -> extractAndFillFromCapturedTranscript());
+        recBtnRow.addView(btnReExtract);
+        recCard.addView(recBtnRow);
+
+        tvExtractStatus = new TextView(context);
+        tvExtractStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvExtractStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        tvExtractStatus.setTextColor(UiTheme.COLOR_VOICE_TITLE);
+        tvExtractStatus.setBackground(theme.rounded(Color.WHITE, 8, UiTheme.COLOR_VOICE_BORDER, 1));
+        tvExtractStatus.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
+        theme.applyTabularNums(tvExtractStatus);
+        LinearLayout.LayoutParams esLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        esLp.topMargin = theme.dp(10);
+        tvExtractStatus.setLayoutParams(esLp);
+        tvExtractStatus.setVisibility(View.GONE);
+        recCard.addView(tvExtractStatus);
+
+        col.addView(recCard);
+
+        // 2. Basic Patient Info Card (immediately below voice auto-fill for quick verification/tuning)
         LinearLayout infoCard = theme.makeCard();
         infoCard.addView(theme.makeSectionTitle("基础住院信息"));
 
@@ -161,15 +267,15 @@ public final class AdmissionModal {
         row2.setLayoutParams(r2Lp);
 
         spGender = new Spinner(context);
-        spGender.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"男", "女"}));
+        spGender.setAdapter(makeSpinnerAdapter(GENDER_OPTIONS));
         spGender.setBackground(theme.inputDrawable());
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+        spGender.setSelection(0, false);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         gLp.rightMargin = theme.dp(8);
         spGender.setLayoutParams(gLp);
 
-        etAge = theme.makeInput("年龄（如 52岁）", "");
-        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        etAge = theme.makeInput("年龄", "");
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         aLp.rightMargin = theme.dp(8);
         etAge.setLayoutParams(aLp);
 
@@ -197,70 +303,76 @@ public final class AdmissionModal {
                 tplNames[i] = tpls.get(i).name + " · " + tpls.get(i).department;
             }
         }
-        spTemplate.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, tplNames));
+        spTemplate.setAdapter(makeSpinnerAdapter(tplNames));
         spTemplate.setBackground(theme.inputDrawable());
         infoCard.addView(spTemplate);
         col.addView(infoCard);
 
-        // 2. Embedded Consultation Recording Card
-        LinearLayout recCard = theme.makeCard();
-        LinearLayout recRow = new LinearLayout(context);
-        recRow.setOrientation(LinearLayout.HORIZONTAL);
-        recRow.setGravity(Gravity.CENTER_VERTICAL);
+        // 3. Embedded Lab & Imaging Report OCR Card (Prominent Teal solid tint, zero gradients)
+        LinearLayout ocrCard = new LinearLayout(context);
+        ocrCard.setOrientation(LinearLayout.VERTICAL);
+        ocrCard.setBackground(theme.rounded(
+                UiTheme.COLOR_OCR_BG, UiTheme.RADIUS_CARD, UiTheme.COLOR_OCR_BORDER, 1));
+        ocrCard.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(14));
+        LinearLayout.LayoutParams ocLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ocLp.bottomMargin = theme.dp(12);
+        ocrCard.setLayoutParams(ocLp);
 
-        ImageView ivMic = UiIcons.makeIconView(context, UiIcons.Icon.MIC, 20, theme.accentColor());
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(theme.dp(20), theme.dp(20));
-        mLp.rightMargin = theme.dp(10);
-        ivMic.setLayoutParams(mLp);
-        recRow.addView(ivMic);
+        LinearLayout ocrHead = new LinearLayout(context);
+        ocrHead.setOrientation(LinearLayout.HORIZONTAL);
+        ocrHead.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout recTextCol = new LinearLayout(context);
-        recTextCol.setOrientation(LinearLayout.VERTICAL);
-        recTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        recTextCol.addView(theme.makeSectionTitle("问诊录音"));
-        tvVoiceSummary = theme.makeMutedLabel("点击进入专注录音页，自动转写并标注医患角色");
-        tvVoiceSummary.setPadding(0, theme.dp(2), 0, 0);
-        recTextCol.addView(tvVoiceSummary);
-        recRow.addView(recTextCol);
+        LinearLayout camBadge = new LinearLayout(context);
+        camBadge.setGravity(Gravity.CENTER);
+        camBadge.setBackground(theme.rounded(Color.WHITE, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_OCR_BORDER, 1));
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(theme.dp(36), theme.dp(36));
+        cbLp.rightMargin = theme.dp(10);
+        camBadge.setLayoutParams(cbLp);
+        ImageView ivCam = UiIcons.makeIconView(context, UiIcons.Icon.CAMERA, 19, UiTheme.COLOR_OCR_ICON);
+        camBadge.addView(ivCam, new LinearLayout.LayoutParams(theme.dp(19), theme.dp(19)));
+        ocrHead.addView(camBadge);
 
-        Button btnRec = theme.makeCompactButton("去录音", theme.accentSoftBg(), theme.accentColor());
-        btnRec.setOnClickListener(v -> {
-            String bedStr = etBed.getText().toString().trim();
-            String nameStr = etName.getText().toString().trim();
-            String label = (!bedStr.isEmpty() || !nameStr.isEmpty())
-                    ? (bedStr + " " + nameStr + " · 新入院问诊") : "新入院问诊录音";
-            coordinator.openRecorderModal(label.trim(), (segments, formattedText) -> {
-                capturedSegments.addAll(segments);
-                updateCapturedSummaries();
-            });
-        });
-        recRow.addView(btnRec);
-        recCard.addView(recRow);
-        col.addView(recCard);
+        LinearLayout ocrTextCol = new LinearLayout(context);
+        ocrTextCol.setOrientation(LinearLayout.VERTICAL);
+        ocrTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 3. Embedded Lab & Imaging Report OCR Card
-        LinearLayout ocrCard = theme.makeCard();
-        ocrCard.addView(theme.makeSectionTitle("检验报告单 / 影像报告单"));
-        tvOcrSummary = theme.makeMutedLabel("尚未采集报告图片，支持高清拍照与相册识别");
-        tvOcrSummary.setPadding(0, theme.dp(4), 0, theme.dp(10));
-        ocrCard.addView(tvOcrSummary);
+        TextView tvOcrTitle = new TextView(context);
+        tvOcrTitle.setText("高清拍报告（检验 / 影像报告单）");
+        tvOcrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvOcrTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvOcrTitle.setTextColor(UiTheme.COLOR_OCR_TITLE);
+        ocrTextCol.addView(tvOcrTitle);
+
+        tvOcrSummary = new TextView(context);
+        tvOcrSummary.setText("尚未采集报告图片，支持高清拍照与相册识别");
+        tvOcrSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvOcrSummary.setTextColor(UiTheme.COLOR_OCR_SUB);
+        tvOcrSummary.setPadding(0, theme.dp(2), 0, 0);
+        ocrTextCol.addView(tvOcrSummary);
+        ocrHead.addView(ocrTextCol);
+        ocrCard.addView(ocrHead);
 
         LinearLayout ocrBtns = new LinearLayout(context);
         ocrBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams obLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        obLp.topMargin = theme.dp(12);
+        ocrBtns.setLayoutParams(obLp);
 
-        Button btnLab = theme.makeCompactButton("拍检验单", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        Button btnLab = makeOcrActionButton("拍检验单");
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lLp.rightMargin = theme.dp(6);
         btnLab.setLayoutParams(lLp);
         btnLab.setOnClickListener(v -> coordinator.launchCameraOcr("数值检验单", makeOcrCb()));
 
-        Button btnImg = theme.makeCompactButton("拍影像报告", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        Button btnImg = makeOcrActionButton("拍影像报告");
         LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         iLp.rightMargin = theme.dp(6);
         btnImg.setLayoutParams(iLp);
         btnImg.setOnClickListener(v -> coordinator.launchCameraOcr("图文检查报告", makeOcrCb()));
 
-        Button btnGal = theme.makeCompactButton("相册选图", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        Button btnGal = makeOcrActionButton("相册选图");
         btnGal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnGal.setOnClickListener(v -> coordinator.launchGalleryOcr("数值检验单", makeOcrCb()));
 
@@ -381,10 +493,15 @@ public final class AdmissionModal {
         return col;
     }
 
+    private boolean isDialogAlive() {
+        return dialog != null && dialog.isShowing();
+    }
+
     private AppCoordinator.PhotoOcrCallback makeOcrCb() {
         return new AppCoordinator.PhotoOcrCallback() {
             @Override
             public void onOcrSuccess(String extractedText) {
+                if (!isDialogAlive()) return;
                 capturedOcrTexts.add(extractedText);
                 updateCapturedSummaries();
                 coordinator.toast("报告识别完成，已加入建档素材");
@@ -392,24 +509,176 @@ public final class AdmissionModal {
 
             @Override
             public void onOcrError(String message) {
+                if (!isDialogAlive()) return;
                 coordinator.toast(message);
             }
         };
     }
 
+    private ArrayAdapter<String> makeSpinnerAdapter(String[] items) {
+        return new ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (convertView instanceof TextView) ? (TextView) convertView : new TextView(context);
+                String val = getItem(position);
+                tv.setText((val != null ? val : "") + " ▾");
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                tv.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+                tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setMinHeight(theme.dp(40));
+                tv.setPadding(theme.dp(10), theme.dp(10), theme.dp(10), theme.dp(10));
+                return tv;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (convertView instanceof TextView) ? (TextView) convertView : new TextView(context);
+                String val = getItem(position);
+                tv.setText(val != null ? val : "");
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                tv.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+                tv.setBackgroundColor(UiTheme.COLOR_CARD);
+                tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setMinHeight(theme.dp(44));
+                tv.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
+                return tv;
+            }
+        };
+    }
+
+    private Button makeOcrActionButton(String label) {
+        Button b = theme.makeCompactButton(label, Color.WHITE, UiTheme.COLOR_OCR_TITLE);
+        b.setBackground(theme.rounded(Color.WHITE, 8, UiTheme.COLOR_OCR_BORDER, 1));
+        b.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        return b;
+    }
+
     private void updateCapturedSummaries() {
         if (capturedSegments.isEmpty()) {
-            tvVoiceSummary.setText("点击进入专注录音页，自动转写并标注医患角色");
+            tvVoiceSummary.setText("先开口说一遍患者信息与病情，自动填入下方表单");
+            if (btnReExtract != null) btnReExtract.setVisibility(View.GONE);
         } else {
             String first = capturedSegments.get(0).text;
             if (first.length() > 30) first = first.substring(0, 30) + "...";
             tvVoiceSummary.setText("已采集 " + capturedSegments.size() + " 段对话：" + first);
+            if (btnReExtract != null) btnReExtract.setVisibility(View.VISIBLE);
         }
 
         if (capturedOcrTexts.isEmpty()) {
             tvOcrSummary.setText("尚未采集报告图片，支持高清拍照与相册识别");
         } else {
             tvOcrSummary.setText("已识别 " + capturedOcrTexts.size() + " 份检验/影像报告");
+        }
+    }
+
+    private void extractAndFillFromCapturedTranscript() {
+        if (extractingInfo || capturedSegments.isEmpty()) return;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < capturedSegments.size(); i++) {
+            String t = capturedSegments.get(i).text;
+            if (t == null || t.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append("，");
+            sb.append(t.trim());
+        }
+        String rawTranscript = sb.toString();
+        if (rawTranscript.isEmpty()) return;
+
+        extractingInfo = true;
+        if (btnReExtract != null) btnReExtract.setEnabled(false);
+        tvExtractStatus.setVisibility(View.VISIBLE);
+        tvExtractStatus.setText("正在从录音自动提取基础信息...");
+
+        AppCoordinator.ApiConfig api = coordinator.getApiConfig();
+        AiMedicalClient.extractPatientInfo(
+                api.preset,
+                api.baseUrl,
+                api.chatModel,
+                api.apiKey,
+                rawTranscript,
+                new AiMedicalClient.PatientInfoCallback() {
+                    @Override
+                    public void onSuccess(PatientInfoExtractor.ExtractedPatientInfo info) {
+                        coordinator.runOnUi(() -> {
+                            extractingInfo = false;
+                            if (!isDialogAlive()) return;
+                            if (btnReExtract != null) btnReExtract.setEnabled(true);
+                            applyExtractedInfo(info);
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        coordinator.runOnUi(() -> {
+                            extractingInfo = false;
+                            if (!isDialogAlive()) return;
+                            if (btnReExtract != null) btnReExtract.setEnabled(true);
+                            tvExtractStatus.setVisibility(View.VISIBLE);
+                            tvExtractStatus.setText("未从录音中识别出完整基础信息，请手动填写或重新提取");
+                        });
+                    }
+                });
+    }
+
+    private void applyExtractedInfo(PatientInfoExtractor.ExtractedPatientInfo info) {
+        if (info == null) return;
+        int filledCount = 0;
+        if (!info.bedNo.isEmpty()) {
+            etBed.setText(info.bedNo);
+            filledCount++;
+        }
+        if (!info.name.isEmpty()) {
+            etName.setText(info.name);
+            filledCount++;
+        }
+        if ("男".equals(info.gender)) {
+            spGender.setSelection(0, false);
+            filledCount++;
+        } else if ("女".equals(info.gender)) {
+            spGender.setSelection(1, false);
+            filledCount++;
+        }
+        if (!info.age.isEmpty()) {
+            etAge.setText(info.age);
+            filledCount++;
+        }
+        if (!info.admNo.isEmpty()) {
+            etAdmNo.setText(info.admNo);
+            filledCount++;
+        }
+        if (!info.diagnosis.isEmpty()) {
+            etDiagnosis.setText(info.diagnosis);
+            filledCount++;
+        }
+
+        String matchedTplName = "";
+        if (!info.suggestedTemplateKeyword.isEmpty()) {
+            List<PatientStore.CustomTemplate> tpls = coordinator.getStore().templates;
+            for (int i = 0; i < tpls.size(); i++) {
+                PatientStore.CustomTemplate tpl = tpls.get(i);
+                if (tpl.name.equals(info.suggestedTemplateKeyword)
+                        || tpl.name.contains(info.suggestedTemplateKeyword)
+                        || info.suggestedTemplateKeyword.contains(tpl.name)) {
+                    spTemplate.setSelection(i, false);
+                    matchedTplName = tpl.name;
+                    break;
+                }
+            }
+        }
+
+        tvExtractStatus.setVisibility(View.VISIBLE);
+        if (filledCount > 0) {
+            String status = "已从录音自动填入 " + filledCount + " 项基础信息，可核对微调";
+            if (!matchedTplName.isEmpty()) {
+                status += " · 匹配模板「" + matchedTplName + "」";
+            }
+            tvExtractStatus.setText(status);
+            coordinator.toast(status);
+        } else {
+            tvExtractStatus.setText("已完成录音转写，未识别出明确基础信息，请手动填写");
         }
     }
 
@@ -422,7 +691,9 @@ public final class AdmissionModal {
             coordinator.toast("请填写患者姓名");
             return;
         }
-        String sex = String.valueOf(spGender.getSelectedItem());
+        int sexIdx = Math.max(0, Math.min(spGender.getSelectedItemPosition(), GENDER_OPTIONS.length - 1));
+        String rawSex = GENDER_OPTIONS[sexIdx];
+        String sex = "未指定".equals(rawSex) ? "" : rawSex;
         String age = etAge.getText().toString().trim();
         String admNo = etAdmNo.getText().toString().trim();
         String diag = etDiagnosis.getText().toString().trim();
@@ -482,6 +753,7 @@ public final class AdmissionModal {
                 : MedicalPromptBuilder.GenerationMode.ADMISSION_RECORD;
 
         submitting = true;
+        if (dialog != null) dialog.setCancelable(false);
         btnSubmit.setEnabled(false);
         btnSubmit.setText(includeFirstCourse ? "正在生成入院记录与首次病程..." : "正在生成入院记录...");
 
@@ -507,9 +779,11 @@ public final class AdmissionModal {
                     public void onComplete(String fullText) {
                         coordinator.runOnUi(() -> {
                             submitting = false;
+                            if (dialog != null) dialog.setCancelable(true);
+                            saveGeneratedAdmissionDocs(p, tplName, fullText, includeFirstCourse);
+                            if (!isDialogAlive()) return;
                             btnSubmit.setEnabled(true);
                             btnSubmit.setText("建档并生成入院记录");
-                            saveGeneratedAdmissionDocs(p, tplName, fullText, includeFirstCourse);
                             showCompletionPage(p, fullText, includeFirstCourse, false);
                         });
                     }
@@ -518,11 +792,13 @@ public final class AdmissionModal {
                     public void onError(String message) {
                         coordinator.runOnUi(() -> {
                             submitting = false;
-                            btnSubmit.setEnabled(true);
-                            btnSubmit.setText("建档并生成入院记录");
+                            if (dialog != null) dialog.setCancelable(true);
                             String fallback = buildLocalDraftWithYellowMarks(p, includeFirstCourse);
                             saveGeneratedAdmissionDocs(p, tplName, fallback, includeFirstCourse);
                             coordinator.toast("接口生成失败（" + message + "），已保留本地建档与草稿");
+                            if (!isDialogAlive()) return;
+                            btnSubmit.setEnabled(true);
+                            btnSubmit.setText("建档并生成入院记录");
                             showCompletionPage(p, fallback, includeFirstCourse, true);
                         });
                     }
@@ -536,6 +812,7 @@ public final class AdmissionModal {
                 null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), docTitle, text, now, now);
         p.docs.add(0, doc);
         p.draftText = "";
+        p.clearDraftForDocType("入院记录");
         coordinator.getStore().save();
         coordinator.bindDocInWorkbench(doc);
         coordinator.refreshAllTabs();
@@ -556,6 +833,7 @@ public final class AdmissionModal {
     private void resetFormForNext() {
         etBed.setText("");
         etName.setText("");
+        spGender.setSelection(0, false);
         etAge.setText("");
         etAdmNo.setText("");
         etDiagnosis.setText("");
@@ -563,6 +841,11 @@ public final class AdmissionModal {
         capturedSegments.clear();
         capturedOcrTexts.clear();
         createdPatientId = null;
+        extractingInfo = false;
+        if (tvExtractStatus != null) {
+            tvExtractStatus.setText("");
+            tvExtractStatus.setVisibility(View.GONE);
+        }
         updateCapturedSummaries();
         doneStage.setVisibility(View.GONE);
         formStage.setVisibility(View.VISIBLE);

@@ -1,6 +1,7 @@
 package com.bletyper.app.ui;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -10,6 +11,7 @@ import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextPaint;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.method.LinkMovementMethod;
 import android.text.style.BackgroundColorSpan;
@@ -17,8 +19,10 @@ import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -57,8 +61,9 @@ public final class DocTabView {
     private TextView tvPatientTitle;
     private TextView tvPatientSub;
     private Button btnDischarge;
-    private LinearLayout timelineContainer;
     private LinearLayout courseChipRow;
+    private TextView tvConfirmedEntryLabel;
+    private TextView tvConfirmedEntryMeta;
 
     private LinearLayout diarizedListBox;
     private LinearLayout ocrListBox;
@@ -68,10 +73,13 @@ public final class DocTabView {
     private EditText etNotes;
     private Button btnGenerate;
 
+    private LinearLayout yellowReviewCard;
     private TextView tvPendingCountBadge;
+    private Button btnFullscreenProofread;
     private Button btnConfirmAll;
     private TextView tabReviewMode;
     private TextView tabSourceMode;
+    private MaxHeightScrollView reviewScrollBox;
     private TextView tvReviewBody;
     private EditText etSourceBody;
 
@@ -82,12 +90,14 @@ public final class DocTabView {
     private ProgressBar progressBar;
     private Button btnSendEsp32;
 
+    private String activeDocType = "入院记录";
     private String activeOcrType = "数值检验单";
     private String activeGenMode = "要点成文";
     private boolean reviewMode = true;
     private boolean delay3sEnabled = true;
     private boolean aiBusy = false;
     private boolean syncingText = false;
+    private boolean editorForceExpanded = false;
     private String editingDocId = null;
     private String countdownLabel = null;
 
@@ -111,29 +121,72 @@ public final class DocTabView {
     }
 
     public void onActivePatientChanged(PatientStore.Patient p) {
-        editingDocId = null;
-        String nextText = (p != null && p.draftText != null) ? p.draftText : "";
-        if (nextText.isEmpty() && p != null && p.docs != null && !p.docs.isEmpty()) {
-            PatientStore.DocRecord latest = p.docs.get(0);
-            if (latest != null && YellowMarkEngine.hasPending(latest.text)) {
-                editingDocId = latest.id;
-                nextText = latest.text;
+        if (etNotes != null && etNotes.length() > 0) {
+            syncingText = true;
+            etNotes.setText("");
+            syncingText = false;
+        }
+        loadActiveCourseContent(p);
+    }
+
+    private void migrateLegacyDraftIfNeeded(PatientStore.Patient p, boolean persist) {
+        if (p == null || p.draftText == null || p.draftText.trim().isEmpty()) return;
+        String existingAdm = p.getDraftForDocType("入院记录");
+        if (existingAdm.trim().isEmpty()) {
+            p.setDraftForDocType("入院记录", p.draftText);
+            p.draftText = "";
+            if (persist) {
+                coordinator.getStore().save();
             }
         }
+    }
+
+    private void loadActiveCourseContent(PatientStore.Patient p) {
+        editingDocId = null;
+        editorForceExpanded = false;
+        String normType = PatientRecord.normalizeDocType(activeDocType);
+        if (normType.isEmpty()) {
+            normType = "入院记录";
+            activeDocType = normType;
+        }
+
+        // Always migrate v0.3 legacy draftText into 入院记录 regardless of active course
+        migrateLegacyDraftIfNeeded(p, true);
+
+        String nextText = "";
+        if (p != null) {
+            String typeDraft = p.getDraftForDocType(normType);
+            if (!typeDraft.trim().isEmpty()) {
+                nextText = typeDraft;
+            } else if (p.docs != null) {
+                for (PatientStore.DocRecord doc : p.docs) {
+                    if (doc != null && docMatchesType(doc.type, normType)
+                            && YellowMarkEngine.hasPending(doc.text)) {
+                        editingDocId = doc.id;
+                        nextText = doc.text != null ? doc.text : "";
+                        break;
+                    }
+                }
+            }
+        }
+
         syncingText = true;
         if (etSourceBody != null) {
             etSourceBody.setText(nextText);
         }
         syncingText = false;
         coordinator.getSession().setDraftTextClean(nextText);
-        reviewMode = YellowMarkEngine.hasPending(nextText) || reviewMode;
+        reviewMode = YellowMarkEngine.hasPending(nextText) || !nextText.trim().isEmpty();
         renderYellowReview();
+        updateEditorCardVisibility();
         updateEditorModeUi();
         updateByteCounter();
     }
 
     public void flushActiveBodyToPatient(PatientStore.Patient p) {
         if (p == null || etSourceBody == null) return;
+        migrateLegacyDraftIfNeeded(p, false);
+        String normType = PatientRecord.normalizeDocType(activeDocType);
         String cur = etSourceBody.getText().toString();
         if (editingDocId != null) {
             for (PatientStore.DocRecord d : p.docs) {
@@ -141,12 +194,22 @@ public final class DocTabView {
                     d.text = cur;
                     d.updatedAtMs = System.currentTimeMillis();
                     d.pendingYellowCount = YellowMarkEngine.countPending(cur);
-                    p.draftText = "";
+                    p.clearDraftForDocType(normType);
+                    if ("入院记录".equals(normType)) {
+                        p.draftText = "";
+                    }
                     return;
                 }
             }
         }
-        p.draftText = cur;
+        if (cur.trim().isEmpty()) {
+            p.clearDraftForDocType(normType);
+        } else {
+            p.setDraftForDocType(normType, cur);
+        }
+        if ("入院记录".equals(normType)) {
+            p.draftText = "";
+        }
     }
 
     public void setBodyText(String text) {
@@ -155,12 +218,16 @@ public final class DocTabView {
 
     public void setBodyText(String text, boolean persistImmediately) {
         String safe = text != null ? text : "";
+        if (!safe.trim().isEmpty()) {
+            editorForceExpanded = true;
+        }
         syncingText = true;
         etSourceBody.setText(safe);
         syncingText = false;
         coordinator.getSession().setDraftText(safe);
         saveBodyToActivePatient(safe, persistImmediately);
         renderYellowReview();
+        updateEditorCardVisibility();
         updateByteCounter();
     }
 
@@ -176,7 +243,18 @@ public final class DocTabView {
 
     public void loadArchivedDoc(PatientStore.DocRecord doc) {
         if (doc == null) return;
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再载入其他文书");
+            return;
+        }
+        PatientStore.Patient p = coordinator.getActivePatient();
+        if (p != null && (editingDocId == null || !editingDocId.equals(doc.id))) {
+            flushActiveBodyToPatient(p);
+        }
+        activeDocType = resolveDocTypeForDoc(doc.type);
+        syncTemplateForDocType(activeDocType);
         editingDocId = doc.id;
+        editorForceExpanded = true;
         String docText = doc.text != null ? doc.text : "";
         syncingText = true;
         etSourceBody.setText(docText);
@@ -184,12 +262,16 @@ public final class DocTabView {
         coordinator.getSession().setDraftTextClean(docText);
         reviewMode = YellowMarkEngine.hasPending(docText);
         renderYellowReview();
+        updateEditorCardVisibility();
         updateByteCounter();
         updateEditorModeUi();
+        refresh();
     }
 
     public void switchToReviewMode() {
         reviewMode = true;
+        editorForceExpanded = true;
+        updateEditorCardVisibility();
         updateEditorModeUi();
     }
 
@@ -199,19 +281,64 @@ public final class DocTabView {
     }
 
     public void selectCourseDocType(String docType) {
-        for (PatientStore.CustomTemplate t : coordinator.getStore().templates) {
-            if (t.name.equals(docType) || t.name.contains(docType)) {
-                coordinator.setActiveTemplateById(t.id);
-                break;
-            }
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再切换病程");
+            return;
         }
+        String nextType = PatientRecord.normalizeDocType(docType);
+        if (nextType.isEmpty()) return;
+
+        PatientStore.Patient p = coordinator.getActivePatient();
+        if (p != null) {
+            flushActiveBodyToPatient(p);
+            coordinator.getStore().save();
+        }
+
         editingDocId = null;
+        editorForceExpanded = false;
+        activeDocType = nextType;
+        syncTemplateForDocType(nextType);
         coordinator.getSession().setGenerationMode(
-                "入院记录".equals(docType)
+                "入院记录".equals(nextType)
                         ? MedicalPromptBuilder.GenerationMode.ADMISSION_RECORD
                         : MedicalPromptBuilder.GenerationMode.COURSE_CONTINUATION);
+
+        loadActiveCourseContent(p);
         refresh();
-        coordinator.toast("已切换为「" + docType + "」续写，将自动带入历史病历上下文");
+        coordinator.toast("已切换至「" + nextType + "」");
+    }
+
+    private void syncTemplateForDocType(String docType) {
+        for (PatientStore.CustomTemplate t : coordinator.getStore().templates) {
+            if (docMatchesType(t.name, docType)) {
+                coordinator.setActiveTemplateById(t.id);
+                return;
+            }
+        }
+    }
+
+    private static String resolveDocTypeForDoc(String rawType) {
+        String norm = PatientRecord.normalizeDocType(rawType);
+        if (norm.isEmpty()) return "入院记录";
+        if (norm.startsWith("入院")) return "入院记录";
+        if (norm.contains("首次病程")) return "首次病程记录";
+        if (norm.contains("日常病程")) return "日常病程记录";
+        if (norm.contains("查房")) return "主任医师查房记录";
+        if (norm.contains("出院")) return "出院记录";
+        return norm;
+    }
+
+    private static boolean docMatchesType(String recordType, String targetDocType) {
+        String normRecord = PatientRecord.normalizeDocType(recordType);
+        String normTarget = PatientRecord.normalizeDocType(targetDocType);
+        if (normRecord.isEmpty() || normTarget.isEmpty()) return false;
+        if (normRecord.equals(normTarget)) return true;
+        if ("入院记录".equals(normTarget)) return normRecord.startsWith("入院");
+        if ("首次病程记录".equals(normTarget)) return normRecord.contains("首次病程");
+        if ("日常病程记录".equals(normTarget)) return normRecord.contains("日常病程");
+        if ("主任医师查房记录".equals(normTarget)) return normRecord.contains("查房");
+        if ("出院记录".equals(normTarget)) return normRecord.contains("出院");
+        return false;
     }
 
     private LinearLayout buildView() {
@@ -234,8 +361,10 @@ public final class DocTabView {
         // 2. Clinical Materials + Generation Card
         col.addView(buildMaterialsAndGenerateCard());
 
-        // 3. Yellow Pending Verification & Document Body Card
-        col.addView(buildYellowReviewCard());
+        // 3. Yellow Pending Verification & Document Body Card (compact & auto-hidden when empty)
+        yellowReviewCard = buildYellowReviewCard();
+        yellowReviewCard.setVisibility(View.GONE);
+        col.addView(yellowReviewCard);
 
         outer.addView(sv);
 
@@ -312,14 +441,45 @@ public final class DocTabView {
         hsv.addView(courseChipRow);
         card.addView(hsv);
 
-        // Document Timeline
-        TextView lblTimeline = theme.makeMutedLabel("已归档文书时间轴");
-        lblTimeline.setPadding(0, theme.dp(12), 0, theme.dp(6));
-        card.addView(lblTimeline);
+        // Secondary menu entry for confirmed & archived documents (replaces flattened timeline)
+        LinearLayout archiveEntry = new LinearLayout(context);
+        archiveEntry.setOrientation(LinearLayout.HORIZONTAL);
+        archiveEntry.setGravity(Gravity.CENTER_VERTICAL);
+        archiveEntry.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_BORDER_SUBTLE, 1));
+        archiveEntry.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
+        LinearLayout.LayoutParams aeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aeLp.topMargin = theme.dp(12);
+        archiveEntry.setLayoutParams(aeLp);
 
-        timelineContainer = new LinearLayout(context);
-        timelineContainer.setOrientation(LinearLayout.VERTICAL);
-        card.addView(timelineContainer);
+        ImageView ivArch = UiIcons.makeIconView(context, UiIcons.Icon.ARCHIVE, 16, UiTheme.COLOR_GREEN_TEXT);
+        LinearLayout.LayoutParams iaLp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
+        iaLp.rightMargin = theme.dp(8);
+        ivArch.setLayoutParams(iaLp);
+        archiveEntry.addView(ivArch);
+
+        tvConfirmedEntryLabel = new TextView(context);
+        tvConfirmedEntryLabel.setText("已确认病历 (0)");
+        tvConfirmedEntryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvConfirmedEntryLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        tvConfirmedEntryLabel.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        theme.applyTabularNums(tvConfirmedEntryLabel);
+        tvConfirmedEntryLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        archiveEntry.addView(tvConfirmedEntryLabel);
+
+        tvConfirmedEntryMeta = theme.makeMutedLabel("查看 / 发送");
+        tvConfirmedEntryMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        theme.applyTabularNums(tvConfirmedEntryMeta);
+        LinearLayout.LayoutParams amLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        amLp.rightMargin = theme.dp(4);
+        tvConfirmedEntryMeta.setLayoutParams(amLp);
+        archiveEntry.addView(tvConfirmedEntryMeta);
+
+        ImageView ivChev = UiIcons.makeIconView(context, UiIcons.Icon.CHEVRON_RIGHT, 15, UiTheme.COLOR_TEXT_MUTED);
+        archiveEntry.addView(ivChev, new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15)));
+        archiveEntry.setOnClickListener(v -> showArchivedDocsMenuDialog());
+        card.addView(archiveEntry);
 
         return card;
     }
@@ -339,7 +499,7 @@ public final class DocTabView {
         head.addView(tvActiveTemplate);
         card.addView(head);
 
-        // Two equal-width capture tiles: Focus Recorder & HD Photo/Gallery OCR
+        // Two equal-width high-recognition capture tiles: Medical Blue Voice & Teal HD OCR
         LinearLayout actionRow = new LinearLayout(context);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
@@ -347,7 +507,10 @@ public final class DocTabView {
         arLp.topMargin = theme.dp(12);
         actionRow.setLayoutParams(arLp);
 
-        LinearLayout recBtn = makeMaterialActionTile(UiIcons.Icon.MIC, "问诊录音", "16kHz 本机转写");
+        LinearLayout recBtn = makeMaterialActionTile(
+                UiIcons.Icon.MIC, "问诊录音", "16kHz 本机转写",
+                UiTheme.COLOR_VOICE_BG, UiTheme.COLOR_VOICE_BORDER,
+                UiTheme.COLOR_VOICE_ICON, UiTheme.COLOR_VOICE_TITLE, UiTheme.COLOR_VOICE_SUB);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         rLp.rightMargin = theme.dp(8);
         recBtn.setLayoutParams(rLp);
@@ -363,7 +526,10 @@ public final class DocTabView {
         });
         actionRow.addView(recBtn);
 
-        LinearLayout ocrBtn = makeMaterialActionTile(UiIcons.Icon.CAMERA, "高清拍报告", "原图 EXIF OCR");
+        LinearLayout ocrBtn = makeMaterialActionTile(
+                UiIcons.Icon.CAMERA, "高清拍报告", "原图 EXIF OCR",
+                UiTheme.COLOR_OCR_BG, UiTheme.COLOR_OCR_BORDER,
+                UiTheme.COLOR_OCR_ICON, UiTheme.COLOR_OCR_TITLE, UiTheme.COLOR_OCR_SUB);
         ocrBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ocrBtn.setOnClickListener(v -> showOcrPickerDialog());
         actionRow.addView(ocrBtn);
@@ -404,6 +570,7 @@ public final class DocTabView {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
+                if (syncingText) return;
                 coordinator.getStore().saveDraft(s.toString(), getCurrentBodyText());
             }
         });
@@ -417,33 +584,57 @@ public final class DocTabView {
         btnGenerate.setOnClickListener(v -> triggerAiGeneration());
         card.addView(btnGenerate);
 
+        TextView tvManualWrite = theme.makeMutedLabel("或点此手动书写当前病程正文");
+        tvManualWrite.setGravity(Gravity.CENTER);
+        tvManualWrite.setPadding(0, theme.dp(8), 0, theme.dp(2));
+        tvManualWrite.setOnClickListener(v -> {
+            editorForceExpanded = true;
+            reviewMode = false;
+            updateEditorCardVisibility();
+            updateEditorModeUi();
+            etSourceBody.requestFocus();
+        });
+        card.addView(tvManualWrite);
+
         return card;
     }
 
-    private LinearLayout makeMaterialActionTile(UiIcons.Icon icon, String title, String sub) {
+    private LinearLayout makeMaterialActionTile(
+            UiIcons.Icon icon, String title, String sub,
+            int bgColor, int borderColor, int iconColor, int titleColor, int subColor) {
         LinearLayout tile = new LinearLayout(context);
         tile.setOrientation(LinearLayout.HORIZONTAL);
         tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
-        tile.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
+        tile.setBackground(theme.rounded(bgColor, UiTheme.RADIUS_CONTROL, borderColor, 1));
+        tile.setPadding(theme.dp(12), theme.dp(12), theme.dp(10), theme.dp(12));
 
-        ImageView iv = UiIcons.makeIconView(context, icon, 18, UiTheme.COLOR_TEXT_PRIMARY);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(theme.dp(18), theme.dp(18));
-        iLp.rightMargin = theme.dp(10);
-        iv.setLayoutParams(iLp);
-        tile.addView(iv);
+        LinearLayout iconBadge = new LinearLayout(context);
+        iconBadge.setGravity(Gravity.CENTER);
+        iconBadge.setBackground(theme.rounded(Color.WHITE, 8, borderColor, 1));
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32));
+        ibLp.rightMargin = theme.dp(8);
+        iconBadge.setLayoutParams(ibLp);
+
+        ImageView iv = UiIcons.makeIconView(context, icon, 17, iconColor);
+        iconBadge.addView(iv, new LinearLayout.LayoutParams(theme.dp(17), theme.dp(17)));
+        tile.addView(iconBadge);
 
         LinearLayout col = new LinearLayout(context);
         col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView t1 = new TextView(context);
         t1.setText(title);
         t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         t1.setTypeface(Typeface.DEFAULT_BOLD);
-        t1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        t1.setTextColor(titleColor);
+        t1.setSingleLine(true);
         col.addView(t1);
 
-        TextView t2 = theme.makeMutedLabel(sub);
+        TextView t2 = new TextView(context);
+        t2.setText(sub);
         t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t2.setTextColor(subColor);
+        t2.setSingleLine(true);
         col.addView(t2);
         tile.addView(col);
         return tile;
@@ -452,7 +643,7 @@ public final class DocTabView {
     private LinearLayout buildYellowReviewCard() {
         LinearLayout card = theme.makeCard();
 
-        // Top row: Title + Pending Count + Confirm All button
+        // Top row: Title + Pending Count + Fullscreen Proofread + Confirm All button
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -460,7 +651,7 @@ public final class DocTabView {
         TextView title = theme.makeSectionTitle("文书校对与编辑");
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tLp.rightMargin = theme.dp(8);
+        tLp.rightMargin = theme.dp(6);
         title.setLayoutParams(tLp);
         head.addView(title);
 
@@ -471,17 +662,18 @@ public final class DocTabView {
         spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         head.addView(spacer);
 
+        btnFullscreenProofread = theme.makeCompactButton("全屏精校", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnFullscreenProofread.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
+        btnFullscreenProofread.setOnClickListener(v -> showFullscreenProofreadDialog());
+        head.addView(btnFullscreenProofread);
+
         btnConfirmAll = theme.makeCompactButton("一键确认全部", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
-        btnConfirmAll.setOnClickListener(v -> {
-            String cur = getCurrentBodyText();
-            if (!YellowMarkEngine.hasPending(cur)) {
-                coordinator.toast("当前文书没有待核标黄项");
-                return;
-            }
-            setBodyText(YellowMarkEngine.confirmAll(cur), true);
-            coordinator.refreshAllTabs();
-            coordinator.toast("已确认全部标黄待核内容");
-        });
+        btnConfirmAll.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
+        LinearLayout.LayoutParams caLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        caLp.leftMargin = theme.dp(6);
+        btnConfirmAll.setLayoutParams(caLp);
+        btnConfirmAll.setOnClickListener(v -> confirmAllAndArchive());
         head.addView(btnConfirmAll);
         card.addView(head);
 
@@ -520,24 +712,43 @@ public final class DocTabView {
         seg.addView(tabSourceMode);
         card.addView(seg);
 
-        // Review TextView (Spannable + ClickableSpan)
+        // Compact scrollable Review TextView (Spannable + ClickableSpan)
+        reviewScrollBox = new MaxHeightScrollView(context, theme.dp(200));
+        reviewScrollBox.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
+        reviewScrollBox.setVerticalScrollBarEnabled(true);
+        reviewScrollBox.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN || event.getAction() == MotionEvent.ACTION_MOVE) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbLp.topMargin = theme.dp(10);
+        reviewScrollBox.setLayoutParams(rbLp);
+
         tvReviewBody = new TextView(context);
         tvReviewBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tvReviewBody.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
         tvReviewBody.setLineSpacing(theme.dp(5), 1.0f);
-        tvReviewBody.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
         tvReviewBody.setPadding(theme.dp(12), theme.dp(12), theme.dp(12), theme.dp(12));
-        tvReviewBody.setMinLines(7);
+        tvReviewBody.setMinLines(4);
         tvReviewBody.setMovementMethod(LinkMovementMethod.getInstance());
         tvReviewBody.setHighlightColor(Color.TRANSPARENT);
-        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rbLp.topMargin = theme.dp(10);
-        tvReviewBody.setLayoutParams(rbLp);
-        card.addView(tvReviewBody);
+        reviewScrollBox.addView(tvReviewBody, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(reviewScrollBox);
 
-        // Source EditText
-        etSourceBody = theme.makeMultilineInput("在此编辑病历正文，或点击上方生成文书", "", 7);
+        // Compact scrollable Source EditText
+        etSourceBody = theme.makeMultilineInput("在此编辑病历正文，或点击上方生成文书", "", 5);
+        etSourceBody.setMaxLines(9);
+        etSourceBody.setVerticalScrollBarEnabled(true);
+        etSourceBody.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN || event.getAction() == MotionEvent.ACTION_MOVE) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return false;
+        });
         etSourceBody.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -571,7 +782,10 @@ public final class DocTabView {
         addToolLink(toolsRow, "粘贴", UiTheme.COLOR_TEXT_SECONDARY, this::pasteFromClipboard);
         addToolLink(toolsRow, "清空", UiTheme.COLOR_RED_TEXT, () -> {
             editingDocId = null;
-            setBodyText("");
+            editorForceExpanded = false;
+            setBodyText("", true);
+            updateEditorCardVisibility();
+            refresh();
         });
         card.addView(toolsRow);
 
@@ -599,21 +813,30 @@ public final class DocTabView {
 
         LinearLayout inner = new LinearLayout(context);
         inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
+        inner.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
 
         LinearLayout metaRow = new LinearLayout(context);
         metaRow.setOrientation(LinearLayout.HORIZONTAL);
         metaRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        tvSendMeta = theme.makeMutedLabel("GBK 中文 · 标准速度");
+        tvSendMeta = new TextView(context);
+        tvSendMeta.setText("GBK(HIS) · 标准 ▾");
+        tvSendMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tvSendMeta.setTypeface(Typeface.DEFAULT_BOLD);
+        tvSendMeta.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
+        tvSendMeta.setSingleLine(true);
+        tvSendMeta.setEllipsize(TextUtils.TruncateAt.END);
+        tvSendMeta.setPadding(theme.dp(2), theme.dp(2), theme.dp(6), theme.dp(2));
         tvSendMeta.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvSendMeta.setOnClickListener(v -> toggleTypingModeQuick());
         metaRow.addView(tvSendMeta);
 
         tvDelayToggle = new TextView(context);
-        tvDelayToggle.setText("3秒倒计时: 开");
-        tvDelayToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvDelayToggle.setText("3秒倒计时:开");
+        tvDelayToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         tvDelayToggle.setTypeface(Typeface.DEFAULT_BOLD);
-        tvDelayToggle.setPadding(theme.dp(8), theme.dp(2), theme.dp(10), theme.dp(2));
+        tvDelayToggle.setSingleLine(true);
+        tvDelayToggle.setPadding(theme.dp(6), theme.dp(2), theme.dp(6), theme.dp(2));
         theme.applyTabularNums(tvDelayToggle);
         tvDelayToggle.setOnClickListener(v -> {
             delay3sEnabled = !delay3sEnabled;
@@ -622,6 +845,9 @@ public final class DocTabView {
         metaRow.addView(tvDelayToggle);
 
         tvByteCounter = theme.makeMutedLabel("0 / 32768 B");
+        tvByteCounter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tvByteCounter.setSingleLine(true);
+        tvByteCounter.setPadding(theme.dp(4), theme.dp(2), 0, theme.dp(2));
         theme.applyTabularNums(tvByteCounter);
         metaRow.addView(tvByteCounter);
         inner.addView(metaRow);
@@ -665,21 +891,24 @@ public final class DocTabView {
             }
         }
 
+        String activeLabel = activeDocType;
         PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
-        if (tpl != null) {
-            tvActiveTemplate.setText(tpl.name + " ▾");
-            if (!aiBusy) {
-                btnGenerate.setText("生成《" + tpl.name + "》");
-            }
+        if (tpl != null && docMatchesType(tpl.name, activeDocType)) {
+            activeLabel = tpl.name;
+        }
+        tvActiveTemplate.setText(activeLabel + " ▾");
+        if (!aiBusy) {
+            btnGenerate.setText("生成《" + activeLabel + "》");
         }
         btnGenerate.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
 
         refreshCourseChips();
-        refreshTimeline();
+        refreshConfirmedMenuEntry();
         refreshOcrTypes();
         refreshGenModes();
         refreshMaterials();
         renderYellowReview();
+        updateEditorCardVisibility();
         updateEditorModeUi();
         updateDelayToggleStyle();
         updateByteCounter();
@@ -687,62 +916,155 @@ public final class DocTabView {
     }
 
     private void refreshCourseChips() {
-        PatientStore.CustomTemplate active = coordinator.getActiveTemplate();
-        String activeName = active != null ? active.name : "";
+        String normActive = PatientRecord.normalizeDocType(activeDocType);
         for (int i = 0; i < courseChipRow.getChildCount(); i++) {
             TextView chip = (TextView) courseChipRow.getChildAt(i);
-            String tag = String.valueOf(chip.getTag());
-            theme.styleFilterPill(chip, tag.equals(activeName));
+            String tag = PatientRecord.normalizeDocType(String.valueOf(chip.getTag()));
+            theme.styleFilterPill(chip, tag.equals(normActive));
         }
     }
 
-    private void refreshTimeline() {
-        timelineContainer.removeAllViews();
+    private void refreshConfirmedMenuEntry() {
         PatientStore.Patient p = coordinator.getActivePatient();
-        if (p == null || p.docs.isEmpty()) {
-            timelineContainer.addView(theme.makeMutedLabel("暂无已归档文书，生成后点击下方「归档文书」保存"));
-            return;
-        }
-        int limit = Math.min(p.docs.size(), 6);
-        for (int i = 0; i < limit; i++) {
-            final PatientStore.DocRecord doc = p.docs.get(i);
-            int pending = YellowMarkEngine.countPending(doc.text);
-            LinearLayout row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
-            row.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.topMargin = theme.dp(8);
-            row.setLayoutParams(lp);
-
-            LinearLayout top = new LinearLayout(context);
-            top.setOrientation(LinearLayout.HORIZONTAL);
-            top.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView t1 = new TextView(context);
-            t1.setText(doc.type + "  " + doc.date + " " + doc.time);
-            t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            t1.setTypeface(Typeface.DEFAULT_BOLD);
-            t1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
-            theme.applyTabularNums(t1);
-            t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            top.addView(t1);
-
-            if (pending > 0) {
-                top.addView(theme.makeBadge(pending + " 处待核", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT));
+        int confirmed = 0;
+        int total = 0;
+        if (p != null && p.docs != null) {
+            total = p.docs.size();
+            for (PatientStore.DocRecord doc : p.docs) {
+                if (doc != null && YellowMarkEngine.countPending(doc.text) == 0) {
+                    confirmed++;
+                }
             }
-            row.addView(top);
-
-            String snippet = doc.text.replace("\n", " ");
-            if (snippet.length() > 64) snippet = snippet.substring(0, 64) + "...";
-            TextView t2 = theme.makeMutedLabel(snippet);
-            t2.setPadding(0, theme.dp(4), 0, 0);
-            row.addView(t2);
-
-            row.setOnClickListener(v -> showDocDetailDialog(doc));
-            timelineContainer.addView(row);
         }
+        if (tvConfirmedEntryLabel != null) {
+            tvConfirmedEntryLabel.setText("已确认病历 (" + confirmed + ")");
+        }
+        if (tvConfirmedEntryMeta != null) {
+            if (total == 0) {
+                tvConfirmedEntryMeta.setText("暂无归档");
+            } else if (total > confirmed) {
+                tvConfirmedEntryMeta.setText("全部归档 " + total + " 份 · 查看/发送");
+            } else {
+                tvConfirmedEntryMeta.setText("查看 / 载入 / 发送");
+            }
+        }
+    }
+
+    private void showArchivedDocsMenuDialog() {
+        PatientStore.Patient p = coordinator.getActivePatient();
+        if (p == null) return;
+        ScrollView sv = new ScrollView(context);
+        LinearLayout listCol = new LinearLayout(context);
+        listCol.setOrientation(LinearLayout.VERTICAL);
+        listCol.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(12));
+        sv.addView(listCol);
+
+        final AlertDialog[] menuRef = new AlertDialog[1];
+
+        if (p.docs == null || p.docs.isEmpty()) {
+            TextView empty = theme.makeMutedLabel("该患者暂无已归档病历，核对并归档后将自动收纳至此。");
+            empty.setPadding(0, theme.dp(12), 0, theme.dp(12));
+            listCol.addView(empty);
+        } else {
+            for (int i = 0; i < p.docs.size(); i++) {
+                final PatientStore.DocRecord doc = p.docs.get(i);
+                int pending = YellowMarkEngine.countPending(doc.text);
+
+                LinearLayout row = new LinearLayout(context);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_BORDER_SUBTLE, 1));
+                row.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) rLp.topMargin = theme.dp(8);
+                row.setLayoutParams(rLp);
+
+                LinearLayout top = new LinearLayout(context);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView t1 = new TextView(context);
+                t1.setText(doc.type + " · " + doc.date + " " + doc.time);
+                t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                t1.setTypeface(Typeface.DEFAULT_BOLD);
+                t1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+                theme.applyTabularNums(t1);
+                t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                top.addView(t1);
+
+                if (pending > 0) {
+                    top.addView(theme.makeBadge(pending + " 处待核", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT));
+                } else {
+                    top.addView(theme.makeBadge("已核对", UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT));
+                }
+                row.addView(top);
+
+                String snippet = doc.text != null ? doc.text.replace("\n", " ") : "";
+                if (snippet.length() > 64) snippet = snippet.substring(0, 64) + "...";
+                TextView t2 = theme.makeMutedLabel(snippet);
+                t2.setPadding(0, theme.dp(4), 0, theme.dp(8));
+                row.addView(t2);
+
+                LinearLayout btnRow = new LinearLayout(context);
+                btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                btnRow.setGravity(Gravity.END);
+
+                Button btnView = theme.makeCompactButton("查看", UiTheme.COLOR_CARD, UiTheme.COLOR_TEXT_PRIMARY);
+                btnView.setOnClickListener(v -> {
+                    if (menuRef[0] != null) menuRef[0].dismiss();
+                    showDocDetailDialog(doc);
+                });
+
+                Button btnLoad = theme.makeCompactButton("载入编辑", UiTheme.COLOR_CARD, theme.accentColor());
+                LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lLp.leftMargin = theme.dp(6);
+                btnLoad.setLayoutParams(lLp);
+                btnLoad.setOnClickListener(v -> {
+                    if (menuRef[0] != null) menuRef[0].dismiss();
+                    loadArchivedDoc(doc);
+                    coordinator.toast("已载入《" + doc.type + "》");
+                });
+
+                Button btnType = theme.makeCompactButton("发送打字", theme.accentColor(), Color.WHITE);
+                LinearLayout.LayoutParams tyLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tyLp.leftMargin = theme.dp(6);
+                btnType.setLayoutParams(tyLp);
+                btnType.setOnClickListener(v -> {
+                    if (menuRef[0] != null) menuRef[0].dismiss();
+                    sendArchivedDocDirectly(doc);
+                });
+
+                btnRow.addView(btnView);
+                btnRow.addView(btnLoad);
+                btnRow.addView(btnType);
+                row.addView(btnRow);
+
+                row.setOnClickListener(v -> {
+                    if (menuRef[0] != null) menuRef[0].dismiss();
+                    showDocDetailDialog(doc);
+                });
+                listCol.addView(row);
+            }
+        }
+
+        menuRef[0] = new AlertDialog.Builder(context)
+                .setTitle("已确认病历与归档文书（" + p.bed + " " + p.name + "）")
+                .setView(sv)
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void sendArchivedDocDirectly(PatientStore.DocRecord doc) {
+        if (doc == null) return;
+        coordinator.sendTextWithYellowGuard(doc.text, false, () -> {
+            doc.text = YellowMarkEngine.confirmAll(doc.text);
+            doc.pendingYellowCount = 0;
+            doc.updatedAtMs = System.currentTimeMillis();
+            coordinator.getStore().save();
+            coordinator.refreshAllTabs();
+        });
     }
 
     private void showDocDetailDialog(PatientStore.DocRecord doc) {
@@ -762,16 +1084,21 @@ public final class DocTabView {
                     PatientStore.Patient p = coordinator.getActivePatient();
                     if (p != null) {
                         p.docs.remove(doc);
+                        if (editingDocId != null && editingDocId.equals(doc.id)) {
+                            editingDocId = null;
+                            editorForceExpanded = false;
+                            setBodyText("", false);
+                        }
                         coordinator.getStore().save();
                         coordinator.refreshAllTabs();
                         coordinator.toast("已删除文书");
                     }
                 })
-                .setNegativeButton("关闭", null)
-                .setPositiveButton("载入校对/打字", (d, w) -> {
+                .setNegativeButton("重新载入编辑", (d, w) -> {
                     loadArchivedDoc(doc);
                     coordinator.toast("已载入原记录，修改后归档可覆盖或另存");
                 })
+                .setPositiveButton("直接发送打字", (d, w) -> sendArchivedDocDirectly(doc))
                 .show();
     }
 
@@ -1039,6 +1366,226 @@ public final class DocTabView {
         tvReviewBody.setText(ssb);
     }
 
+    private void updateEditorCardVisibility() {
+        if (yellowReviewCard == null) return;
+        boolean hasActiveBody = !getCurrentBodyText().trim().isEmpty();
+        boolean visible = editorForceExpanded || aiBusy || editingDocId != null || hasActiveBody;
+        yellowReviewCard.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    private void confirmAllAndArchive() {
+        String cur = getCurrentBodyText().trim();
+        if (cur.isEmpty()) {
+            coordinator.toast("当前没有可确认的文书内容");
+            return;
+        }
+        String clean = YellowMarkEngine.confirmAll(cur).trim();
+        PatientStore.Patient p = coordinator.getActivePatient();
+        if (p != null) {
+            boolean updatedExisting = false;
+            long now = System.currentTimeMillis();
+            if (editingDocId != null) {
+                for (PatientStore.DocRecord d : p.docs) {
+                    if (editingDocId.equals(d.id)) {
+                        d.text = clean;
+                        d.updatedAtMs = now;
+                        d.pendingYellowCount = 0;
+                        d.time = PatientStore.nowTimeLabel();
+                        updatedExisting = true;
+                        break;
+                    }
+                }
+            }
+            if (!updatedExisting) {
+                PatientStore.DocRecord rec = new PatientStore.DocRecord(
+                        null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(),
+                        activeDocType, clean, now, now);
+                p.docs.add(0, rec);
+            }
+            p.clearDraftForDocType(activeDocType);
+            if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
+                p.draftText = "";
+            }
+            coordinator.getStore().save();
+        }
+        editingDocId = null;
+        editorForceExpanded = false;
+        syncingText = true;
+        etSourceBody.setText("");
+        syncingText = false;
+        coordinator.getSession().setDraftTextClean("");
+        renderYellowReview();
+        updateEditorCardVisibility();
+        updateByteCounter();
+        coordinator.refreshAllTabs();
+        coordinator.toast("已核对完成并收纳入「已确认病历」");
+    }
+
+    private void showFullscreenProofreadDialog() {
+        final Dialog dlg = new Dialog(context, android.R.style.Theme_Material_Light_NoActionBar);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(UiTheme.COLOR_CANVAS);
+
+        LinearLayout top = new LinearLayout(context);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackgroundColor(UiTheme.COLOR_CARD);
+        top.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(14));
+
+        TextView tvTitle = theme.makeSectionTitle("全屏精校 · " + activeDocType);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(tvTitle);
+
+        TextView btnDone = new TextView(context);
+        btnDone.setText("完成返回");
+        btnDone.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btnDone.setTypeface(Typeface.DEFAULT_BOLD);
+        btnDone.setTextColor(theme.accentColor());
+        btnDone.setOnClickListener(v -> dlg.dismiss());
+        top.addView(btnDone);
+        root.addView(top);
+        root.addView(theme.makeDivider());
+
+        // Mode switcher
+        LinearLayout segWrap = new LinearLayout(context);
+        segWrap.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(6));
+        LinearLayout seg = new LinearLayout(context);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
+        seg.setPadding(theme.dp(3), theme.dp(3), theme.dp(3), theme.dp(3));
+        segWrap.addView(seg, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final boolean[] fsReview = {reviewMode};
+        TextView fsTabReview = new TextView(context);
+        fsTabReview.setText("校对视图（点黄字即确认）");
+        fsTabReview.setGravity(Gravity.CENTER);
+        fsTabReview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        fsTabReview.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        fsTabReview.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView fsTabSource = new TextView(context);
+        fsTabSource.setText("源码编辑");
+        fsTabSource.setGravity(Gravity.CENTER);
+        fsTabSource.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        fsTabSource.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        fsTabSource.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        seg.addView(fsTabReview);
+        seg.addView(fsTabSource);
+        root.addView(segWrap);
+
+        ScrollView fsScroll = new ScrollView(context);
+        fsScroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout bodyWrap = new LinearLayout(context);
+        bodyWrap.setOrientation(LinearLayout.VERTICAL);
+        bodyWrap.setPadding(theme.dp(16), theme.dp(6), theme.dp(16), theme.dp(16));
+        fsScroll.addView(bodyWrap);
+
+        TextView fsReviewTv = new TextView(context);
+        fsReviewTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        fsReviewTv.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        fsReviewTv.setLineSpacing(theme.dp(6), 1.0f);
+        fsReviewTv.setBackground(theme.cardDrawable());
+        fsReviewTv.setPadding(theme.dp(14), theme.dp(14), theme.dp(14), theme.dp(14));
+        fsReviewTv.setMovementMethod(LinkMovementMethod.getInstance());
+        fsReviewTv.setHighlightColor(Color.TRANSPARENT);
+        bodyWrap.addView(fsReviewTv);
+
+        EditText fsEdit = theme.makeMultilineInput("在此编辑病历正文", getCurrentBodyText(), 14);
+        fsEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        bodyWrap.addView(fsEdit);
+        root.addView(fsScroll);
+
+        Runnable syncFsUi = new Runnable() {
+            @Override
+            public void run() {
+                String cur = getCurrentBodyText();
+                List<YellowMarkEngine.Segment> segs = YellowMarkEngine.parseSegments(cur);
+                SpannableStringBuilder ssb = new SpannableStringBuilder();
+                for (YellowMarkEngine.Segment s : segs) {
+                    int st = ssb.length();
+                    ssb.append(s.getText());
+                    int en = ssb.length();
+                    if (s.isPending()) {
+                        final int pIdx = s.getPendingIndex();
+                        ssb.setSpan(new BackgroundColorSpan(UiTheme.COLOR_AMBER_BG), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        ssb.setSpan(new ForegroundColorSpan(UiTheme.COLOR_AMBER_TEXT), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        ssb.setSpan(new ClickableSpan() {
+                            @Override
+                            public void onClick(View widget) {
+                                String next = YellowMarkEngine.confirmOne(getCurrentBodyText(), pIdx);
+                                setBodyText(next, true);
+                                fsEdit.setText(next);
+                                run();
+                                coordinator.refreshAllTabs();
+                            }
+
+                            @Override
+                            public void updateDrawState(TextPaint ds) {
+                                ds.setUnderlineText(false);
+                                ds.setColor(UiTheme.COLOR_AMBER_TEXT);
+                            }
+                        }, st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                }
+                fsReviewTv.setText(ssb);
+                fsTabReview.setBackground(fsReview[0] ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
+                fsTabReview.setTextColor(fsReview[0] ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
+                fsTabReview.setTypeface(fsReview[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                fsTabSource.setBackground(!fsReview[0] ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
+                fsTabSource.setTextColor(!fsReview[0] ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
+                fsTabSource.setTypeface(!fsReview[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                fsReviewTv.setVisibility(fsReview[0] ? View.VISIBLE : View.GONE);
+                fsEdit.setVisibility(fsReview[0] ? View.GONE : View.VISIBLE);
+            }
+        };
+
+        fsTabReview.setOnClickListener(v -> {
+            fsReview[0] = true;
+            reviewMode = true;
+            syncFsUi.run();
+            updateEditorModeUi();
+        });
+        fsTabSource.setOnClickListener(v -> {
+            fsReview[0] = false;
+            reviewMode = false;
+            fsEdit.setText(getCurrentBodyText());
+            syncFsUi.run();
+            updateEditorModeUi();
+        });
+        fsEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (!fsReview[0]) {
+                    setBodyText(s.toString(), false);
+                }
+            }
+        });
+
+        LinearLayout foot = new LinearLayout(context);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setBackgroundColor(UiTheme.COLOR_CARD);
+        foot.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
+        Button fsConfirm = theme.makePrimaryButton("一键确认全部并收纳");
+        fsConfirm.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        fsConfirm.setOnClickListener(v -> {
+            dlg.dismiss();
+            confirmAllAndArchive();
+        });
+        foot.addView(fsConfirm);
+        root.addView(theme.makeDivider());
+        root.addView(foot);
+
+        syncFsUi.run();
+        dlg.setContentView(root);
+        dlg.show();
+    }
+
     private void updateEditorModeUi() {
         tabReviewMode.setBackground(reviewMode ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
         tabReviewMode.setTextColor(reviewMode ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
@@ -1048,19 +1595,33 @@ public final class DocTabView {
         tabSourceMode.setTextColor(!reviewMode ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
         tabSourceMode.setTypeface(!reviewMode ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
 
-        tvReviewBody.setVisibility(reviewMode ? View.VISIBLE : View.GONE);
+        reviewScrollBox.setVisibility(reviewMode ? View.VISIBLE : View.GONE);
         etSourceBody.setVisibility(reviewMode ? View.GONE : View.VISIBLE);
     }
 
     private void updateDelayToggleStyle() {
-        tvDelayToggle.setText(delay3sEnabled ? "3秒倒计时: 开" : "3秒倒计时: 关");
+        tvDelayToggle.setText(delay3sEnabled ? "3秒倒计时:开" : "3秒倒计时:关");
         tvDelayToggle.setTextColor(delay3sEnabled ? theme.accentColor() : UiTheme.COLOR_TEXT_MUTED);
+    }
+
+    private void toggleTypingModeQuick() {
+        int cur = coordinator.getBle().getTypingMode();
+        int next = (cur == BleSessionManager.TYPING_MODE_UNICODE)
+                ? BleSessionManager.TYPING_MODE_GBK
+                : BleSessionManager.TYPING_MODE_UNICODE;
+        coordinator.getBle().setTypingMode(next);
+        updateByteCounter();
+        coordinator.refreshAllTabs();
+        coordinator.toast("已切换输入编码：" + (next == BleSessionManager.TYPING_MODE_UNICODE
+                ? "Unicode（Word / Win11）" : "GBK（医院 HIS / Win10）"));
     }
 
     private void updateByteCounter() {
         int bytes = getCurrentBodyText().getBytes(StandardCharsets.UTF_8).length;
         tvByteCounter.setText(bytes + " / 32768 B");
-        tvSendMeta.setText("GBK 中文 · " + coordinator.getBle().getSpeedLabel() + "速度");
+        int mode = coordinator.getBle().getTypingMode();
+        String modeShort = (mode == BleSessionManager.TYPING_MODE_UNICODE) ? "Unicode(Word)" : "GBK(HIS)";
+        tvSendMeta.setText(modeShort + " · " + coordinator.getBle().getSpeedLabel() + " ▾");
     }
 
     public void refreshBleSnapshot(BleSessionManager.SessionSnapshot snapshot) {
@@ -1117,6 +1678,10 @@ public final class DocTabView {
     }
 
     private void showTemplatePickerDialog() {
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再切换模板");
+            return;
+        }
         List<PatientStore.CustomTemplate> list = coordinator.getStore().templates;
         if (list.isEmpty()) return;
         String[] names = new String[list.size()];
@@ -1129,8 +1694,9 @@ public final class DocTabView {
         new AlertDialog.Builder(context)
                 .setTitle("选择文书模板")
                 .setSingleChoiceItems(names, checked, (d, which) -> {
-                    coordinator.setActiveTemplateById(list.get(which).id);
-                    refresh();
+                    PatientStore.CustomTemplate picked = list.get(which);
+                    coordinator.setActiveTemplateById(picked.id);
+                    selectCourseDocType(picked.name);
                     d.dismiss();
                 })
                 .setNeutralButton("管理自定义模板", (d, w) -> {
@@ -1144,7 +1710,13 @@ public final class DocTabView {
         if (aiBusy) return;
         PatientStore.Patient p = coordinator.getActivePatient();
         PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
-        if (p == null || tpl == null) return;
+        if (p == null) return;
+        String targetName = (tpl != null && docMatchesType(tpl.name, activeDocType)) ? tpl.name : activeDocType;
+        String targetFormat = (tpl != null && docMatchesType(tpl.name, activeDocType))
+                ? tpl.content
+                : ("主任医师查房记录".equals(activeDocType)
+                        ? "【查房医师与时间】\n【病情汇报】\n【查房查体与分析】\n【诊疗调整意见】"
+                        : "【主诉】\n【现病史】\n【体格检查】\n【辅助检查】\n【诊疗计划】");
 
         WorkSessionState session = coordinator.getSession();
         StringBuilder combined = new StringBuilder();
@@ -1188,13 +1760,18 @@ public final class DocTabView {
             return;
         }
 
-        String historyContext = coordinator.getStore().buildHistoryContext(p, tpl.name);
-        MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.fromLegacy(activeGenMode, tpl.name);
+        String historyContext = coordinator.getStore().buildHistoryContext(p, targetName);
+        MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.fromLegacy(activeGenMode, targetName);
         boolean maskEnabled = coordinator.getStore().getMaskPhoneAndId();
 
+        final String requestPatientId = p.id;
+        final String requestDocType = PatientRecord.normalizeDocType(activeDocType);
+
         aiBusy = true;
+        editorForceExpanded = true;
+        updateEditorCardVisibility();
         btnGenerate.setEnabled(false);
-        btnGenerate.setText("正在流式生成《" + tpl.name + "》...");
+        btnGenerate.setText("正在流式生成《" + targetName + "》...");
         if (!"润色纠错".equals(activeGenMode)) {
             editingDocId = null;
         }
@@ -1205,8 +1782,8 @@ public final class DocTabView {
                 api.baseUrl,
                 api.chatModel,
                 api.apiKey,
-                tpl.name,
-                tpl.content,
+                targetName,
+                targetFormat,
                 mode,
                 false,
                 combined.toString(),
@@ -1216,6 +1793,7 @@ public final class DocTabView {
                     @Override
                     public void onDelta(String chunk) {
                         coordinator.runOnUi(() -> {
+                            if (!isSameGenerationTarget(requestPatientId, requestDocType)) return;
                             syncingText = true;
                             etSourceBody.append(chunk);
                             syncingText = false;
@@ -1229,11 +1807,21 @@ public final class DocTabView {
                         coordinator.runOnUi(() -> {
                             aiBusy = false;
                             btnGenerate.setEnabled(true);
-                            setBodyText(fullText, true);
-                            reviewMode = true;
-                            updateEditorModeUi();
-                            refresh();
-                            coordinator.toast("文书生成完成，标黄项可单点确认");
+                            if (isSameGenerationTarget(requestPatientId, requestDocType)) {
+                                setBodyText(fullText, true);
+                                reviewMode = true;
+                                updateEditorModeUi();
+                                refresh();
+                                coordinator.toast("文书生成完成，标黄项可单点确认");
+                            } else {
+                                PatientStore.Patient targetPat = findPatientById(requestPatientId);
+                                if (targetPat != null) {
+                                    targetPat.setDraftForDocType(requestDocType, fullText);
+                                    coordinator.getStore().save();
+                                }
+                                refresh();
+                                coordinator.toast("原患者《" + requestDocType + "》已生成并保存至对应病程草稿");
+                            }
                         });
                     }
 
@@ -1249,6 +1837,21 @@ public final class DocTabView {
                 });
     }
 
+    private boolean isSameGenerationTarget(String reqPatientId, String reqDocType) {
+        PatientStore.Patient cur = coordinator.getActivePatient();
+        return cur != null
+                && reqPatientId != null && reqPatientId.equals(cur.id)
+                && reqDocType != null && reqDocType.equals(PatientRecord.normalizeDocType(activeDocType));
+    }
+
+    private PatientStore.Patient findPatientById(String patientId) {
+        if (patientId == null || patientId.isEmpty()) return null;
+        for (PatientStore.Patient candidate : coordinator.getStore().patients) {
+            if (candidate != null && patientId.equals(candidate.id)) return candidate;
+        }
+        return null;
+    }
+
     private void onSendButtonClicked() {
         if (coordinator.getBle().isBusyTyping() || countdownLabel != null) {
             coordinator.getBle().sendStopCommand();
@@ -1258,6 +1861,16 @@ public final class DocTabView {
             return;
         }
         String text = getCurrentBodyText();
+        if (text.trim().isEmpty()) {
+            PatientStore.Patient p = coordinator.getActivePatient();
+            if (p != null && p.docs != null && !p.docs.isEmpty()) {
+                coordinator.toast("当前草稿为空，请从「已确认病历」选择发送");
+                showArchivedDocsMenuDialog();
+            } else {
+                coordinator.toast("待发送内容为空");
+            }
+            return;
+        }
         coordinator.sendTextWithYellowGuard(text, false, () -> {
             setBodyText(YellowMarkEngine.confirmAll(text), true);
             coordinator.refreshAllTabs();
@@ -1339,10 +1952,12 @@ public final class DocTabView {
                                 d.updatedAtMs = System.currentTimeMillis();
                                 d.pendingYellowCount = YellowMarkEngine.countPending(txt);
                                 d.time = PatientStore.nowTimeLabel() + "(改)";
-                                p.draftText = "";
+                                p.clearDraftForDocType(activeDocType);
+                                if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
+                                    p.draftText = "";
+                                }
                                 coordinator.getStore().save();
-                                coordinator.refreshAllTabs();
-                                coordinator.toast("已覆盖更新原记录");
+                                finishArchiveCollapseIfConfirmed(d.pendingYellowCount, "已覆盖更新原记录");
                             })
                             .show();
                     return;
@@ -1353,17 +1968,37 @@ public final class DocTabView {
     }
 
     private void saveNewDoc(PatientStore.Patient p, String txt) {
-        PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
-        String typeName = tpl != null ? tpl.name : "病程记录";
+        String typeName = activeDocType != null && !activeDocType.isEmpty() ? activeDocType : "病程记录";
         long now = System.currentTimeMillis();
         PatientStore.DocRecord rec = new PatientStore.DocRecord(
                 null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), typeName, txt, now, now);
         p.docs.add(0, rec);
-        p.draftText = "";
+        p.clearDraftForDocType(activeDocType);
+        if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
+            p.draftText = "";
+        }
         editingDocId = rec.id;
         coordinator.getStore().save();
-        coordinator.refreshAllTabs();
-        coordinator.toast("已归档至 " + p.bed + " " + p.name);
+        finishArchiveCollapseIfConfirmed(rec.pendingYellowCount, "已归档至 " + p.bed + " " + p.name);
+    }
+
+    private void finishArchiveCollapseIfConfirmed(int pendingCount, String fallbackToast) {
+        if (pendingCount == 0) {
+            editingDocId = null;
+            editorForceExpanded = false;
+            syncingText = true;
+            etSourceBody.setText("");
+            syncingText = false;
+            coordinator.getSession().setDraftTextClean("");
+            renderYellowReview();
+            updateEditorCardVisibility();
+            updateByteCounter();
+            coordinator.refreshAllTabs();
+            coordinator.toast("已核对完成并收纳入「已确认病历」");
+        } else {
+            coordinator.refreshAllTabs();
+            coordinator.toast(fallbackToast);
+        }
     }
 
     private void pasteFromClipboard() {
@@ -1382,6 +2017,8 @@ public final class DocTabView {
     private void saveBodyToActivePatient(String text, boolean persistImmediately) {
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
+            migrateLegacyDraftIfNeeded(p, false);
+            String normType = PatientRecord.normalizeDocType(activeDocType);
             boolean updatedDoc = false;
             if (editingDocId != null) {
                 for (PatientStore.DocRecord d : p.docs) {
@@ -1389,14 +2026,24 @@ public final class DocTabView {
                         d.text = text;
                         d.updatedAtMs = System.currentTimeMillis();
                         d.pendingYellowCount = YellowMarkEngine.countPending(text);
-                        p.draftText = "";
+                        p.clearDraftForDocType(normType);
+                        if ("入院记录".equals(normType)) {
+                            p.draftText = "";
+                        }
                         updatedDoc = true;
                         break;
                     }
                 }
             }
             if (!updatedDoc) {
-                p.draftText = text;
+                if (text == null || text.trim().isEmpty()) {
+                    p.clearDraftForDocType(normType);
+                } else {
+                    p.setDraftForDocType(normType, text);
+                }
+                if ("入院记录".equals(normType)) {
+                    p.draftText = "";
+                }
             }
         }
         if (persistImmediately) {
@@ -1405,6 +2052,10 @@ public final class DocTabView {
     }
 
     private void showPatientSwitcherDialog() {
+        if (aiBusy) {
+            coordinator.toast("文书正在流式生成，请等待完成后再切换患者");
+            return;
+        }
         List<PatientStore.Patient> list = coordinator.getStore().patients;
         if (list.isEmpty()) return;
         String[] labels = new String[list.size()];
@@ -1483,6 +2134,21 @@ public final class DocTabView {
                         coordinator.toast("已办理出院，14 天后自动清理");
                     })
                     .show();
+        }
+    }
+
+    private static final class MaxHeightScrollView extends ScrollView {
+        private final int maxHeightPx;
+
+        MaxHeightScrollView(Context context, int maxHeightPx) {
+            super(context);
+            this.maxHeightPx = maxHeightPx;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int boundedSpec = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST);
+            super.onMeasure(widthMeasureSpec, boundedSpec);
         }
     }
 }

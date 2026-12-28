@@ -1,6 +1,6 @@
 English | [简体中文](./README.zh-CN.md)
 
-# MedPulse-HID (`v0.3`)
+# MedPulse-HID (`v0.4`)
 
 **MedPulse-HID** (**医脉智敲**) is a clinical documentation and air-gapped EMR input system combining a zero-dependency native Android app with an ESP32-S3 BLE-to-USB HID keyboard dongle. It enables **zero-install, zero-driver, zero-Bluetooth-on-host** medical record entry into physically isolated hospital intranet workstations (HIS/EMR).
 
@@ -23,17 +23,22 @@ flowchart LR
 1. **Capture on Phone**: Dictate clinical notes via local 16kHz PCM WAV recording or capture full-resolution lab sheets, imaging reports, and outside records with the camera.
 2. **Draft via Cloud AI**: The phone uses its own mobile network (5G/Wi-Fi) to call the configured LLM provider—defaulting to DeepSeek Official (`/v1/tools/asr`, `/v1/tools/ocr`, `/v1/chat/completions`) and supporting SiliconFlow, Zhipu AI (GLM), Alibaba Cloud DashScope (Qwen), and custom OpenAI-compatible endpoints.
 3. **Verify Before Input**: Uncertain or AI-inferred details are highlighted inline as `{{待核:...}}`. Clinicians review, edit, and confirm each item before transmission; a pre-typing guard blocks accidental output of unverified markers.
-4. **Type Over Hardware HID**: Approved plain text is streamed over BLE Nordic UART Service (NUS) to the ESP32-S3 dongle plugged into the intranet PC's USB port. The dongle enumerates strictly as a standard driver-free USB HID keyboard (no CDC/MSC/DFU at runtime), emitting Chinese and ASCII text via Windows `Alt+GBK` numpad sequences while displaying live status and progress on its 0.96" ST7735S LCD.
+4. **Type Over Hardware HID**: Approved plain text is streamed over BLE Nordic UART Service (NUS) to the ESP32-S3 dongle plugged into the intranet PC's USB port. The dongle enumerates strictly as a standard driver-free USB HID keyboard (no CDC/MSC/DFU at runtime), emitting Chinese and ASCII text with switchable **GBK / Unicode dual encoding** (`GBK` for hospital HIS / Windows 10 and `Unicode` decimal Alt input for Word / Windows 11) while displaying live status, progress, and the active `GBK` or `UNI` mode indicator on its 0.96" ST7735S LCD.
 
 ---
 
-## Key Features (`v0.3`)
+## Key Features (`v0.4`)
 
+- **v0.4 Highlights**:
+  - **GBK / Unicode Dual Encoding with LCD Mode Indicator**: Switch between `GBK` (hospital HIS / Windows 10) and `Unicode` decimal Alt input (Word / Windows 11) in Settings. The dongle persists the selected mode and shows `GBK` or `UNI` on its 0.96" LCD alongside live typing status and progress.
+  - **Automatic Speech Extraction & Fill for New Admissions (`AdmissionModal`, `PatientInfoExtractor`)**: In the new-admission flow, dictate the patient introduction to transcribe the speech and automatically extract patient basics—bed number, name, sex, age, admission number, and preliminary diagnosis—into the form for clinician review; a matching custom template can also be preselected.
+  - **Confirmed-Record Submenu & Per-Document-Type Draft Isolation (`DocTabView`, `PatientRecord`)**: Confirmed and archived records are organized in a dedicated confirmed-record submenu for viewing, loading, or sending. Drafts are isolated per document type through `docTypeDrafts` (with safe legacy draft migration), so editing one document type no longer overwrites another.
+  - **Pre-Typing Clinical-Safe Markdown Sanitizer (`TypingTextSanitizer`)**: Before BLE HID output, Markdown decoration such as headings, emphasis, inline code, code fences, horizontal rules, lists, and blockquotes is normalized to plain typing text while line-start clinical inequalities such as `>50ml`, `>38.5C`, `>38.5℃`, and `>140/90mmHg` retain their exact `>` operator. The same sanitizer rules are mirrored in `preview.html`.
 - **4-Tab Clinical Workflow**:
   - **Ward Dashboard (`HomeTabView`)**: Active inpatient overview, pending yellow-mark counters, quick patient switching, and discharge/recall management.
   - **Document Workbench & Typing (`DocTabView`)**: Voice dictation, camera/gallery OCR, multi-mode AI drafting, section-by-section or full-text BLE HID typing, 3-second countdown, and safe abort.
   - **Offline Clinical Library (`LibraryTabView`)**: Instant local lookup across drug monographs, disease knowledge base, sample documents, and custom templates.
-  - **Settings (`SettingsTabView`)**: BLE dongle pairing and LCD display name customization, AI provider presets and connection testing, theme accent selection, privacy toggle, and local JSON backup.
+  - **Settings (`SettingsTabView`)**: BLE dongle pairing and LCD display name customization, GBK / Unicode input encoding selection, AI provider presets and connection testing, theme accent selection, privacy toggle, and local JSON backup.
 - **One-Stop New Admission Onboarding (`AdmissionModal`)**: Create a new patient chart, capture initial admission details via dictation or photo OCR, and jump directly into drafting the admission record.
 - **16kHz WAV Recording & Role Diarization (`WavAudioRecorder`, `WavSplitter`, `RecorderModal`)**:
   - Records 16kHz / 16-bit / Mono PCM WAV locally to `cacheDir/audio/`.
@@ -87,13 +92,13 @@ medpulse-hid/
     │   │   └── kb/                            # disease_kb.json (23 depts, 1,113 diseases) & fanwen.json (30 sample docs)
     │   ├── res/                               # App icon, strings, styles
     │   ├── src/com/bletyper/app/              # MainActivity, PatientStore, OfflineDataRepo, AiMedicalClient
-    │   │   ├── ai/                            # AiProtocol, MedicalPromptBuilder, ASR/OCR/diarization models, SimpleJson
+    │   │   ├── ai/                            # AiProtocol, MedicalPromptBuilder, PatientInfoExtractor, ASR/OCR/diarization models, SimpleJson
     │   │   ├── ble/                           # BleSessionManager, WorkSessionState
     │   │   ├── media/                         # LocalPhotoProvider, PhotoCaptureHelper, WavAudioRecorder, WavSplitter
-    │   │   ├── model/                         # ApiProviderPreset, PatientRecord, ClinicalDoc, YellowMarkEngine, TextRedactor, ThemePalette
+    │   │   ├── model/                         # ApiProviderPreset, PatientRecord, ClinicalDoc, YellowMarkEngine, TypingTextSanitizer, TextRedactor, ThemePalette
     │   │   ├── store/                         # LocalBackupCodec, BackupPayload, DischargePurgePolicy, TemplateCatalogLogic, StoreJson
     │   │   └── ui/                            # 4 tab views, AdmissionModal, RecorderModal, BleHidController, AppCoordinator, UiTheme
-    │   └── tests/                             # AllTests, Wave1ATests, Wave1BTests, TestAssert (29 pure Java unit tests)
+    │   └── tests/                             # AllTests, Wave1ATests, Wave1BTests, Wave4Tests, TestAssert (47 pure Java unit tests)
     ├── firmware/                              # ESP32-S3 PlatformIO firmware (env: dongle_s3_ble)
     │   ├── platformio.ini                     # espressif32@6.12.0, esp32-s3-devkitc-1, 16MB dio, TinyUSB HID only
     │   ├── scripts/                           # Pre-build Unicode->GBK table generator (generate_gbk_table.py, gbk_web.py)
@@ -108,7 +113,7 @@ medpulse-hid/
 
 ### 1. Pre-built APK Download
 
-If you prefer not to set up a JDK or Android SDK to compile from source, download the latest pre-built, signed Android APK directly from **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases)** (for example, `BLE-Typer-S3.apk` / display name `MedPulse-HID-v0.3-Android.apk` under `v0.3`) and install it on any **Android 8.0+ (API 26+)** phone.
+If you prefer not to set up a JDK or Android SDK to compile from source, download the latest pre-built, signed Android APK directly from **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases/tag/v0.4)** (for example, `BLE-Typer-S3.apk` / display name `MedPulse-HID-v0.4-Android.apk` under `v0.4`) and install it on any **Android 8.0+ (API 26+)** phone.
 
 ### 2. Run Pure Java Unit Tests (No Android SDK Required)
 
@@ -118,7 +123,7 @@ Requires **JDK 11+** (`javac` and `java` on `PATH`). From the repository root:
 powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1
 ```
 
-This compiles the pure-Java `model`, `ai`, `store`, `WavSplitter`, and `WorkSessionState` modules with `javac --release 11` and runs all **29 unit tests** via `com.bletyper.app.tests.AllTests`.
+This compiles the pure-Java `model`, `ai`, `store`, `WavSplitter`, and `WorkSessionState` modules with `javac --release 11` and runs all **47 unit tests** via `com.bletyper.app.tests.AllTests`.
 
 ### 3. Build the Android APK (Zero Gradle)
 
@@ -159,7 +164,7 @@ pio run --target upload --upload-port COM4
 3. Plug the dongle back into the computer's USB port and release **`BOOT`** after 2–3 seconds.
 4. Confirm the USB Serial download port (e.g., `COM4`) appears, then run `pio run --target upload`.
 
-**Host PC Note**: Ensure **Num Lock** is enabled on the target Windows computer for `Alt+GBK` numpad input. The dongle monitors USB HID keyboard LEDs and warns on its LCD and over BLE if Num Lock is off.
+**Host PC Note**: Ensure **Num Lock** is enabled on the target Windows computer for `Alt` numpad input in both `GBK` and Unicode modes. The dongle monitors USB HID keyboard LEDs and warns on its LCD and over BLE if Num Lock is off.
 
 ### 5. Desktop 1:1 UI Preview
 

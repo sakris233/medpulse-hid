@@ -26,12 +26,16 @@ constexpr size_t kMaxBufferBytes = 32 * 1024;
 constexpr size_t kMaxNameLen = 12;
 
 // BLE Framing Opcodes
-constexpr uint8_t kCmdBegin = 0x01;    // [0x01] or [0x01, speedLevel(1..3)]
+constexpr uint8_t kCmdBegin = 0x01;    // [0x01], [0x01, speed(1..3)], or [0x01, speed(1..3), mode(1..2)]
 constexpr uint8_t kCmdChunk = 0x02;    // [0x02, utf8_bytes...]
 constexpr uint8_t kCmdCommit = 0x03;   // [0x03] start typing buffered text
 constexpr uint8_t kCmdStop = 0x04;     // [0x04] abort current typing run
 constexpr uint8_t kCmdStatus = 0x05;   // [0x05] request status JSON notify
 constexpr uint8_t kCmdSetName = 0x06;  // [0x06, ascii_name...] set & save LCD name
+constexpr uint8_t kCmdSetMode = 0x07;  // [0x07, mode(1=GBK, 2=Unicode)] set & save encoding mode
+
+constexpr uint8_t kModeGbk = static_cast<uint8_t>(karute_alt::Mode::GBK);
+constexpr uint8_t kModeUnicode = static_cast<uint8_t>(karute_alt::Mode::UNICODE_DECIMAL);
 
 struct SpeedProfile {
   uint16_t keyDownMs;
@@ -63,13 +67,18 @@ bool gStartRequested = false;
 bool gAbortRequested = false;
 bool gStatusRequested = false;
 bool gNameUpdated = false;
+bool gModeUpdated = false;
 bool gReceiving = false;
 uint8_t gSpeedIndex = 1;
+uint8_t gAltMode = kModeGbk;
+uint8_t gJobAltMode = kModeGbk;
+uint8_t gPendingMode = kModeGbk;
 String gRxBuffer;
 char gPendingName[kMaxNameLen + 1] = "";
 
-// Persistent LCD display name
+// Persistent LCD display name & NVS-synced encoding mode
 char gDisplayName[kMaxNameLen + 1] = "DEEPSEEK";
+uint8_t gSavedAltMode = kModeGbk;
 
 // USB LED state (NumLock detection)
 volatile bool gHostLedsKnown = false;
@@ -120,6 +129,43 @@ void saveDisplayName(const char *name) {
   }
 }
 
+bool isValidAltMode(uint8_t mode) {
+  return mode == kModeGbk || mode == kModeUnicode;
+}
+
+karute_alt::Mode toAltMode(uint8_t mode) {
+  return mode == kModeUnicode ? karute_alt::Mode::UNICODE_DECIMAL
+                              : karute_alt::Mode::GBK;
+}
+
+void loadAltMode() {
+  uint8_t saved = kModeGbk;
+  if (prefs.begin(kPrefsNamespace, true)) {
+    saved = prefs.getUChar("mode", kModeGbk);
+    prefs.end();
+  }
+  if (!isValidAltMode(saved)) saved = kModeGbk;
+  gSavedAltMode = saved;
+  portENTER_CRITICAL(&gMux);
+  gAltMode = saved;
+  gJobAltMode = saved;
+  portEXIT_CRITICAL(&gMux);
+}
+
+void saveAltMode(uint8_t mode) {
+  if (!isValidAltMode(mode)) return;
+  portENTER_CRITICAL(&gMux);
+  gAltMode = mode;
+  portEXIT_CRITICAL(&gMux);
+  if (mode != gSavedAltMode) {
+    if (prefs.begin(kPrefsNamespace, false)) {
+      prefs.putUChar("mode", mode);
+      prefs.end();
+      gSavedAltMode = mode;
+    }
+  }
+}
+
 void sendBleNotify(const char *json) {
   if (!txChar) return;
   bool connected = false;
@@ -134,21 +180,27 @@ void sendBleNotify(const char *json) {
 }
 
 void notifyStatus(const char *stateName, const char *errMsg = nullptr) {
-  char buf[200];
+  char buf[220];
   const int usbOk = altTransport.ready() ? 1 : 0;
   const int numOk = (!gHostLedsKnown || (gHostLeds & LED_NUMLOCK)) ? 1 : 0;
+  uint8_t modeVal = kModeGbk;
+  portENTER_CRITICAL(&gMux);
+  modeVal = gAltMode;
+  portEXIT_CRITICAL(&gMux);
   if (errMsg && errMsg[0]) {
     snprintf(buf, sizeof(buf),
-             "{\"s\":\"%s\",\"usb\":%d,\"num\":%d,\"done\":%u,\"total\":%u,\"name\":\"%s\",\"msg\":\"%s\"}",
+             "{\"s\":\"%s\",\"usb\":%d,\"num\":%d,\"done\":%u,\"total\":%u,\"mode\":%u,\"name\":\"%s\",\"msg\":\"%s\"}",
              stateName, usbOk, numOk,
              static_cast<unsigned>(gDoneChars),
-             static_cast<unsigned>(gTotalChars), gDisplayName, errMsg);
+             static_cast<unsigned>(gTotalChars),
+             static_cast<unsigned>(modeVal), gDisplayName, errMsg);
   } else {
     snprintf(buf, sizeof(buf),
-             "{\"s\":\"%s\",\"usb\":%d,\"num\":%d,\"done\":%u,\"total\":%u,\"name\":\"%s\"}",
+             "{\"s\":\"%s\",\"usb\":%d,\"num\":%d,\"done\":%u,\"total\":%u,\"mode\":%u,\"name\":\"%s\"}",
              stateName, usbOk, numOk,
              static_cast<unsigned>(gDoneChars),
-             static_cast<unsigned>(gTotalChars), gDisplayName);
+             static_cast<unsigned>(gTotalChars),
+             static_cast<unsigned>(modeVal), gDisplayName);
   }
   sendBleNotify(buf);
 }
@@ -161,10 +213,12 @@ void refreshLcd(bool force = false) {
   bool bleConn = false;
   bool receiving = false;
   size_t rxLen = 0;
+  uint8_t altMode = kModeGbk;
   portENTER_CRITICAL(&gMux);
   bleConn = gBleConnected;
   receiving = gReceiving;
   rxLen = gRxBuffer.length();
+  altMode = gAltMode;
   portEXIT_CRITICAL(&gMux);
 
   gLcd.bleConnected = bleConn;
@@ -174,6 +228,7 @@ void refreshLcd(bool force = false) {
   gLcd.doneChars = gDoneChars;
   gLcd.totalChars = gTotalChars;
   gLcd.animFrame = gAnimFrame;
+  gLcd.altMode = altMode;
   strncpy(gLcd.customName, gDisplayName, sizeof(gLcd.customName) - 1);
   gLcd.customName[sizeof(gLcd.customName) - 1] = '\0';
   if (receiving && !gIsTyping) {
@@ -216,12 +271,17 @@ bool sendAltReport(uint8_t modifier, uint8_t usage) {
   return ok;
 }
 
-bool typeCodePoint(uint32_t cp, const SpeedProfile &sp) {
+bool typeCodePoint(uint32_t cp, karute_alt::Mode mode, const SpeedProfile &sp) {
   uint16_t value = 0;
-  if (!karute_alt::outputCode(karute_alt::Mode::GBK, cp, value)) {
-    const uint32_t altCp = mapGbkEquivalent(cp);
-    if (altCp == cp ||
-        !karute_alt::outputCode(karute_alt::Mode::GBK, altCp, value)) {
+  if (!karute_alt::outputCode(mode, cp, value)) {
+    if (mode == karute_alt::Mode::GBK) {
+      const uint32_t altCp = mapGbkEquivalent(cp);
+      if (altCp == cp ||
+          !karute_alt::outputCode(karute_alt::Mode::GBK, altCp, value)) {
+        return true;
+      }
+    } else {
+      // Non-BMP (> 0xFFFF) or unsupported scalar in UNICODE_DECIMAL: skip safely.
       return true;
     }
   }
@@ -263,9 +323,20 @@ class RxCallbacks : public BLECharacteristicCallbacks {
       gRxBuffer = "";
       gReceiving = true;
       gStartRequested = false;
+      gJobAltMode = gAltMode;
       if (val.size() >= 2) {
         const uint8_t lvl = static_cast<uint8_t>(val[1]);
         if (lvl >= 1 && lvl <= 3) gSpeedIndex = lvl - 1;
+      }
+      if (val.size() >= 3) {
+        const uint8_t m = static_cast<uint8_t>(val[2]);
+        if (isValidAltMode(m)) {
+          gJobAltMode = m;
+          if (m != gAltMode) {
+            gPendingMode = m;
+            gModeUpdated = true;
+          }
+        }
       }
     } else if (first == kCmdChunk) {
       if (val.size() > 1 &&
@@ -288,11 +359,21 @@ class RxCallbacks : public BLECharacteristicCallbacks {
       memcpy(gPendingName, val.data() + 1, n);
       gPendingName[n] = '\0';
       gNameUpdated = true;
+    } else if (first == kCmdSetMode) {
+      if (val.size() >= 2) {
+        const uint8_t m = static_cast<uint8_t>(val[1]);
+        if (isValidAltMode(m)) {
+          gPendingMode = m;
+          gModeUpdated = true;
+          if (!gReceiving) gJobAltMode = m;
+        }
+      }
     } else if (first >= 0x20 || first == '\n' || first == '\r' || first == '\t') {
       gRxBuffer = "";
       if (val.size() <= kMaxBufferBytes) {
         gRxBuffer.concat(val.data(), val.size());
       }
+      gJobAltMode = gAltMode;
       gReceiving = false;
       gAbortRequested = false;
       gStartRequested = true;
@@ -303,13 +384,17 @@ class RxCallbacks : public BLECharacteristicCallbacks {
 
 void runTypingJob() {
   uint8_t speedIdx = 1;
+  uint8_t jobModeVal = kModeGbk;
   portENTER_CRITICAL(&gMux);
   gPrintText = gRxBuffer;
   gRxBuffer = "";
   gStartRequested = false;
   gAbortRequested = false;
   speedIdx = gSpeedIndex;
+  jobModeVal = gJobAltMode;
   portEXIT_CRITICAL(&gMux);
+
+  const karute_alt::Mode altMode = toAltMode(jobModeVal);
 
   if (gPrintText.isEmpty()) {
     gLcd.mode = LcdMode::IDLE;
@@ -366,7 +451,7 @@ void runTypingJob() {
       continue;
     }
 
-    if (!typeCodePoint(cp, sp)) {
+    if (!typeCodePoint(cp, altMode, sp)) {
       usbFailed = true;
       break;
     }
@@ -435,6 +520,7 @@ void initBle() {
 
 void setup() {
   loadDisplayName();
+  loadAltMode();
   lcdInit();
   gLcd.mode = LcdMode::IDLE;
   refreshLcd(true);
@@ -466,6 +552,8 @@ void loop() {
   bool shouldStart = false;
   bool statusReq = false;
   bool nameChanged = false;
+  bool modeChanged = false;
+  uint8_t newMode = kModeGbk;
   char newName[kMaxNameLen + 1] = "";
 
   portENTER_CRITICAL(&gMux);
@@ -484,6 +572,11 @@ void loop() {
     gNameUpdated = false;
     nameChanged = true;
   }
+  if (gModeUpdated) {
+    newMode = gPendingMode;
+    gModeUpdated = false;
+    modeChanged = true;
+  }
   portEXIT_CRITICAL(&gMux);
 
   if (restartAdv) {
@@ -498,7 +591,13 @@ void loop() {
   if (nameChanged) {
     saveDisplayName(newName);
     refreshLcd(true);
-    notifyStatus("ready");
+    notifyStatus(gIsTyping ? "typing" : "ready");
+  }
+
+  if (modeChanged) {
+    saveAltMode(newMode);
+    refreshLcd(true);
+    notifyStatus(gIsTyping ? "typing" : "ready");
   }
 
   if (statusReq) {

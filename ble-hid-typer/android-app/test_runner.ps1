@@ -17,7 +17,8 @@ $pureJavaDirs = @(
 # Individual pure Java files inside mixed packages (strictly zero android.* imports)
 $pureJavaFiles = @(
     "$appDir\src\com\bletyper\app\media\WavSplitter.java",
-    "$appDir\src\com\bletyper\app\ble\WorkSessionState.java"
+    "$appDir\src\com\bletyper\app\ble\WorkSessionState.java",
+    "$appDir\src\com\bletyper\app\AiMedicalClient.java"
 )
 
 if (Test-Path $outDir) {
@@ -58,7 +59,7 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "[2/2] Running pure Java unit tests (Wave 0 + Wave 1A + Wave 1B via AllTests)..."
+Write-Host "[2/2] Running pure Java unit tests (Wave 0 + Wave 1A + Wave 1B + Wave 4 via AllTests)..."
 & java "-Dfile.encoding=UTF-8" -cp $outDir com.bletyper.app.tests.AllTests
 $testExitCode = $LASTEXITCODE
 $sw.Stop()

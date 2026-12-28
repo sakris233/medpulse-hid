@@ -18,8 +18,11 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -76,10 +79,45 @@ public class PatientStore {
         public long createdAtMs;
         public long dischargedAtMs;
         public String draftText = "";
+        /** Per-document-type drafts; legacy {@link #draftText} remains independent. */
+        public Map<String, String> docTypeDrafts = new LinkedHashMap<>();
         public List<DocRecord> docs = new ArrayList<>();
 
         public Patient() {
             this.createdAtMs = System.currentTimeMillis();
+        }
+
+        /** Returns the isolated draft for a normalized document type, or an empty string. */
+        public String getDraftForDocType(String docType) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (key.isEmpty()) {
+                return "";
+            }
+            if (this.docTypeDrafts == null) {
+                this.docTypeDrafts = new LinkedHashMap<>();
+            }
+            String value = this.docTypeDrafts.get(key);
+            return value != null ? value : "";
+        }
+
+        /** Stores a draft only under the normalized document type; blank types are ignored. */
+        public void setDraftForDocType(String docType, String draft) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (key.isEmpty()) {
+                return;
+            }
+            if (this.docTypeDrafts == null) {
+                this.docTypeDrafts = new LinkedHashMap<>();
+            }
+            this.docTypeDrafts.put(key, draft != null ? draft : "");
+        }
+
+        /** Removes only the draft for {@code docType}; every other document type is preserved. */
+        public void clearDraftForDocType(String docType) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (!key.isEmpty() && this.docTypeDrafts != null) {
+                this.docTypeDrafts.remove(key);
+            }
         }
 
         public String displayLabel() {
@@ -215,6 +253,7 @@ public class PatientStore {
             deletedIds.add(patient.id);
             if (patient.docs != null) patient.docs.clear();
             patient.draftText = "";
+            if (patient.docTypeDrafts != null) patient.docTypeDrafts.clear();
             patients.remove(i);
         }
         Collections.reverse(deletedIds);
@@ -312,6 +351,14 @@ public class PatientStore {
                     p.createdAtMs = o.optLong("createdAtMs", 0L);
                     p.dischargedAtMs = o.optLong("dischargedAtMs", 0L);
                     p.draftText = o.optString("draftText", "");
+                    JSONObject drafts = o.optJSONObject("docTypeDrafts");
+                    if (drafts != null) {
+                        Iterator<String> keys = drafts.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            p.docTypeDrafts.put(key, drafts.optString(key, ""));
+                        }
+                    }
                     JSONArray da = o.optJSONArray("docs");
                     if (da != null) {
                         for (int j = 0; j < da.length(); j++) {
@@ -435,6 +482,15 @@ public class PatientStore {
             object.put("createdAtMs", Math.max(0L, p.createdAtMs));
             object.put("dischargedAtMs", Math.max(0L, p.dischargedAtMs));
             object.put("draftText", safe(p.draftText));
+            JSONObject docTypeDrafts = new JSONObject();
+            if (p.docTypeDrafts != null) {
+                for (Map.Entry<String, String> entry : p.docTypeDrafts.entrySet()) {
+                    if (entry.getKey() != null && !entry.getKey().isEmpty()) {
+                        docTypeDrafts.put(entry.getKey(), safe(entry.getValue()));
+                    }
+                }
+            }
+            object.put("docTypeDrafts", docTypeDrafts);
             JSONArray docs = new JSONArray();
             if (p.docs != null) {
                 for (DocRecord d : p.docs) {
@@ -720,6 +776,7 @@ public class PatientStore {
         record.createdAtMs = Math.max(0L, patient.createdAtMs);
         record.dischargedAtMs = patient.discharged ? Math.max(0L, patient.dischargedAtMs) : 0L;
         record.draftText = safe(patient.draftText);
+        record.docTypeDrafts = copyDocTypeDrafts(patient.docTypeDrafts);
         record.records = new ArrayList<>();
         if (patient.docs != null) {
             for (DocRecord legacy : patient.docs) {
@@ -752,6 +809,7 @@ public class PatientStore {
         patient.dischargedAtMs = patient.discharged ? record.dischargedAtMs : 0L;
         patient.createdAtMs = Math.max(0L, record.createdAtMs);
         patient.draftText = safe(record.draftText);
+        patient.docTypeDrafts = copyDocTypeDrafts(record.docTypeDrafts);
         patient.docs = new ArrayList<>();
         if (record.records != null) {
             for (ClinicalDoc doc : record.records) {
@@ -773,5 +831,17 @@ public class PatientStore {
 
     private static String safe(String value) {
         return value != null ? value : "";
+    }
+
+    private static Map<String, String> copyDocTypeDrafts(Map<String, String> source) {
+        Map<String, String> copy = new LinkedHashMap<>();
+        if (source != null) {
+            for (Map.Entry<String, String> entry : source.entrySet()) {
+                if (entry.getKey() != null && !entry.getKey().isEmpty()) {
+                    copy.put(entry.getKey(), safe(entry.getValue()));
+                }
+            }
+        }
+        return copy;
     }
 }

@@ -6,6 +6,8 @@ import com.bletyper.app.ai.ConnectionTestResult;
 import com.bletyper.app.ai.DiarizedSegment;
 import com.bletyper.app.ai.MedicalPromptBuilder;
 import com.bletyper.app.ai.OcrResult;
+import com.bletyper.app.ai.PatientInfoExtractor;
+import com.bletyper.app.ai.PatientInfoExtractor.ExtractedPatientInfo;
 import com.bletyper.app.media.WavSplitter;
 import com.bletyper.app.model.ApiProviderPreset;
 import com.bletyper.app.model.TextRedactor;
@@ -71,6 +73,16 @@ public class AiMedicalClient {
 
     public interface ConnectionTestCallback {
         void onResult(ConnectionTestResult result);
+    }
+
+    /**
+     * Callback for admission-modal patient extraction. A usable regex fallback is delivered to
+     * {@link #onSuccess(ExtractedPatientInfo)} with {@code usedFallbackRegex=true}; {@link #onError}
+     * is used when no usable local information can be returned.
+     */
+    public interface PatientInfoCallback {
+        void onSuccess(ExtractedPatientInfo result);
+        void onError(String message);
     }
 
     public static boolean isMaskPhoneAndIdEnabled() {
@@ -360,6 +372,133 @@ public class AiMedicalClient {
         }
         String content = AiProtocol.parseChatCompletionContent(resp.body);
         return AiProtocol.parseDiarizationResponse(content, rawTranscript);
+    }
+
+    // ==================== Speech Transcript Patient Extraction ====================
+
+    /**
+     * Extracts patient information with an OpenAI-compatible chat model and merges any missing
+     * fields from a conservative local regex fallback. The {@code maskPhoneAndIdDefault} switch is
+     * applied to the transcript before it leaves the device. Transport, configuration, HTTP, and
+     * malformed-response failures return the local fallback instead of failing the caller.
+     */
+    public static ExtractedPatientInfo extractPatientInfoSync(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String transcript) throws IOException {
+        return extractPatientInfoAttempt(
+                preset, overrideBaseUrl, overrideChatModel, apiKey, transcript).result;
+    }
+
+    /** Asynchronous counterpart to {@link #extractPatientInfoSync}; work runs on a worker thread. */
+    public static void extractPatientInfo(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String transcript,
+            PatientInfoCallback cb) {
+        new Thread(() -> {
+            PatientInfoAttempt attempt = extractPatientInfoAttempt(
+                    preset, overrideBaseUrl, overrideChatModel, apiKey, transcript);
+            if (cb == null) {
+                return;
+            }
+            if (attempt.errorMessage != null && !attempt.result.hasAnyData()) {
+                cb.onError(attempt.errorMessage);
+            } else {
+                cb.onSuccess(attempt.result);
+            }
+        }, "AiPatientInfo").start();
+    }
+
+    /** Legacy base-URL/model overload for callers that already hold flattened API settings. */
+    public static ExtractedPatientInfo extractPatientInfoSync(
+            String baseUrl,
+            String model,
+            String apiKey,
+            String transcript) throws IOException {
+        return extractPatientInfoSync(AiProtocol.inferPresetByBaseUrl(baseUrl),
+                baseUrl, model, apiKey, transcript);
+    }
+
+    /** Legacy base-URL/model async overload. */
+    public static void extractPatientInfo(
+            String baseUrl,
+            String model,
+            String apiKey,
+            String transcript,
+            PatientInfoCallback cb) {
+        ApiProviderPreset preset = AiProtocol.inferPresetByBaseUrl(baseUrl);
+        extractPatientInfo(preset, baseUrl, model, apiKey, transcript, cb);
+    }
+
+    private static PatientInfoAttempt extractPatientInfoAttempt(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String transcript) {
+        String rawTranscript = transcript != null ? transcript : "";
+        ExtractedPatientInfo fallback = PatientInfoExtractor.extractByRegexFallback(rawTranscript);
+        if (rawTranscript.trim().isEmpty()) {
+            return new PatientInfoAttempt(fallback, "转写文本为空，无法提取患者信息");
+        }
+
+        String modelContent = "";
+        try {
+            ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+            String trimmedKey = requireApiKey(apiKey);
+            String url = AiProtocol.resolveChatUrl(p, overrideBaseUrl);
+            if (url == null || url.trim().isEmpty() || !url.startsWith("http")) {
+                throw new IOException("请先在「设置」中填写 API Base URL");
+            }
+            String model = (overrideChatModel != null && !overrideChatModel.trim().isEmpty())
+                    ? overrideChatModel.trim()
+                    : p.chatModel;
+            if (model == null || model.trim().isEmpty()) {
+                throw new IOException("请先在「设置」中填写患者信息提取模型名");
+            }
+
+            String safeTranscript = TextRedactor.redact(rawTranscript, maskPhoneAndIdDefault);
+            String systemPrompt = PatientInfoExtractor.buildExtractionSystemPrompt();
+            String userPrompt = PatientInfoExtractor.buildExtractionUserPrompt(safeTranscript);
+            String bodyJson = AiProtocol.buildChatRequestBody(
+                    model, systemPrompt, userPrompt, false, 0.0, null);
+            AiProtocol.HttpRequestSpec request = new AiProtocol.HttpRequestSpec(
+                    "POST", url, "application/json; charset=utf-8",
+                    bodyJson.getBytes(StandardCharsets.UTF_8));
+            HttpResponse response = executeHttp(request, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+            if (response.code < 200 || response.code >= 300) {
+                throw new IOException(AiProtocol.formatHttpError(response.code, response.body));
+            }
+
+            modelContent = AiProtocol.parseChatCompletionContent(response.body);
+            ExtractedPatientInfo llmResult = PatientInfoExtractor.parseExtractionResponse(modelContent);
+            return new PatientInfoAttempt(
+                    PatientInfoExtractor.mergeWithFallback(llmResult, fallback), null);
+        } catch (IOException | RuntimeException e) {
+            String message = e instanceof IOException
+                    ? (e.getMessage() != null ? e.getMessage() : "患者信息提取失败")
+                    : AiProtocol.formatNetworkError(e);
+            ExtractedPatientInfo safeFallback = new ExtractedPatientInfo(
+                    fallback.bedNo, fallback.name, fallback.gender, fallback.age,
+                    fallback.admNo, fallback.phone, fallback.diagnosis,
+                    fallback.suggestedTemplateKeyword, true, modelContent);
+            return new PatientInfoAttempt(safeFallback, message);
+        }
+    }
+
+    private static final class PatientInfoAttempt {
+        final ExtractedPatientInfo result;
+        final String errorMessage;
+
+        PatientInfoAttempt(ExtractedPatientInfo result, String errorMessage) {
+            this.result = result;
+            this.errorMessage = errorMessage;
+        }
     }
 
     // ==================== Medical Record Streaming Generation ====================

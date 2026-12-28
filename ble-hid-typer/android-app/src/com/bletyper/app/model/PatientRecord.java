@@ -1,7 +1,9 @@
 package com.bletyper.app.model;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Inpatient/discharged patient record contract.
@@ -26,6 +28,11 @@ public class PatientRecord {
     public long dischargedAtMs;
     public List<ClinicalDoc> records;
     public String draftText;
+    /**
+     * Drafts keyed by normalized document type. This is deliberately independent from the
+     * legacy {@link #draftText} field so older callers keep their original single-draft behavior.
+     */
+    public Map<String, String> docTypeDrafts;
 
     public PatientRecord() {
         this.id = "";
@@ -42,6 +49,76 @@ public class PatientRecord {
         this.dischargedAtMs = 0L;
         this.records = new ArrayList<>();
         this.draftText = "";
+        this.docTypeDrafts = new LinkedHashMap<>();
+    }
+
+    /** Returns the isolated draft for {@code docType}, or an empty string for a missing/blank key. */
+    public String getDraftForDocType(String docType) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty()) {
+            return "";
+        }
+        if (this.docTypeDrafts == null) {
+            this.docTypeDrafts = new LinkedHashMap<>();
+        }
+        String value = this.docTypeDrafts.get(key);
+        return value != null ? value : "";
+    }
+
+    /** Stores a draft only under {@code docType}; blank document types are ignored. */
+    public void setDraftForDocType(String docType, String draft) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty()) {
+            return;
+        }
+        if (this.docTypeDrafts == null) {
+            this.docTypeDrafts = new LinkedHashMap<>();
+        }
+        this.docTypeDrafts.put(key, draft != null ? draft : "");
+    }
+
+    /** Removes only the draft associated with {@code docType}; other drafts stay untouched. */
+    public void clearDraftForDocType(String docType) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty()) {
+            return;
+        }
+        if (this.docTypeDrafts != null) {
+            this.docTypeDrafts.remove(key);
+        }
+    }
+
+    /**
+     * Normalizes a document type for draft-map lookup without inventing or aliasing a type.
+     * Leading/trailing and embedded Unicode whitespace is removed.
+     */
+    public static String normalizeDocType(String docType) {
+        if (docType == null) {
+            return "";
+        }
+        StringBuilder normalized = new StringBuilder(docType.length());
+        boolean pendingSpace = false;
+        for (int i = 0; i < docType.length(); i++) {
+            char c = docType.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                if (normalized.length() > 0) {
+                    pendingSpace = true;
+                }
+                continue;
+            }
+            if (pendingSpace && needsWordBoundary(normalized.charAt(normalized.length() - 1), c)) {
+                normalized.append(' ');
+            }
+            pendingSpace = false;
+            normalized.append(c);
+        }
+        return normalized.toString();
+    }
+
+    private static boolean needsWordBoundary(char previous, char current) {
+        boolean previousWord = Character.isLetterOrDigit(previous);
+        boolean currentWord = Character.isLetterOrDigit(current);
+        return previousWord && currentWord && (previous < 128 || current < 128);
     }
 
     public boolean isDischarged() {
@@ -54,15 +131,23 @@ public class PatientRecord {
         }
         int total = 0;
         for (ClinicalDoc doc : this.records) {
-            if (doc != null && doc.pendingYellowCount > 0) {
-                total += doc.pendingYellowCount;
+            if (doc != null) {
+                total += YellowMarkEngine.countPending(doc.content);
             }
         }
         return total;
     }
 
     public int countDraftPendingYellow() {
-        return YellowMarkEngine.countPending(this.draftText);
+        int total = YellowMarkEngine.countPending(this.draftText);
+        if (this.docTypeDrafts != null && !this.docTypeDrafts.isEmpty()) {
+            for (String draft : this.docTypeDrafts.values()) {
+                if (draft != null && !draft.isEmpty()) {
+                    total += YellowMarkEngine.countPending(draft);
+                }
+            }
+        }
+        return total;
     }
 
     public int totalPendingYellowCount() {

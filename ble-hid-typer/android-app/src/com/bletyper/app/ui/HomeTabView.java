@@ -504,6 +504,11 @@ public final class HomeTabView {
 
     private int computePendingMarks(PatientRecord record) {
         int total = YellowMarkEngine.countPending(record.draftText);
+        if (record.docTypeDrafts != null) {
+            for (String draft : record.docTypeDrafts.values()) {
+                total += YellowMarkEngine.countPending(draft);
+            }
+        }
         if (record.records != null) {
             for (int i = 0; i < record.records.size(); i++) {
                 total += YellowMarkEngine.countPending(record.records.get(i).content);

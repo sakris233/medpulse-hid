@@ -1,6 +1,6 @@
 [English](./README.md) | 简体中文
 
-# MedPulse-HID / 医脉智敲 (`v0.3`)
+# MedPulse-HID / 医脉智敲 (`v0.4`)
 
 **MedPulse-HID（医脉智敲）** 是一套面向物理隔离外网的医院内网电脑设计的临床病历辅助生成与录入系统，由零依赖原生 Android App 与 ESP32-S3 蓝牙转 USB HID 硬件棒组成，在医院工作站上实现 **零安装、零驱动、零蓝牙依赖** 的 HIS/EMR 病历敲入。
 
@@ -23,17 +23,22 @@ flowchart LR
 1. **手机端采集**：通过本机 16kHz PCM WAV 录音进行查房/问诊口述，或拍摄高清原图检验单、检查报告与外院病历。
 2. **云端大模型草拟**：手机通过自身 5G/Wi-Fi 调用用户配置的云端接口——默认首位为 DeepSeek 官方（`/v1/tools/asr`、`/v1/tools/ocr`、`/v1/chat/completions`），同时内置硅基流动、智谱 AI（GLM）、阿里云百炼（Qwen）与自定义 OpenAI 兼容端点。
 3. **标黄待核与发前拦截**：模型推断或信息存疑的字段以 `{{待核:...}}` 标黄提示；发送打字前由校验引擎拦截未核对项，经医师确认后再剥离标记输出纯文本。
-4. **硬件 USB HID 录入**：确认后的病历经 BLE Nordic UART Service（NUS）发往插在内网电脑 USB 口的 ESP32-S3 硬件棒。硬件棒运行时仅枚举为免驱标准 USB HID 键盘（关闭 CDC/MSC/DFU），通过 Windows `Alt+GBK` 小键盘序列逐字录入中文与 ASCII 文本，并在 0.96 寸 ST7735S 屏幕上实时显示连接状态与打字进度。
+4. **硬件 USB HID 录入**：确认后的病历经 BLE Nordic UART Service（NUS）发往插在内网电脑 USB 口的 ESP32-S3 硬件棒。硬件棒运行时仅枚举为免驱标准 USB HID 键盘（关闭 CDC/MSC/DFU），支持 **GBK / Unicode 双编码**切换（`GBK` 面向医院 HIS / Windows 10，`Unicode` 十进制 Alt 输入面向 Word / Windows 11），逐字录入中文与 ASCII 文本，并在 0.96 寸 ST7735S 屏幕上实时显示连接状态、打字进度及当前 `GBK` 或 `UNI` 模式指示。
 
 ---
 
-## 核心特性（`v0.3`）
+## 核心特性（`v0.4`）
 
+- **v0.4 重点升级**：
+  - **GBK / Unicode 双编码与 LCD 模式指示**：可在设置中切换 `GBK`（医院 HIS / Windows 10）与 `Unicode` 十进制 Alt 输入（Word / Windows 11）。硬件棒会持久保存所选模式，并在 0.96 寸 LCD 上显示当前 `GBK` 或 `UNI` 模式指示以及实时打字状态与进度。
+  - **新入院语音自动提取填表（`AdmissionModal`、`PatientInfoExtractor`）**：在新入院流程中口述患者情况，即可将语音转写并自动提取床号、姓名、性别、年龄、住院号与初步诊断等患者基本信息填入表单，供医师核对修改；匹配到自定义模板关键词时还会自动预选对应模板。
+  - **已确认病历二级菜单与按文书类型草稿隔离（`DocTabView`、`PatientRecord`）**：已确认及归档病历收纳至专属「已确认病历」二级菜单，方便查看、载入或发送；草稿通过 `docTypeDrafts` 按文书类型分别保存（并兼容旧版单草稿迁移），编辑某一文书类型不再覆盖其他类型的草稿。
+  - **打字前临床安全 Markdown 清洗（`TypingTextSanitizer`）**：在 BLE HID 输出前，将标题、强调、行内代码、代码围栏、分隔线、列表与引用等 Markdown 装饰规范化为纯文本，同时完整保留行首临床不等式的 `>` 符号（如 `>50ml`、`>38.5C`、`>38.5℃`、`>140/90mmHg`）；`preview.html` 同步镜像同一套清洗规则。
 - **4 Tab 临床工作流**：
   - **管床首页（`HomeTabView`）**：在院患者总览、待核黄标统计、快速切换管床患者及出院/召回管理。
   - **文书生成与打字（`DocTabView`）**：语音口述、拍照/相册 OCR、多模式 AI 草拟病历、整篇或按段落 BLE HID 敲入、3 秒倒计时与紧急安全中止。
   - **资料库（`LibraryTabView`）**：离线药品说明书检索、西医/中医病种知识库、规范病历范文与自定义模板管理。
-  - **设置（`SettingsTabView`）**：BLE 硬件棒配对与屏幕自定义昵称、AI 厂商预设与连通性测试、主题强调色切换、隐私脱敏开关与本地 JSON 备份。
+  - **设置（`SettingsTabView`）**：BLE 硬件棒配对与屏幕自定义昵称、GBK / Unicode 输入编码模式切换、AI 厂商预设与连通性测试、主题强调色切换、隐私脱敏开关与本地 JSON 备份。
 - **新入院一站式建档（`AdmissionModal`）**：新建管床患者时同步采集入院口述或拍照识别资料，一键衔接入院记录生成。
 - **16kHz 本地 WAV 录音与医患角色区分（`WavAudioRecorder`、`WavSplitter`、`RecorderModal`）**：
   - 直接通过原生 `AudioRecord` 录制 16kHz / 16-bit / 单声道 PCM WAV 至 `cacheDir/audio/`。
@@ -87,13 +92,13 @@ medpulse-hid/
     │   │   └── kb/                            # disease_kb.json（23 科室、1,113 病种）与 fanwen.json（30 篇范文）
     │   ├── res/                               # 应用图标、字符串与样式资源
     │   ├── src/com/bletyper/app/              # MainActivity、PatientStore、OfflineDataRepo、AiMedicalClient
-    │   │   ├── ai/                            # AiProtocol、MedicalPromptBuilder、ASR/OCR/角色区分模型、SimpleJson
+    │   │   ├── ai/                            # AiProtocol、MedicalPromptBuilder、PatientInfoExtractor、ASR/OCR/角色区分模型、SimpleJson
     │   │   ├── ble/                           # BleSessionManager、WorkSessionState
     │   │   ├── media/                         # LocalPhotoProvider、PhotoCaptureHelper、WavAudioRecorder、WavSplitter
-    │   │   ├── model/                         # ApiProviderPreset、PatientRecord、ClinicalDoc、YellowMarkEngine、TextRedactor、ThemePalette
+    │   │   ├── model/                         # ApiProviderPreset、PatientRecord、ClinicalDoc、YellowMarkEngine、TypingTextSanitizer、TextRedactor、ThemePalette
     │   │   ├── store/                         # LocalBackupCodec、BackupPayload、DischargePurgePolicy、TemplateCatalogLogic、StoreJson
     │   │   └── ui/                            # 4 个主 Tab 视图、AdmissionModal、RecorderModal、BleHidController、AppCoordinator、UiTheme
-    │   └── tests/                             # AllTests、Wave1ATests、Wave1BTests、TestAssert（29 项纯 Java 单元测试）
+    │   └── tests/                             # AllTests、Wave1ATests、Wave1BTests、Wave4Tests、TestAssert（47 项纯 Java 单元测试）
     ├── firmware/                              # ESP32-S3 PlatformIO 固件工程（环境：dongle_s3_ble）
     │   ├── platformio.ini                     # espressif32@6.12.0、esp32-s3-devkitc-1、16MB dio、仅启用 TinyUSB HID
     │   ├── scripts/                           # 编译前自动生成 Unicode->GBK 映射表（generate_gbk_table.py、gbk_web.py）
@@ -108,7 +113,7 @@ medpulse-hid/
 
 ### 1. 直接下载预编译 APK
 
-如果不想在本机配置 JDK 或 Android SDK 自行编译，可直接前往 **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases)** 下载最新已签名 APK（例如 `v0.3` 下的 `BLE-Typer-S3.apk` / 显示名 `MedPulse-HID-v0.3-Android.apk`），直接安装到 **Android 8.0+（API 26+）** 手机即可使用。
+如果不想在本机配置 JDK 或 Android SDK 自行编译，可直接前往 **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases/tag/v0.4)** 下载最新已签名 APK（例如 `v0.4` 下的 `BLE-Typer-S3.apk` / 显示名 `MedPulse-HID-v0.4-Android.apk`），直接安装到 **Android 8.0+（API 26+）** 手机即可使用。
 
 ### 2. 运行纯 Java 单元测试（无需 Android SDK）
 
@@ -118,7 +123,7 @@ medpulse-hid/
 powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1
 ```
 
-脚本使用 `javac --release 11` 编译 `model`、`ai`、`store`、`WavSplitter` 与 `WorkSessionState` 等纯 Java 模块，并通过 `com.bletyper.app.tests.AllTests` 运行全部 **29 项单元测试**。
+脚本使用 `javac --release 11` 编译 `model`、`ai`、`store`、`WavSplitter` 与 `WorkSessionState` 等纯 Java 模块，并通过 `com.bletyper.app.tests.AllTests` 运行全部 **47 项单元测试**。
 
 ### 3. 零 Gradle 构建 Android APK
 
@@ -159,7 +164,7 @@ pio run --target upload --upload-port COM4
 3. 插回电脑 USB 口，保持 2～3 秒后松开 **`BOOT`** 按键。
 4. 确认系统识别出 USB 串行下载口（如 `COM4`）后执行 `pio run --target upload`。
 
-**目标电脑提示**：Windows 下 `Alt+GBK` 小键盘输码依赖 **Num Lock** 开启；固件会实时监听 USB HID 键盘灯状态，若未开启将在 0.96 寸屏与 App 端同步告警。
+**目标电脑提示**：Windows 下 `GBK` 与 Unicode 模式均依赖小键盘 `Alt` 输入，请确保 **Num Lock** 开启；固件会实时监听 USB HID 键盘灯状态，若未开启将在 0.96 寸屏与 App 端同步告警。
 
 ### 5. 电脑端 1:1 界面预览
 

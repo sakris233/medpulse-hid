@@ -21,6 +21,7 @@ struct LcdStatus {
   size_t doneChars = 0;
   size_t totalChars = 0;
   uint8_t animFrame = 0;
+  uint8_t altMode = 1;  // 1 = GBK, 2 = UNICODE_DECIMAL
   char customName[16] = "DEEPSEEK";
   char message[24] = "";
 };

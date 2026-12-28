@@ -11,6 +11,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class BleSessionManager {
 
+    public static final int TYPING_MODE_GBK = 1;
+    public static final int TYPING_MODE_UNICODE = 2;
+
+    public static int normalizeTypingMode(int mode) {
+        return mode == TYPING_MODE_UNICODE ? TYPING_MODE_UNICODE : TYPING_MODE_GBK;
+    }
+
     public enum ConnectionState {
         DISCONNECTED,
         CONNECTING,
@@ -31,6 +38,7 @@ public final class BleSessionManager {
         public final float typingProgress;
         public final String lastError;
         public final boolean stopRequested;
+        public final int typingMode;
 
         public SessionSnapshot(
                 ConnectionState state,
@@ -40,6 +48,18 @@ public final class BleSessionManager {
                 int totalChars,
                 String lastError,
                 boolean stopRequested) {
+            this(state, deviceName, deviceAddress, sentChars, totalChars, lastError, stopRequested, TYPING_MODE_GBK);
+        }
+
+        public SessionSnapshot(
+                ConnectionState state,
+                String deviceName,
+                String deviceAddress,
+                int sentChars,
+                int totalChars,
+                String lastError,
+                boolean stopRequested,
+                int typingMode) {
             this.state = state != null ? state : ConnectionState.DISCONNECTED;
             this.deviceName = deviceName != null ? deviceName : "";
             this.deviceAddress = deviceAddress != null ? deviceAddress : "";
@@ -50,6 +70,7 @@ public final class BleSessionManager {
                     : 0f;
             this.lastError = lastError != null ? lastError : "";
             this.stopRequested = stopRequested;
+            this.typingMode = normalizeTypingMode(typingMode);
         }
 
         public boolean isConnected() {
@@ -62,6 +83,10 @@ public final class BleSessionManager {
 
         public int getTypingProgressPercent() {
             return Math.round(typingProgress * 100f);
+        }
+
+        public int getTypingMode() {
+            return typingMode;
         }
     }
 
@@ -78,6 +103,7 @@ public final class BleSessionManager {
     private volatile int sentChars = 0;
     private volatile int totalChars = 0;
     private volatile String lastError = "";
+    private volatile int typingMode = TYPING_MODE_GBK;
     private final AtomicBoolean stopTypingRequested = new AtomicBoolean(false);
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
 
@@ -139,6 +165,18 @@ public final class BleSessionManager {
 
     public String getLastError() {
         return lastError;
+    }
+
+    public int getTypingMode() {
+        return typingMode;
+    }
+
+    public void updateTypingMode(int mode) {
+        int normalized = normalizeTypingMode(mode);
+        if (this.typingMode != normalized) {
+            this.typingMode = normalized;
+            notifyListeners();
+        }
     }
 
     public void updateState(ConnectionState newState) {
@@ -231,7 +269,8 @@ public final class BleSessionManager {
                 sentChars,
                 totalChars,
                 lastError,
-                stopTypingRequested.get());
+                stopTypingRequested.get(),
+                typingMode);
     }
 
     public void addListener(Listener listener) {

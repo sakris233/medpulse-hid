@@ -279,9 +279,16 @@ public final class YellowMarkEngine {
     }
 
     /**
-     * Aggregates admitted patient count, documents containing pending marks, and all pending marks
-     * in document bodies and drafts. Pending counts are recomputed from content so stale cached
-     * {@code pendingYellowCount} values cannot skew the result.
+     * Aggregates admitted patients, pending documents, and pending marks. Pending counts are
+     * recomputed from content so stale cached {@code pendingYellowCount} values cannot skew the
+     * result.
+     *
+     * <p>The total keeps backward-compatible coverage of archived documents and legacy
+     * {@code draftText} for every patient, including discharged patients. Per-document-type
+     * drafts contribute to the total only for admitted/inpatient patients. To keep document-level
+     * counts aligned with the pending workload for admitted/inpatient patients, only their
+     * pending archived documents, pending legacy drafts, and pending per-document-type drafts
+     * contribute to {@link Statistics#docsWithPendingMarks}.</p>
      */
     public static Statistics aggregateStatistics(Collection<PatientRecord> patients) {
         if (patients == null || patients.isEmpty()) {
@@ -294,20 +301,34 @@ public final class YellowMarkEngine {
             if (patient == null) {
                 continue;
             }
-            if (!patient.isDischarged()) {
+            boolean admittedPatient = !patient.isDischarged();
+            if (admittedPatient) {
                 admitted++;
             }
             if (patient.records != null) {
                 for (ClinicalDoc doc : patient.records) {
                     if (doc == null) continue;
                     int pending = countPending(doc.content);
-                    if (pending > 0) {
+                    totalPending += pending;
+                    if (admittedPatient && pending > 0) {
                         docsWithPending++;
-                        totalPending += pending;
                     }
                 }
             }
-            totalPending += countPending(patient.draftText);
+            int legacyDraftPending = countPending(patient.draftText);
+            totalPending += legacyDraftPending;
+            if (admittedPatient && legacyDraftPending > 0) {
+                docsWithPending++;
+            }
+            if (admittedPatient && patient.docTypeDrafts != null) {
+                for (String draft : patient.docTypeDrafts.values()) {
+                    int draftPending = countPending(draft);
+                    if (draftPending > 0) {
+                        docsWithPending++;
+                        totalPending += draftPending;
+                    }
+                }
+            }
         }
         return new Statistics(admitted, docsWithPending, totalPending);
     }
