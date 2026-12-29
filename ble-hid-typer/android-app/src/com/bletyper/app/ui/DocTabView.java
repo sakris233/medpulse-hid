@@ -1705,7 +1705,7 @@ public final class DocTabView {
             progressBar.setVisibility(View.VISIBLE);
             progressBar.setProgress(snapshot.getTypingProgressPercent());
         } else if (!snapshot.isConnected()) {
-            btnSendEsp32.setText("ESP32 未连接 · 前往绑定");
+            btnSendEsp32.setText("打字机未连接 · 前往绑定");
             btnSendEsp32.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
             progressBar.setVisibility(View.GONE);
         } else {

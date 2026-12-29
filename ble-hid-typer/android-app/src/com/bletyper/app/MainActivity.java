@@ -3,6 +3,7 @@ package com.bletyper.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -66,6 +67,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     private static final int REQ_GALLERY_TPL = 2004;
     private static final int REQ_EXPORT_BACKUP = 3001;
     private static final int REQ_IMPORT_BACKUP = 3002;
+
+    public static final String ICON_STYLE_FORMAL = "formal";
+    public static final String ICON_STYLE_MAID = "maid";
+    private static final String PREF_APP_ICON_STYLE = "app_icon_style";
+    private static final String ALIAS_FORMAL = "com.bletyper.app.MainActivityFormal";
+    private static final String ALIAS_MAID = "com.bletyper.app.MainActivityMaid";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -425,6 +432,39 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     }
 
     @Override
+    public String getAppIconStyle() {
+        String saved = prefs != null ? prefs.getString(PREF_APP_ICON_STYLE, ICON_STYLE_FORMAL) : ICON_STYLE_FORMAL;
+        return ICON_STYLE_MAID.equals(saved) ? ICON_STYLE_MAID : ICON_STYLE_FORMAL;
+    }
+
+    @Override
+    public void applyAppIconStyle(String iconStyle) {
+        String target = ICON_STYLE_MAID.equals(iconStyle) ? ICON_STYLE_MAID : ICON_STYLE_FORMAL;
+        String current = getAppIconStyle();
+        prefs.edit().putString(PREF_APP_ICON_STYLE, target).apply();
+        PackageManager pm = getPackageManager();
+        ComponentName enableComp = new ComponentName(this,
+                ICON_STYLE_MAID.equals(target) ? ALIAS_MAID : ALIAS_FORMAL);
+        ComponentName disableComp = new ComponentName(this,
+                ICON_STYLE_MAID.equals(target) ? ALIAS_FORMAL : ALIAS_MAID);
+        // Always ENABLE target alias first (with DONT_KILL_APP), then DISABLE the previous alias.
+        pm.setComponentEnabledSetting(
+                enableComp,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP);
+        pm.setComponentEnabledSetting(
+                disableComp,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP);
+        if (settingsTab != null) {
+            settingsTab.refresh();
+        }
+        if (!target.equals(current)) {
+            toast("桌面图标已切换，返回桌面数秒后生效");
+        }
+    }
+
+    @Override
     public void setMaskPhoneAndId(boolean enabled) {
         AiMedicalClient.setMaskPhoneAndIdEnabled(enabled);
         store.savePreferences(store.getThemeAccentId(), enabled);
@@ -489,7 +529,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public void sendTextWithYellowGuard(String text, boolean isSection, Runnable onConfirmedCleanTextApplied) {
         if (!bleController.isConnected()) {
             switchTab(TAB_SETTINGS);
-            toast("请先在设置中连接 ESP32 蓝牙打字机");
+            toast("请先在设置中连接 medpulse～HID 蓝牙打字机");
             return;
         }
         if (text == null || text.trim().isEmpty()) {
@@ -652,7 +692,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             Runnable action = pendingBlePermAction;
             pendingBlePermAction = null;
             if (granted && action != null) action.run();
-            else toast("需要蓝牙权限才能连接 ESP32 打字机");
+            else toast("需要蓝牙权限才能连接 medpulse～HID 硬件打字机");
         } else if (requestCode == REQ_RECORD_AUDIO) {
             Runnable action = pendingAudioPermAction;
             pendingAudioPermAction = null;

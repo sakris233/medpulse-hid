@@ -6,6 +6,7 @@ import com.bletyper.app.ai.AsrResult;
 import com.bletyper.app.ai.OcrResult;
 import com.bletyper.app.ai.PatientInfoExtractor.ExtractedPatientInfo;
 import com.bletyper.app.ai.SimpleJson;
+import com.bletyper.app.ble.BleDeviceMatcher;
 import com.bletyper.app.media.WavSplitter;
 import com.bletyper.app.model.ApiProviderPreset;
 import com.bletyper.app.model.HisSectionEngine;
@@ -72,6 +73,12 @@ public final class Wave5Tests {
         runner.accept("Wave5 API protocol default dispatch for four unified providers", checked(Wave5Tests::testProtocolDefaultDispatch));
         runner.accept("Wave5 API overrides custom endpoint and capability guards", checked(Wave5Tests::testProtocolOverridesAndCustom));
         runner.accept("Wave5 API client loopback uses effective chat ASR OCR models", checked(Wave5Tests::testClientLoopbackDispatch));
+        runner.accept("Wave6 BLE matcher prioritizes shared multi-board service UUID", checked(Wave5Tests::testBleMatcherSharedServiceUuidPriority));
+        runner.accept("Wave6 BLE matcher supports legacy NUS service UUID case-insensitively", checked(Wave5Tests::testBleMatcherLegacyNusServiceUuid));
+        runner.accept("Wave6 BLE matcher falls back to case-insensitive device names", checked(Wave5Tests::testBleMatcherDeviceNameFallback));
+        runner.accept("Wave6 BLE matcher rejects unrelated devices and handles nulls safely", checked(Wave5Tests::testBleMatcherRejectsUnrelatedAndNulls));
+        runner.accept("Wave6 BLE matcher formats broadcast display names cleanly", checked(Wave5Tests::testBleMatcherDisplayNameFormatting));
+        runner.accept("Wave6 unified brand name uses full-width tilde U+FF5E", checked(Wave5Tests::testBrandNameContract));
     }
 
     private static void testBracketSections() {
@@ -1176,6 +1183,69 @@ public final class Wave5Tests {
             return "https://api.deepseek.com/v1/tools/ocr";
         }
         return expectedChatUrl(preset);
+    }
+
+    private static void testBleMatcherSharedServiceUuidPriority() {
+        List<String> sharedOnly = Collections.singletonList("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+        List<String> sharedUpper = Collections.singletonList("  4FAFC201-1FB5-459E-8FCC-C5C9C331914B ");
+        assertTrue(BleDeviceMatcher.matches("PicoW-Board", sharedOnly),
+                "shared UUID must match Pico W regardless of custom name");
+        assertTrue(BleDeviceMatcher.matches("XIAO-nRF52840", sharedUpper),
+                "shared UUID matching must be case-insensitive and trim whitespace");
+        assertTrue(BleDeviceMatcher.matches(null, sharedOnly),
+                "shared UUID must match even when broadcast name is null");
+        assertTrue(BleDeviceMatcher.matches("", sharedOnly),
+                "shared UUID must match even when broadcast name is empty");
+        assertTrue(BleDeviceMatcher.hasSupportedServiceUuid(
+                Arrays.asList("00001800-0000-1000-8000-00805f9b34fb", "4fafc201-1fb5-459e-8fcc-c5c9c331914b")));
+    }
+
+    private static void testBleMatcherLegacyNusServiceUuid() {
+        List<String> nusLower = Collections.singletonList("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+        List<String> nusUpper = Collections.singletonList("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
+        assertTrue(BleDeviceMatcher.isSupportedServiceUuid(BleDeviceMatcher.LEGACY_NUS_SERVICE_UUID));
+        assertTrue(BleDeviceMatcher.matches("Custom-ESP32S3", nusLower),
+                "legacy v0.5 NUS UUID must stay compatible");
+        assertTrue(BleDeviceMatcher.matches(null, nusUpper),
+                "legacy v0.5 NUS UUID must match case-insensitively with null name");
+    }
+
+    private static void testBleMatcherDeviceNameFallback() {
+        List<String> emptyUuids = Collections.emptyList();
+        assertTrue(BleDeviceMatcher.matches("MedPulse-HID-S3", emptyUuids),
+                "medpulse prefix must match without advertised UUID");
+        assertTrue(BleDeviceMatcher.matches("medpulse～HID-PicoW", null),
+                "medpulse lowercase/full-width tilde name must match");
+        assertTrue(BleDeviceMatcher.matches("BLE-Typer-S3", emptyUuids),
+                "legacy BLE-Typer name must match");
+        assertTrue(BleDeviceMatcher.matches("ble_typer_nrf52840", emptyUuids),
+                "ble_typer underscore variant must match case-insensitively");
+        assertTrue(BleDeviceMatcher.matches("Ward-01-MEDPULSE", emptyUuids),
+                "contains fallback must match embedded medpulse token");
+    }
+
+    private static void testBleMatcherRejectsUnrelatedAndNulls() {
+        assertFalse(BleDeviceMatcher.matches(null, null), "null name and null UUIDs must not match");
+        assertFalse(BleDeviceMatcher.matches("   ", Collections.emptyList()), "blank name and empty UUIDs must not match");
+        assertFalse(BleDeviceMatcher.matches("Mi Band 8",
+                Collections.singletonList("0000180d-0000-1000-8000-00805f9b34fb")),
+                "unrelated BLE peripheral must be rejected");
+        assertFalse(BleDeviceMatcher.isSupportedServiceUuid(null));
+        assertFalse(BleDeviceMatcher.isSupportedServiceUuid("6e400002-b5a3-f393-e0a9-e50e24dcca9e"),
+                "RX characteristic UUID must not be mistaken for primary service UUID");
+    }
+
+    private static void testBleMatcherDisplayNameFormatting() {
+        assertEquals("MedPulse-PicoW", BleDeviceMatcher.formatDisplayName("  MedPulse-PicoW ", "AA:BB:CC:DD:EE:FF"));
+        assertEquals("medpulse～HID (AA:BB:CC:DD:EE:FF)", BleDeviceMatcher.formatDisplayName("", "AA:BB:CC:DD:EE:FF"));
+        assertEquals("medpulse～HID 硬件打字机", BleDeviceMatcher.formatDisplayName(null, null));
+    }
+
+    private static void testBrandNameContract() {
+        assertEquals("medpulse\uFF5EHID", BleDeviceMatcher.APP_BRAND_NAME,
+                "brand name must use full-width tilde U+FF5E");
+        assertFalse(BleDeviceMatcher.APP_BRAND_NAME.contains("~"),
+                "brand name must not use ASCII half-width tilde");
     }
 
     private static void assertUnsupported(ThrowingRunnable action) {

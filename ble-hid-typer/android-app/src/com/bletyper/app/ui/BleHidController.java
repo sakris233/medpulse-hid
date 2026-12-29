@@ -11,18 +11,26 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
 
+import com.bletyper.app.ble.BleDeviceMatcher;
 import com.bletyper.app.ble.BleSessionManager;
 
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -31,15 +39,39 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * BLE HID typer protocol controller synchronized with {@link BleSessionManager}.
- * Preserves the ESP32-S3 NUS GATT protocol (CMD_BEGIN..CMD_SET_MODE) across all screens.
+ * Supports multi-board medpulse～HID hardware (ESP32-S3, Pico W, nRF52840, etc.) via
+ * shared primary service UUID or legacy NUS GATT protocol (CMD_BEGIN..CMD_SET_MODE).
  */
 public final class BleHidController {
 
-    private static final String TARGET_NAME = "BLE-Typer-S3";
-    private static final UUID SERVICE_UUID = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
-    private static final UUID RX_CHAR_UUID = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
-    private static final UUID TX_CHAR_UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+    private static final UUID SHARED_SERVICE_UUID = UUID.fromString(BleDeviceMatcher.SHARED_SERVICE_UUID);
+    private static final UUID SHARED_RX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.SHARED_RX_CHAR_UUID);
+    private static final UUID SHARED_TX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.SHARED_TX_CHAR_UUID);
+    private static final UUID LEGACY_SERVICE_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_SERVICE_UUID);
+    private static final UUID LEGACY_RX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_RX_CHAR_UUID);
+    private static final UUID LEGACY_TX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_TX_CHAR_UUID);
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    public static final class DiscoveredDevice {
+        public final BluetoothDevice device;
+        public final String displayName;
+        public final String address;
+        public final int rssi;
+        public final boolean matchedByUuid;
+
+        public DiscoveredDevice(BluetoothDevice device, String displayName, String address,
+                                int rssi, boolean matchedByUuid) {
+            this.device = device;
+            this.displayName = displayName;
+            this.address = address;
+            this.rssi = rssi;
+            this.matchedByUuid = matchedByUuid;
+        }
+    }
+
+    public interface ScanDeviceListener {
+        void onDiscoveredDevicesChanged(List<DiscoveredDevice> devices);
+    }
 
     private static final byte CMD_BEGIN = 0x01;
     private static final byte CMD_CHUNK = 0x02;
@@ -88,6 +120,11 @@ public final class BleHidController {
     private volatile int numLockStatus = -1;
     private volatile String lcdName = "DEEPSEEK";
     private HardwareStatusListener statusListener;
+    private ScanDeviceListener scanDeviceListener;
+    private final Object scanLock = new Object();
+    private final Map<String, DiscoveredDevice> discoveredDevices = new LinkedHashMap<>();
+    private Runnable autoConnectRunnable;
+    private Runnable scanTimeoutRunnable;
 
     public BleHidController(Context context) {
         this.appContext = context.getApplicationContext();
@@ -103,6 +140,24 @@ public final class BleHidController {
 
     public void setHardwareStatusListener(HardwareStatusListener listener) {
         this.statusListener = listener;
+    }
+
+    public void setScanDeviceListener(ScanDeviceListener listener) {
+        this.scanDeviceListener = listener;
+        notifyDiscoveredDevicesChanged();
+    }
+
+    public List<DiscoveredDevice> getDiscoveredDevices() {
+        synchronized (scanLock) {
+            return Collections.unmodifiableList(new ArrayList<>(discoveredDevices.values()));
+        }
+    }
+
+    private void notifyDiscoveredDevicesChanged() {
+        ScanDeviceListener listener = scanDeviceListener;
+        if (listener == null) return;
+        List<DiscoveredDevice> snapshot = getDiscoveredDevices();
+        mainHandler.post(() -> listener.onDiscoveredDevicesChanged(snapshot));
     }
 
     public void addTypingEventListener(TypingEventListener listener) {
@@ -276,6 +331,11 @@ public final class BleHidController {
                 coordinator.toast("当前设备不支持低功耗蓝牙扫描");
                 return;
             }
+            synchronized (scanLock) {
+                discoveredDevices.clear();
+            }
+            notifyDiscoveredDevicesChanged();
+            cancelScanTimers();
             scanning = true;
             session.updateState(BleSessionManager.ConnectionState.CONNECTING);
             try {
@@ -286,19 +346,37 @@ public final class BleHidController {
                 coordinator.toast("缺少蓝牙扫描权限");
                 return;
             }
-            mainHandler.postDelayed(() -> {
+            scanTimeoutRunnable = () -> {
                 if (scanning) {
                     stopScan();
                     if (!isConnected()) {
                         session.updateState(BleSessionManager.ConnectionState.DISCONNECTED);
-                        coordinator.toast("未发现 BLE-Typer-S3，请确认开发板已通电");
+                        List<DiscoveredDevice> found = getDiscoveredDevices();
+                        if (found.isEmpty()) {
+                            coordinator.toast("未发现 medpulse～HID 硬件打字机，请确认开发板已通电");
+                        } else {
+                            coordinator.toast("已发现 " + found.size() + " 台硬件打字机，请在列表中点选连接");
+                        }
                     }
                 }
-            }, 10000);
+            };
+            mainHandler.postDelayed(scanTimeoutRunnable, 10000);
         });
     }
 
+    private void cancelScanTimers() {
+        if (autoConnectRunnable != null) {
+            mainHandler.removeCallbacks(autoConnectRunnable);
+            autoConnectRunnable = null;
+        }
+        if (scanTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(scanTimeoutRunnable);
+            scanTimeoutRunnable = null;
+        }
+    }
+
     public void stopScan() {
+        cancelScanTimers();
         if (scanning && scanner != null) {
             try {
                 scanner.stopScan(scanCallback);
@@ -308,8 +386,20 @@ public final class BleHidController {
         scanning = false;
     }
 
+    public void connectToDiscoveredDevice(DiscoveredDevice target) {
+        if (target == null || target.device == null) return;
+        stopScan();
+        session.updateDeviceInfo(target.displayName, target.address);
+        session.updateState(BleSessionManager.ConnectionState.CONNECTING);
+        connectToDevice(target.device);
+    }
+
     public void disconnect() {
         stopScan();
+        synchronized (scanLock) {
+            discoveredDevices.clear();
+        }
+        notifyDiscoveredDevicesChanged();
         consumeActiveBatchId();
         sending = false;
         rxChar = null;
@@ -322,19 +412,69 @@ public final class BleHidController {
     private final ScanCallback scanCallback = new ScanCallback() {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
+            if (result == null) return;
             BluetoothDevice dev = result.getDevice();
+            if (dev == null) return;
             String name = null;
             try {
                 name = dev.getName();
             } catch (SecurityException ignored) {
             }
-            if (name == null && result.getScanRecord() != null) {
-                name = result.getScanRecord().getDeviceName();
+            ScanRecord record = result.getScanRecord();
+            if ((name == null || name.trim().isEmpty()) && record != null) {
+                name = record.getDeviceName();
             }
-            if (name != null && name.contains(TARGET_NAME)) {
-                stopScan();
-                session.updateDeviceInfo(name, dev.getAddress());
-                connectToDevice(dev);
+            List<String> serviceUuids = new ArrayList<>();
+            if (record != null) {
+                List<ParcelUuid> parcelUuids = record.getServiceUuids();
+                if (parcelUuids != null) {
+                    for (ParcelUuid pu : parcelUuids) {
+                        if (pu != null && pu.getUuid() != null) {
+                            serviceUuids.add(pu.getUuid().toString());
+                        }
+                    }
+                }
+                Map<ParcelUuid, byte[]> serviceData = record.getServiceData();
+                if (serviceData != null) {
+                    for (ParcelUuid pu : serviceData.keySet()) {
+                        if (pu != null && pu.getUuid() != null) {
+                            serviceUuids.add(pu.getUuid().toString());
+                        }
+                    }
+                }
+            }
+
+            if (!BleDeviceMatcher.matches(name, serviceUuids)) {
+                return;
+            }
+
+            String address = dev.getAddress() != null ? dev.getAddress() : "";
+            String displayName = BleDeviceMatcher.formatDisplayName(name, address);
+            boolean matchedByUuid = BleDeviceMatcher.hasSupportedServiceUuid(serviceUuids);
+            DiscoveredDevice entry = new DiscoveredDevice(dev, displayName, address, result.getRssi(), matchedByUuid);
+
+            int totalCount;
+            boolean isFirstDiscovery;
+            synchronized (scanLock) {
+                boolean wasEmpty = discoveredDevices.isEmpty();
+                discoveredDevices.put(address.isEmpty() ? displayName : address, entry);
+                totalCount = discoveredDevices.size();
+                isFirstDiscovery = wasEmpty && totalCount == 1;
+            }
+            notifyDiscoveredDevicesChanged();
+
+            if (isFirstDiscovery) {
+                autoConnectRunnable = () -> {
+                    if (!scanning || isConnected()) return;
+                    List<DiscoveredDevice> current = getDiscoveredDevices();
+                    if (current.size() == 1) {
+                        connectToDiscoveredDevice(current.get(0));
+                    }
+                };
+                mainHandler.postDelayed(autoConnectRunnable, 1500);
+            } else if (totalCount > 1 && autoConnectRunnable != null) {
+                mainHandler.removeCallbacks(autoConnectRunnable);
+                autoConnectRunnable = null;
             }
         }
     };
@@ -389,10 +529,10 @@ public final class BleHidController {
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             if (status != BluetoothGatt.GATT_SUCCESS) return;
-            BluetoothGattService srv = g.getService(SERVICE_UUID);
+            BluetoothGattService srv = resolvePrimaryService(g);
             if (srv == null) return;
-            rxChar = srv.getCharacteristic(RX_CHAR_UUID);
-            txChar = srv.getCharacteristic(TX_CHAR_UUID);
+            rxChar = resolveRxCharacteristic(srv);
+            txChar = resolveTxCharacteristic(srv, rxChar);
             if (rxChar == null || txChar == null) return;
             try {
                 g.setCharacteristicNotification(txChar, true);
@@ -413,6 +553,68 @@ public final class BleHidController {
                 writePacketSync(new byte[]{CMD_SET_MODE, (byte) typingMode});
                 writePacketSync(new byte[]{CMD_STATUS});
             }, "BleConnectSync").start(), 250);
+        }
+
+        private BluetoothGattService resolvePrimaryService(BluetoothGatt g) {
+            BluetoothGattService srv = g.getService(SHARED_SERVICE_UUID);
+            if (srv != null) return srv;
+            srv = g.getService(LEGACY_SERVICE_UUID);
+            if (srv != null) return srv;
+            List<BluetoothGattService> services = g.getServices();
+            if (services != null) {
+                for (BluetoothGattService candidate : services) {
+                    if (candidate != null && candidate.getUuid() != null
+                            && BleDeviceMatcher.isSupportedServiceUuid(candidate.getUuid().toString())) {
+                        return candidate;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private BluetoothGattCharacteristic resolveRxCharacteristic(BluetoothGattService srv) {
+            BluetoothGattCharacteristic c = srv.getCharacteristic(LEGACY_RX_CHAR_UUID);
+            if (c != null) return c;
+            c = srv.getCharacteristic(SHARED_RX_CHAR_UUID);
+            if (c != null) return c;
+            List<BluetoothGattCharacteristic> chars = srv.getCharacteristics();
+            if (chars != null) {
+                for (BluetoothGattCharacteristic cand : chars) {
+                    int props = cand.getProperties();
+                    if ((props & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+                            || (props & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                        return cand;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private BluetoothGattCharacteristic resolveTxCharacteristic(
+                BluetoothGattService srv, BluetoothGattCharacteristic rx) {
+            BluetoothGattCharacteristic c = srv.getCharacteristic(LEGACY_TX_CHAR_UUID);
+            if (c != null) return c;
+            c = srv.getCharacteristic(SHARED_TX_CHAR_UUID);
+            if (c != null) return c;
+            List<BluetoothGattCharacteristic> chars = srv.getCharacteristics();
+            if (chars != null) {
+                for (BluetoothGattCharacteristic cand : chars) {
+                    if (rx != null && cand.getUuid().equals(rx.getUuid())) continue;
+                    int props = cand.getProperties();
+                    if ((props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                            || (props & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
+                        return cand;
+                    }
+                }
+                for (BluetoothGattCharacteristic cand : chars) {
+                    int props = cand.getProperties();
+                    if ((props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                            || (props & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
+                        return cand;
+                    }
+                }
+            }
+            return null;
         }
 
         @Override

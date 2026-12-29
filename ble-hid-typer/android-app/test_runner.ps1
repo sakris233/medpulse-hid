@@ -17,6 +17,7 @@ $pureJavaDirs = @(
 # Individual pure Java files inside mixed packages (strictly zero android.* imports)
 $pureJavaFiles = @(
     "$appDir\src\com\bletyper\app\media\WavSplitter.java",
+    "$appDir\src\com\bletyper\app\ble\BleDeviceMatcher.java",
     "$appDir\src\com\bletyper\app\ble\WorkSessionState.java",
     "$appDir\src\com\bletyper\app\AiMedicalClient.java"
 )

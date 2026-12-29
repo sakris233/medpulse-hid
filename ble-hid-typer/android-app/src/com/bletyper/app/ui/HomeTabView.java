@@ -140,7 +140,7 @@ public final class HomeTabView {
         srLp.bottomMargin = theme.dp(16);
         statusRow.setLayoutParams(srLp);
 
-        LinearLayout bleTile = buildStatusTile(UiIcons.Icon.BLUETOOTH, "ESP32", true);
+        LinearLayout bleTile = buildStatusTile(UiIcons.Icon.BLUETOOTH, "硬件打字机", true);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         bLp.rightMargin = theme.dp(8);
         bleTile.setLayoutParams(bLp);
