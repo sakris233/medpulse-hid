@@ -71,9 +71,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(f"GBK table: {generate(args.directory)} mappings")
 else:
-    # PlatformIO evaluates this file with SCons' Import helper.
-    Import("env")
-    generated = Path(env.subst("$BUILD_DIR")) / "generated"
-    count = generate(generated)
-    env.Append(CPPPATH=[str(generated)])
-    print(f"Alt test: generated {count} strict GBK mappings")
+    # PlatformIO evaluates this file with SCons' Import helper. Keep the module
+    # safely importable from ordinary Python host-side contract checks too.
+    try:
+        Import("env")
+    except NameError:
+        pass
+    else:
+        generated = Path(env.subst("$BUILD_DIR")) / "generated"
+        count = generate(generated)
+        env.Append(CPPPATH=[str(generated)])
+        print(f"Alt test: generated {count} strict GBK mappings")
