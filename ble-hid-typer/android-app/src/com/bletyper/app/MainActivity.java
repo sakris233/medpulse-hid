@@ -3,6 +3,7 @@ package com.bletyper.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -67,6 +68,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     private static final int REQ_EXPORT_BACKUP = 3001;
     private static final int REQ_IMPORT_BACKUP = 3002;
 
+    public static final String ICON_STYLE_FORMAL = "formal";
+    public static final String ICON_STYLE_MAID = "maid";
+    private static final String PREF_APP_ICON_STYLE = "app_icon_style";
+    private static final String ALIAS_FORMAL = "com.bletyper.app.MainActivityFormal";
+    private static final String ALIAS_MAID = "com.bletyper.app.MainActivityMaid";
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private OfflineDataRepo repo;
@@ -104,7 +111,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("clinical_typer_v3", MODE_PRIVATE);
-        repo = new OfflineDataRepo(this);
+        repo = new OfflineDataRepo(getApplicationContext());
         store = new PatientStore(this);
         store.refreshDischargeRetention(System.currentTimeMillis());
 
@@ -147,16 +154,16 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             prefs.edit().putBoolean("v3_legacy_draft_migrated", true).apply();
         }
         docTab.onActivePatientChanged(initialPatient);
+        repo.setOnStateChangedListener(() -> runOnUi(() -> {
+            if (libraryTab != null) libraryTab.refresh();
+        }));
+        repo.preloadAsync(false);
         switchTab(TAB_HOME);
         refreshAllTabs();
 
-        // Background load offline drug/disease/fanwen repositories
-        new Thread(() -> {
-            repo.ensureKbLoaded();
-            repo.ensureDrugIndexLoaded();
-            PhotoCaptureHelper.cleanupOldPhotos(this, 24L * 60L * 60L * 1000L);
-            runOnUi(this::refreshAllTabs);
-        }, "OfflineRepoInit").start();
+        // Background cleanup of expired temporary camera photos
+        new Thread(() -> PhotoCaptureHelper.cleanupOldPhotos(getApplicationContext(), 24L * 60L * 60L * 1000L),
+                "PhotoCacheCleanup").start();
     }
 
     @Override
@@ -185,6 +192,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     protected void onDestroy() {
         super.onDestroy();
         bleSession.removeListener(this);
+        if (docTab != null) {
+            docTab.onActivityDestroyed();
+        }
+        if (repo != null) {
+            repo.setOnStateChangedListener(null);
+        }
         if (isFinishing() && bleController != null) {
             bleController.disconnect();
         }
@@ -333,23 +346,45 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public ApiConfig getApiConfig() {
         String presetId = prefs.getString("ai_preset_id", ApiProviderPreset.ID_DEEPSEEK);
         ApiProviderPreset preset = ApiProviderPreset.findByIdOrDefault(presetId);
-        String baseUrl = prefs.getString("ai_base_url", preset.baseUrl);
-        String chatModel = prefs.getString("ai_chat_model", preset.chatModel);
-        String asrModel = prefs.getString("ai_asr_model", preset.asrModel);
-        String ocrModel = prefs.getString("ai_ocr_model", preset.ocrModel);
-        String apiKey = prefs.getString("ai_api_key", "");
-        return new ApiConfig(preset, baseUrl, chatModel, asrModel, ocrModel, apiKey);
+        String pKey = preset.id;
+        String perVendorKeyPref = "ai_api_key_" + pKey;
+        if (!prefs.getBoolean("v05_api_key_migrated", false)) {
+            String legacyKey = prefs.getString("ai_api_key", "");
+            SharedPreferences.Editor ed = prefs.edit().putBoolean("v05_api_key_migrated", true);
+            if (!prefs.contains(perVendorKeyPref) && legacyKey != null && !legacyKey.trim().isEmpty()) {
+                ed.putString(perVendorKeyPref, legacyKey.trim());
+            }
+            ed.apply();
+        }
+        boolean overrideEnabled = preset.doesRequireCustomEndpoint()
+                || prefs.getBoolean("ai_override_enabled_" + pKey, false);
+        String overrideBase = prefs.getString("ai_override_base_" + pKey, "");
+        String overrideChat = prefs.getString("ai_override_chat_" + pKey, "");
+        String overrideAsr = prefs.getString("ai_override_asr_" + pKey, "");
+        String overrideOcr = prefs.getString("ai_override_ocr_" + pKey, "");
+        String apiKey = prefs.getString(perVendorKeyPref, "");
+        return new ApiConfig(preset, overrideBase, overrideChat, overrideAsr, overrideOcr, apiKey, overrideEnabled);
     }
 
     @Override
     public void saveApiConfig(ApiConfig config) {
+        if (config == null) return;
+        String pKey = config.preset.id;
+        boolean effectiveOverride = config.preset.doesRequireCustomEndpoint() || config.customOverrideEnabled;
         prefs.edit()
-                .putString("ai_preset_id", config.preset.id)
+                .putBoolean("v05_api_key_migrated", true)
+                .putString("ai_preset_id", pKey)
+                .putBoolean("ai_custom_override_enabled", effectiveOverride)
+                .putBoolean("ai_override_enabled_" + pKey, effectiveOverride)
+                .putString("ai_override_base_" + pKey, config.overrideBaseUrl)
+                .putString("ai_override_chat_" + pKey, config.overrideChatModel)
+                .putString("ai_override_asr_" + pKey, config.overrideAsrModel)
+                .putString("ai_override_ocr_" + pKey, config.overrideOcrModel)
                 .putString("ai_base_url", config.baseUrl)
                 .putString("ai_chat_model", config.chatModel)
                 .putString("ai_asr_model", config.asrModel)
                 .putString("ai_ocr_model", config.ocrModel)
-                .putString("ai_api_key", config.apiKey)
+                .putString("ai_api_key_" + pKey, config.apiKey)
                 .apply();
     }
 
@@ -363,7 +398,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         updateBottomNavStyle();
         if (tabIndex == TAB_HOME) homeTab.refresh();
         else if (tabIndex == TAB_DOC) docTab.refresh();
-        else if (tabIndex == TAB_LIBRARY) libraryTab.refresh();
+        else if (tabIndex == TAB_LIBRARY) {
+            if (repo != null && repo.hasIdleDatasets()) {
+                repo.preloadAsync(false);
+            }
+            libraryTab.refresh();
+        }
         else if (tabIndex == TAB_SETTINGS) settingsTab.refresh();
     }
 
@@ -389,6 +429,39 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         updateBottomNavStyle();
         refreshAllTabs();
         toast("已切换主题色：" + UiTheme.accentDisplayName(accent));
+    }
+
+    @Override
+    public String getAppIconStyle() {
+        String saved = prefs != null ? prefs.getString(PREF_APP_ICON_STYLE, ICON_STYLE_FORMAL) : ICON_STYLE_FORMAL;
+        return ICON_STYLE_MAID.equals(saved) ? ICON_STYLE_MAID : ICON_STYLE_FORMAL;
+    }
+
+    @Override
+    public void applyAppIconStyle(String iconStyle) {
+        String target = ICON_STYLE_MAID.equals(iconStyle) ? ICON_STYLE_MAID : ICON_STYLE_FORMAL;
+        String current = getAppIconStyle();
+        prefs.edit().putString(PREF_APP_ICON_STYLE, target).apply();
+        PackageManager pm = getPackageManager();
+        ComponentName enableComp = new ComponentName(this,
+                ICON_STYLE_MAID.equals(target) ? ALIAS_MAID : ALIAS_FORMAL);
+        ComponentName disableComp = new ComponentName(this,
+                ICON_STYLE_MAID.equals(target) ? ALIAS_FORMAL : ALIAS_MAID);
+        // Always ENABLE target alias first (with DONT_KILL_APP), then DISABLE the previous alias.
+        pm.setComponentEnabledSetting(
+                enableComp,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP);
+        pm.setComponentEnabledSetting(
+                disableComp,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP);
+        if (settingsTab != null) {
+            settingsTab.refresh();
+        }
+        if (!target.equals(current)) {
+            toast("桌面图标已切换，返回桌面数秒后生效");
+        }
     }
 
     @Override
@@ -456,7 +529,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public void sendTextWithYellowGuard(String text, boolean isSection, Runnable onConfirmedCleanTextApplied) {
         if (!bleController.isConnected()) {
             switchTab(TAB_SETTINGS);
-            toast("请先在设置中连接 ESP32 蓝牙打字机");
+            toast("请先在设置中连接 medpulse～HID 蓝牙打字机");
             return;
         }
         if (text == null || text.trim().isEmpty()) {
@@ -619,7 +692,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             Runnable action = pendingBlePermAction;
             pendingBlePermAction = null;
             if (granted && action != null) action.run();
-            else toast("需要蓝牙权限才能连接 ESP32 打字机");
+            else toast("需要蓝牙权限才能连接 medpulse～HID 硬件打字机");
         } else if (requestCode == REQ_RECORD_AUDIO) {
             Runnable action = pendingAudioPermAction;
             pendingAudioPermAction = null;

@@ -88,7 +88,9 @@ public final class DocTabView {
     private TextView tvDelayToggle;
     private TextView tvByteCounter;
     private ProgressBar progressBar;
+    private Button btnHisSection;
     private Button btnSendEsp32;
+    private HisSectionModal activeHisModal;
 
     private String activeDocType = "入院记录";
     private String activeOcrType = "数值检验单";
@@ -118,6 +120,13 @@ public final class DocTabView {
 
     public String getCurrentBodyText() {
         return etSourceBody != null ? etSourceBody.getText().toString() : "";
+    }
+
+    public void onActivityDestroyed() {
+        if (activeHisModal != null) {
+            activeHisModal.dismiss();
+            activeHisModal = null;
+        }
     }
 
     public void onActivePatientChanged(PatientStore.Patient p) {
@@ -777,7 +786,7 @@ public final class DocTabView {
             appendBodyText(exam);
             coordinator.toast("已插入常规查体");
         });
-        addToolLink(toolsRow, "分段发送", UiTheme.COLOR_TEXT_PRIMARY, this::showSplitSectionDialog);
+        addToolLink(toolsRow, "HIS 分段", UiTheme.COLOR_TEXT_PRIMARY, this::openHisSectionModalForCurrentDoc);
         addToolLink(toolsRow, "归档文书", theme.accentColor(), this::archiveCurrentDocument);
         addToolLink(toolsRow, "粘贴", UiTheme.COLOR_TEXT_SECONDARY, this::pasteFromClipboard);
         addToolLink(toolsRow, "清空", UiTheme.COLOR_RED_TEXT, () -> {
@@ -860,13 +869,30 @@ public final class DocTabView {
         progressBar.setLayoutParams(pbLp);
         inner.addView(progressBar);
 
-        btnSendEsp32 = theme.makePrimaryButton("发送到电脑打字");
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+        LinearLayout actionRow = new LinearLayout(context);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bLp.topMargin = theme.dp(8);
-        btnSendEsp32.setLayoutParams(bLp);
+        arLp.topMargin = theme.dp(8);
+        actionRow.setLayoutParams(arLp);
+
+        btnHisSection = theme.makeSecondaryButton("HIS 分段录入");
+        btnHisSection.setMinHeight(theme.dp(44));
+        btnHisSection.setMinimumHeight(theme.dp(44));
+        btnHisSection.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_BUTTON));
+        btnHisSection.setTextColor(theme.accentColor());
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hLp.rightMargin = theme.dp(8);
+        btnHisSection.setLayoutParams(hLp);
+        btnHisSection.setOnClickListener(v -> openHisSectionModalForCurrentDoc());
+        actionRow.addView(btnHisSection);
+
+        btnSendEsp32 = theme.makePrimaryButton("发送到电脑打字");
+        btnSendEsp32.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f));
         btnSendEsp32.setOnClickListener(v -> onSendButtonClicked());
-        inner.addView(btnSendEsp32);
+        actionRow.addView(btnSendEsp32);
+
+        inner.addView(actionRow);
 
         bar.addView(inner);
         return bar;
@@ -1026,6 +1052,16 @@ public final class DocTabView {
                     coordinator.toast("已载入《" + doc.type + "》");
                 });
 
+                Button btnHis = theme.makeCompactButton("HIS 分段", theme.accentSoftBg(), theme.accentColor());
+                LinearLayout.LayoutParams hisLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                hisLp.leftMargin = theme.dp(6);
+                btnHis.setLayoutParams(hisLp);
+                btnHis.setOnClickListener(v -> {
+                    if (menuRef[0] != null) menuRef[0].dismiss();
+                    openHisSectionModalForArchivedDoc(doc);
+                });
+
                 Button btnType = theme.makeCompactButton("发送打字", theme.accentColor(), Color.WHITE);
                 LinearLayout.LayoutParams tyLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1038,6 +1074,7 @@ public final class DocTabView {
 
                 btnRow.addView(btnView);
                 btnRow.addView(btnLoad);
+                btnRow.addView(btnHis);
                 btnRow.addView(btnType);
                 row.addView(btnRow);
 
@@ -1068,7 +1105,13 @@ public final class DocTabView {
     }
 
     private void showDocDetailDialog(PatientStore.DocRecord doc) {
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+
         ScrollView sv = new ScrollView(context);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        sv.setLayoutParams(svLp);
         TextView tv = new TextView(context);
         tv.setText(doc.text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -1076,10 +1119,19 @@ public final class DocTabView {
         tv.setPadding(theme.dp(18), theme.dp(12), theme.dp(18), theme.dp(12));
         tv.setTextIsSelectable(true);
         sv.addView(tv);
+        box.addView(sv);
 
-        new AlertDialog.Builder(context)
+        LinearLayout hisWrap = new LinearLayout(context);
+        hisWrap.setPadding(theme.dp(18), theme.dp(8), theme.dp(18), theme.dp(4));
+        Button btnDetailHis = theme.makePrimaryButton("HIS 分段录入");
+        btnDetailHis.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        hisWrap.addView(btnDetailHis);
+        box.addView(hisWrap);
+
+        AlertDialog detailDlg = new AlertDialog.Builder(context)
                 .setTitle(doc.type + " · " + doc.date + " " + doc.time)
-                .setView(sv)
+                .setView(box)
                 .setNeutralButton("删除", (d, w) -> {
                     PatientStore.Patient p = coordinator.getActivePatient();
                     if (p != null) {
@@ -1098,8 +1150,13 @@ public final class DocTabView {
                     loadArchivedDoc(doc);
                     coordinator.toast("已载入原记录，修改后归档可覆盖或另存");
                 })
-                .setPositiveButton("直接发送打字", (d, w) -> sendArchivedDocDirectly(doc))
+                .setPositiveButton("整篇发送打字", (d, w) -> sendArchivedDocDirectly(doc))
                 .show();
+
+        btnDetailHis.setOnClickListener(v -> {
+            detailDlg.dismiss();
+            openHisSectionModalForArchivedDoc(doc);
+        });
     }
 
     private void refreshOcrTypes() {
@@ -1627,6 +1684,15 @@ public final class DocTabView {
     public void refreshBleSnapshot(BleSessionManager.SessionSnapshot snapshot) {
         if (btnSendEsp32 == null) return;
         updateByteCounter();
+        boolean busyOrCountdown = (countdownLabel != null)
+                || snapshot.isTyping()
+                || coordinator.getBle().isBusyTyping();
+        if (btnHisSection != null) {
+            btnHisSection.setEnabled(!busyOrCountdown);
+            btnHisSection.setAlpha(busyOrCountdown ? 0.5f : 1.0f);
+            btnHisSection.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_BUTTON));
+            btnHisSection.setTextColor(theme.accentColor());
+        }
         if (countdownLabel != null) {
             btnSendEsp32.setText(countdownLabel);
             btnSendEsp32.setBackground(theme.rounded(UiTheme.COLOR_AMBER_TEXT, UiTheme.RADIUS_BUTTON));
@@ -1639,7 +1705,7 @@ public final class DocTabView {
             progressBar.setVisibility(View.VISIBLE);
             progressBar.setProgress(snapshot.getTypingProgressPercent());
         } else if (!snapshot.isConnected()) {
-            btnSendEsp32.setText("ESP32 未连接 · 前往绑定");
+            btnSendEsp32.setText("打字机未连接 · 前往绑定");
             btnSendEsp32.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
             progressBar.setVisibility(View.GONE);
         } else {
@@ -1877,58 +1943,65 @@ public final class DocTabView {
         });
     }
 
-    private void showSplitSectionDialog() {
+    private void openHisSectionModalForCurrentDoc() {
         String fullText = getCurrentBodyText();
         if (fullText.trim().isEmpty()) {
-            coordinator.toast("文书正文为空");
+            PatientStore.Patient p = coordinator.getActivePatient();
+            if (p != null && p.docs != null && !p.docs.isEmpty()) {
+                coordinator.toast("当前草稿为空，请从「已确认病历」选择文书分段录入");
+                showArchivedDocsMenuDialog();
+            } else {
+                coordinator.toast("文书正文为空");
+            }
             return;
         }
-        String[] splitParts = fullText.split("(?=【[^】]+】)");
-        List<String> rawParts = new ArrayList<>();
-        List<Integer> rawPartIndices = new ArrayList<>();
-        List<String> titles = new ArrayList<>();
-        List<String> bodies = new ArrayList<>();
-        for (int i = 0; i < splitParts.length; i++) {
-            String raw = splitParts[i];
-            rawParts.add(raw);
-            String p = raw.trim();
-            if (p.isEmpty()) continue;
-            rawPartIndices.add(i);
-            if (p.startsWith("【") && p.indexOf('】') > 1) {
-                int end = p.indexOf('】');
-                titles.add(p.substring(0, end + 1));
-                bodies.add(p.substring(end + 1).trim());
-            } else {
-                titles.add("段落 " + (titles.size() + 1));
-                bodies.add(p);
-            }
+        if (activeHisModal != null) {
+            activeHisModal.dismiss();
         }
-        String[] display = new String[titles.size()];
-        for (int i = 0; i < titles.size(); i++) {
-            String b = bodies.get(i);
-            int pending = YellowMarkEngine.countPending(b);
-            String mark = pending > 0 ? (" [" + pending + "处待核] ") : " ";
-            display[i] = titles.get(i) + mark + (b.length() > 26 ? b.substring(0, 26) + "..." : b);
+        activeHisModal = new HisSectionModal(
+                context,
+                coordinator,
+                activeDocType,
+                fullText,
+                updated -> {
+                    setBodyText(updated, true);
+                    coordinator.refreshAllTabs();
+                },
+                this::switchToReviewMode
+        );
+        activeHisModal.show();
+    }
+
+    private void openHisSectionModalForArchivedDoc(PatientStore.DocRecord doc) {
+        if (doc == null || doc.text == null || doc.text.trim().isEmpty()) {
+            coordinator.toast("该归档文书正文为空");
+            return;
         }
-        new AlertDialog.Builder(context)
-                .setTitle("按标题分段发送至电脑")
-                .setItems(display, (d, which) -> {
-                    final int targetRawIdx = rawPartIndices.get(which);
-                    coordinator.sendTextWithYellowGuard(bodies.get(which), true, () -> {
-                        StringBuilder rebuilt = new StringBuilder(fullText.length());
-                        for (int k = 0; k < rawParts.size(); k++) {
-                            if (k == targetRawIdx) {
-                                rebuilt.append(YellowMarkEngine.confirmAll(rawParts.get(k)));
-                            } else {
-                                rebuilt.append(rawParts.get(k));
-                            }
-                        }
-                        setBodyText(rebuilt.toString(), true);
-                        coordinator.refreshAllTabs();
-                    });
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        if (activeHisModal != null) {
+            activeHisModal.dismiss();
+        }
+        String label = doc.type != null && !doc.type.trim().isEmpty() ? doc.type : "已确认病历";
+        activeHisModal = new HisSectionModal(
+                context,
+                coordinator,
+                label,
+                doc.text,
+                updated -> {
+                    doc.text = updated;
+                    doc.pendingYellowCount = YellowMarkEngine.countPending(updated);
+                    doc.updatedAtMs = System.currentTimeMillis();
+                    if (editingDocId != null && editingDocId.equals(doc.id)) {
+                        setBodyText(updated, false);
+                    }
+                    coordinator.getStore().save();
+                    coordinator.refreshAllTabs();
+                },
+                () -> {
+                    loadArchivedDoc(doc);
+                    switchToReviewMode();
+                }
+        );
+        activeHisModal.show();
     }
 
     private void archiveCurrentDocument() {

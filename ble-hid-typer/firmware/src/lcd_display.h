@@ -1,30 +1,11 @@
 #pragma once
 
-#include <stddef.h>
-#include <stdint.h>
+// Source-compatible v0.5 names retained for sketches/tools that included the
+// original header. Implementations now live behind the shared display HAL.
+#include "hal/display_backend.h"
 
-enum class LcdMode : uint8_t {
-  IDLE,
-  RECEIVING,
-  TYPING,
-  DONE,
-  STOPPED,
-  ERROR
-};
+using LcdMode = DisplayMode;
+using LcdStatus = DisplayStatus;
 
-struct LcdStatus {
-  bool bleConnected = false;
-  bool usbReady = false;
-  bool numLockOff = false;
-  LcdMode mode = LcdMode::IDLE;
-  size_t rxBytes = 0;
-  size_t doneChars = 0;
-  size_t totalChars = 0;
-  uint8_t animFrame = 0;
-  uint8_t altMode = 1;  // 1 = GBK, 2 = UNICODE_DECIMAL
-  char customName[16] = "DEEPSEEK";
-  char message[24] = "";
-};
-
-bool lcdInit();
-void lcdRender(const LcdStatus &st);
+inline bool lcdInit() { return displayInit(); }
+inline void lcdRender(const LcdStatus &status) { displayRender(status); }

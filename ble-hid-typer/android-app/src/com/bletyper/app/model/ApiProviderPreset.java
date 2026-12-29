@@ -3,6 +3,7 @@ package com.bletyper.app.model;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Provider preset contract for Chat, ASR, and OCR endpoints.
@@ -26,6 +27,10 @@ public final class ApiProviderPreset {
     public static final String ID_ZHIPU = "zhipu";
     public static final String ID_DASHSCOPE = "dashscope";
     public static final String ID_CUSTOM = "custom";
+    public static final String UNIFIED_CAPABILITY_BADGE =
+            "一把 Key 自动覆盖：语音 ASR · 高清 OCR · 病历生成";
+    public static final String CUSTOM_CAPABILITY_BADGE =
+            "自定义兼容端点：手动配置 Chat、ASR 与 OCR 能力";
 
     public final String id;
     public final String displayName;
@@ -38,6 +43,12 @@ public final class ApiProviderPreset {
     public final OcrMode ocrMode;
     public final String ocrPath;
     public final String ocrModel;
+    /** True for presets whose Chat, ASR, and OCR modalities share one vendor key. */
+    public final boolean unifiedSingleKey;
+    /** Short, non-empty description suitable for a provider picker badge. */
+    public final String capabilityBadge;
+    /** Only the custom preset requires an explicit endpoint rather than a vendor default. */
+    public final boolean requiresCustomEndpoint;
 
     private static final List<ApiProviderPreset> PRESETS = Collections.unmodifiableList(Arrays.asList(
             new ApiProviderPreset(
@@ -130,6 +141,29 @@ public final class ApiProviderPreset {
         this.ocrMode = ocrMode != null ? ocrMode : OcrMode.OPENAI_VISION_CHAT;
         this.ocrPath = ocrPath != null ? ocrPath : "";
         this.ocrModel = ocrModel != null ? ocrModel : "";
+        String normalizedId = this.id.trim().toLowerCase(Locale.ROOT);
+        this.unifiedSingleKey = ID_DEEPSEEK.equals(normalizedId)
+                || ID_SILICONFLOW.equals(normalizedId)
+                || ID_ZHIPU.equals(normalizedId)
+                || ID_DASHSCOPE.equals(normalizedId);
+        this.capabilityBadge = unifiedSingleKey
+                ? UNIFIED_CAPABILITY_BADGE
+                : (ID_CUSTOM.equals(normalizedId)
+                        ? CUSTOM_CAPABILITY_BADGE
+                        : "兼容端点：请核对 Chat、ASR 与 OCR 模型能力");
+        this.requiresCustomEndpoint = ID_CUSTOM.equals(normalizedId);
+    }
+
+    public boolean isUnifiedSingleKey() {
+        return unifiedSingleKey;
+    }
+
+    public String getCapabilityBadge() {
+        return capabilityBadge;
+    }
+
+    public boolean doesRequireCustomEndpoint() {
+        return requiresCustomEndpoint;
     }
 
     public static List<ApiProviderPreset> presets() {
@@ -161,6 +195,54 @@ public final class ApiProviderPreset {
         return found != null ? found : defaultPreset();
     }
 
+    /** Returns the trimmed non-blank override, or the selected preset's own default. */
+    public static String resolveEffectiveBaseUrl(ApiProviderPreset preset, String overrideBaseUrl) {
+        return resolveEffectiveBaseUrl(preset, overrideBaseUrl, true);
+    }
+
+    /**
+     * Resolves a base URL. When {@code overrideEnabled} is false, a non-blank override is ignored.
+     * Custom presets never fall back to another vendor; a missing custom URL resolves to "".
+     */
+    public static String resolveEffectiveBaseUrl(
+            ApiProviderPreset preset, String overrideBaseUrl, boolean overrideEnabled) {
+        ApiProviderPreset selected = preset != null ? preset : defaultPreset();
+        return effectiveValue(selected.baseUrl, overrideBaseUrl, overrideEnabled);
+    }
+
+    /** Returns the trimmed non-blank chat override, or the selected preset's own chat model. */
+    public static String resolveEffectiveChatModel(ApiProviderPreset preset, String overrideChatModel) {
+        return resolveEffectiveChatModel(preset, overrideChatModel, true);
+    }
+
+    public static String resolveEffectiveChatModel(
+            ApiProviderPreset preset, String overrideChatModel, boolean overrideEnabled) {
+        ApiProviderPreset selected = preset != null ? preset : defaultPreset();
+        return effectiveValue(selected.chatModel, overrideChatModel, overrideEnabled);
+    }
+
+    /** Returns the trimmed non-blank ASR override, or the selected preset's own ASR model. */
+    public static String resolveEffectiveAsrModel(ApiProviderPreset preset, String overrideAsrModel) {
+        return resolveEffectiveAsrModel(preset, overrideAsrModel, true);
+    }
+
+    public static String resolveEffectiveAsrModel(
+            ApiProviderPreset preset, String overrideAsrModel, boolean overrideEnabled) {
+        ApiProviderPreset selected = preset != null ? preset : defaultPreset();
+        return effectiveValue(selected.asrModel, overrideAsrModel, overrideEnabled);
+    }
+
+    /** Returns the trimmed non-blank OCR override, or the selected preset's own OCR model. */
+    public static String resolveEffectiveOcrModel(ApiProviderPreset preset, String overrideOcrModel) {
+        return resolveEffectiveOcrModel(preset, overrideOcrModel, true);
+    }
+
+    public static String resolveEffectiveOcrModel(
+            ApiProviderPreset preset, String overrideOcrModel, boolean overrideEnabled) {
+        ApiProviderPreset selected = preset != null ? preset : defaultPreset();
+        return effectiveValue(selected.ocrModel, overrideOcrModel, overrideEnabled);
+    }
+
     public static String resolveEndpointUrl(String baseUrl, String path) {
         String cleanBase = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
         String cleanPath = path == null ? "" : path.trim();
@@ -171,5 +253,12 @@ public final class ApiProviderPreset {
             cleanPath = "/" + cleanPath;
         }
         return cleanBase + cleanPath;
+    }
+
+    private static String effectiveValue(String presetDefault, String override, boolean overrideEnabled) {
+        if (overrideEnabled && override != null && !override.trim().isEmpty()) {
+            return override.trim();
+        }
+        return presetDefault != null ? presetDefault.trim() : "";
     }
 }

@@ -11,33 +11,67 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
 
+import com.bletyper.app.ble.BleDeviceMatcher;
 import com.bletyper.app.ble.BleSessionManager;
 
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * BLE HID typer protocol controller synchronized with {@link BleSessionManager}.
- * Preserves the ESP32-S3 NUS GATT protocol (CMD_BEGIN..CMD_SET_MODE) across all screens.
+ * Discovers the compile-verified ESP32-S3 medpulse～HID hardware families (color TFT,
+ * headless mini, XIAO ESP32S3, and OLED). The Android encoder uses only legacy NUS
+ * opcodes, so NUS is bound preferentially whenever both NUS and the v0.6 shared service
+ * are present; shared-only v0.6 devices are rejected without writing NUS opcodes.
  */
 public final class BleHidController {
 
-    private static final String TARGET_NAME = "BLE-Typer-S3";
-    private static final UUID SERVICE_UUID = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
-    private static final UUID RX_CHAR_UUID = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
-    private static final UUID TX_CHAR_UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+    private static final UUID SHARED_SERVICE_UUID = UUID.fromString(BleDeviceMatcher.SHARED_SERVICE_UUID);
+    private static final UUID LEGACY_SERVICE_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_SERVICE_UUID);
+    private static final UUID LEGACY_RX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_RX_CHAR_UUID);
+    private static final UUID LEGACY_TX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_TX_CHAR_UUID);
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    public static final class DiscoveredDevice {
+        public final BluetoothDevice device;
+        public final String displayName;
+        public final String address;
+        public final int rssi;
+        public final boolean matchedByUuid;
+
+        public DiscoveredDevice(BluetoothDevice device, String displayName, String address,
+                                int rssi, boolean matchedByUuid) {
+            this.device = device;
+            this.displayName = displayName;
+            this.address = address;
+            this.rssi = rssi;
+            this.matchedByUuid = matchedByUuid;
+        }
+    }
+
+    public interface ScanDeviceListener {
+        void onDiscoveredDevicesChanged(List<DiscoveredDevice> devices);
+    }
 
     private static final byte CMD_BEGIN = 0x01;
     private static final byte CMD_CHUNK = 0x02;
@@ -54,16 +88,28 @@ public final class BleHidController {
         void onHardwareStatus(int usbReady, int numLockOn, String lcdName, String toastMsg);
     }
 
+    public interface TypingEventListener {
+        void onTypingProgress(long batchId, int done, int total);
+        void onTypingCompleted(long batchId, int typedChars);
+        void onTypingStopped(long batchId, int done, int total);
+        void onTypingError(long batchId, String message);
+    }
+
     private final Context appContext;
     private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final BleSessionManager session = BleSessionManager.getInstance();
     private final Object writeLock = new Object();
+    private final Object batchLock = new Object();
+    private final AtomicLong typingBatchSeq = new AtomicLong(0L);
+    private volatile long activeTypingBatchId = 0L;
+    private final CopyOnWriteArrayList<TypingEventListener> typingListeners = new CopyOnWriteArrayList<>();
 
     private BluetoothAdapter btAdapter;
     private BluetoothLeScanner scanner;
     private BluetoothGattCharacteristic rxChar;
     private BluetoothGattCharacteristic txChar;
+    private volatile boolean legacyNusBound = false;
 
     private volatile boolean scanning = false;
     private volatile boolean sending = false;
@@ -75,6 +121,11 @@ public final class BleHidController {
     private volatile int numLockStatus = -1;
     private volatile String lcdName = "DEEPSEEK";
     private HardwareStatusListener statusListener;
+    private ScanDeviceListener scanDeviceListener;
+    private final Object scanLock = new Object();
+    private final Map<String, DiscoveredDevice> discoveredDevices = new LinkedHashMap<>();
+    private Runnable autoConnectRunnable;
+    private Runnable scanTimeoutRunnable;
 
     public BleHidController(Context context) {
         this.appContext = context.getApplicationContext();
@@ -90,6 +141,114 @@ public final class BleHidController {
 
     public void setHardwareStatusListener(HardwareStatusListener listener) {
         this.statusListener = listener;
+    }
+
+    public void setScanDeviceListener(ScanDeviceListener listener) {
+        this.scanDeviceListener = listener;
+        notifyDiscoveredDevicesChanged();
+    }
+
+    public List<DiscoveredDevice> getDiscoveredDevices() {
+        synchronized (scanLock) {
+            return Collections.unmodifiableList(new ArrayList<>(discoveredDevices.values()));
+        }
+    }
+
+    private void notifyDiscoveredDevicesChanged() {
+        ScanDeviceListener listener = scanDeviceListener;
+        if (listener == null) return;
+        List<DiscoveredDevice> snapshot = getDiscoveredDevices();
+        mainHandler.post(() -> listener.onDiscoveredDevicesChanged(snapshot));
+    }
+
+    public void addTypingEventListener(TypingEventListener listener) {
+        if (listener != null && !typingListeners.contains(listener)) {
+            typingListeners.add(listener);
+        }
+    }
+
+    public void removeTypingEventListener(TypingEventListener listener) {
+        if (listener != null) {
+            typingListeners.remove(listener);
+        }
+    }
+
+    private boolean hasLiveBleTransport() {
+        return session.getGatt() != null && rxChar != null && legacyNusBound && session.isConnected();
+    }
+
+    private void restoreConnectedIfAlive() {
+        if (hasLiveBleTransport()) {
+            session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+        }
+    }
+
+    private long consumeActiveBatchId() {
+        synchronized (batchLock) {
+            long id = activeTypingBatchId;
+            activeTypingBatchId = 0L;
+            return id;
+        }
+    }
+
+    private boolean consumeMatchingBatchId(long expectedBatchId) {
+        if (expectedBatchId <= 0L) return false;
+        synchronized (batchLock) {
+            if (activeTypingBatchId == expectedBatchId) {
+                activeTypingBatchId = 0L;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private void notifyTypingProgress(long batchId, int done, int total) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingProgress(batchId, done, total);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingCompleted(long batchId, int typedChars) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingCompleted(batchId, typedChars);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingStopped(long batchId, int done, int total) {
+        if (typingListeners.isEmpty()) return;
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingStopped(batchId, done, total);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void notifyTypingError(long batchId, String message) {
+        if (typingListeners.isEmpty()) return;
+        final String safeMsg = (message == null || message.trim().isEmpty()) ? "打字过程出错" : message.trim();
+        mainHandler.post(() -> {
+            for (TypingEventListener l : typingListeners) {
+                try {
+                    l.onTypingError(batchId, safeMsg);
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     public boolean isScanning() {
@@ -173,6 +332,11 @@ public final class BleHidController {
                 coordinator.toast("当前设备不支持低功耗蓝牙扫描");
                 return;
             }
+            synchronized (scanLock) {
+                discoveredDevices.clear();
+            }
+            notifyDiscoveredDevicesChanged();
+            cancelScanTimers();
             scanning = true;
             session.updateState(BleSessionManager.ConnectionState.CONNECTING);
             try {
@@ -183,19 +347,37 @@ public final class BleHidController {
                 coordinator.toast("缺少蓝牙扫描权限");
                 return;
             }
-            mainHandler.postDelayed(() -> {
+            scanTimeoutRunnable = () -> {
                 if (scanning) {
                     stopScan();
                     if (!isConnected()) {
                         session.updateState(BleSessionManager.ConnectionState.DISCONNECTED);
-                        coordinator.toast("未发现 BLE-Typer-S3，请确认开发板已通电");
+                        List<DiscoveredDevice> found = getDiscoveredDevices();
+                        if (found.isEmpty()) {
+                            coordinator.toast("未发现 medpulse～HID 硬件打字机，请确认开发板已通电");
+                        } else {
+                            coordinator.toast("已发现 " + found.size() + " 台硬件打字机，请在列表中点选连接");
+                        }
                     }
                 }
-            }, 10000);
+            };
+            mainHandler.postDelayed(scanTimeoutRunnable, 10000);
         });
     }
 
+    private void cancelScanTimers() {
+        if (autoConnectRunnable != null) {
+            mainHandler.removeCallbacks(autoConnectRunnable);
+            autoConnectRunnable = null;
+        }
+        if (scanTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(scanTimeoutRunnable);
+            scanTimeoutRunnable = null;
+        }
+    }
+
     public void stopScan() {
+        cancelScanTimers();
         if (scanning && scanner != null) {
             try {
                 scanner.stopScan(scanCallback);
@@ -205,30 +387,96 @@ public final class BleHidController {
         scanning = false;
     }
 
+    public void connectToDiscoveredDevice(DiscoveredDevice target) {
+        if (target == null || target.device == null) return;
+        stopScan();
+        session.updateDeviceInfo(target.displayName, target.address);
+        session.updateState(BleSessionManager.ConnectionState.CONNECTING);
+        connectToDevice(target.device);
+    }
+
     public void disconnect() {
         stopScan();
+        synchronized (scanLock) {
+            discoveredDevices.clear();
+        }
+        notifyDiscoveredDevicesChanged();
+        consumeActiveBatchId();
         sending = false;
         rxChar = null;
         txChar = null;
+        legacyNusBound = false;
+        CountDownLatch l = writeLatch;
+        if (l != null) l.countDown();
         session.disconnectAndClose();
     }
 
     private final ScanCallback scanCallback = new ScanCallback() {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
+            if (result == null) return;
             BluetoothDevice dev = result.getDevice();
+            if (dev == null) return;
             String name = null;
             try {
                 name = dev.getName();
             } catch (SecurityException ignored) {
             }
-            if (name == null && result.getScanRecord() != null) {
-                name = result.getScanRecord().getDeviceName();
+            ScanRecord record = result.getScanRecord();
+            if ((name == null || name.trim().isEmpty()) && record != null) {
+                name = record.getDeviceName();
             }
-            if (name != null && name.contains(TARGET_NAME)) {
-                stopScan();
-                session.updateDeviceInfo(name, dev.getAddress());
-                connectToDevice(dev);
+            List<String> serviceUuids = new ArrayList<>();
+            if (record != null) {
+                List<ParcelUuid> parcelUuids = record.getServiceUuids();
+                if (parcelUuids != null) {
+                    for (ParcelUuid pu : parcelUuids) {
+                        if (pu != null && pu.getUuid() != null) {
+                            serviceUuids.add(pu.getUuid().toString());
+                        }
+                    }
+                }
+                Map<ParcelUuid, byte[]> serviceData = record.getServiceData();
+                if (serviceData != null) {
+                    for (ParcelUuid pu : serviceData.keySet()) {
+                        if (pu != null && pu.getUuid() != null) {
+                            serviceUuids.add(pu.getUuid().toString());
+                        }
+                    }
+                }
+            }
+
+            if (!BleDeviceMatcher.matches(name, serviceUuids)) {
+                return;
+            }
+
+            String address = dev.getAddress() != null ? dev.getAddress() : "";
+            String displayName = BleDeviceMatcher.formatDisplayName(name, address);
+            boolean matchedByUuid = BleDeviceMatcher.hasSupportedServiceUuid(serviceUuids);
+            DiscoveredDevice entry = new DiscoveredDevice(dev, displayName, address, result.getRssi(), matchedByUuid);
+
+            int totalCount;
+            boolean isFirstDiscovery;
+            synchronized (scanLock) {
+                boolean wasEmpty = discoveredDevices.isEmpty();
+                discoveredDevices.put(address.isEmpty() ? displayName : address, entry);
+                totalCount = discoveredDevices.size();
+                isFirstDiscovery = wasEmpty && totalCount == 1;
+            }
+            notifyDiscoveredDevicesChanged();
+
+            if (isFirstDiscovery) {
+                autoConnectRunnable = () -> {
+                    if (!scanning || isConnected()) return;
+                    List<DiscoveredDevice> current = getDiscoveredDevices();
+                    if (current.size() == 1) {
+                        connectToDiscoveredDevice(current.get(0));
+                    }
+                };
+                mainHandler.postDelayed(autoConnectRunnable, 1500);
+            } else if (totalCount > 1 && autoConnectRunnable != null) {
+                mainHandler.removeCallbacks(autoConnectRunnable);
+                autoConnectRunnable = null;
             }
         }
     };
@@ -257,10 +505,18 @@ public final class BleHidController {
                 } catch (SecurityException ignored) {
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                long abortedBatch = consumeActiveBatchId();
+                boolean wasTyping = sending || session.isTyping() || abortedBatch > 0L;
                 sending = false;
                 rxChar = null;
                 txChar = null;
+                legacyNusBound = false;
+                CountDownLatch l = writeLatch;
+                if (l != null) l.countDown();
                 session.disconnectAndClose();
+                if (wasTyping) {
+                    notifyTypingError(abortedBatch, "蓝牙打字机连接已断开");
+                }
             }
         }
 
@@ -276,11 +532,7 @@ public final class BleHidController {
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             if (status != BluetoothGatt.GATT_SUCCESS) return;
-            BluetoothGattService srv = g.getService(SERVICE_UUID);
-            if (srv == null) return;
-            rxChar = srv.getCharacteristic(RX_CHAR_UUID);
-            txChar = srv.getCharacteristic(TX_CHAR_UUID);
-            if (rxChar == null || txChar == null) return;
+            if (!bindLegacyNusGatt(g)) return;
             try {
                 g.setCharacteristicNotification(txChar, true);
                 BluetoothGattDescriptor cccd = txChar.getDescriptor(CCCD_UUID);
@@ -300,6 +552,32 @@ public final class BleHidController {
                 writePacketSync(new byte[]{CMD_SET_MODE, (byte) typingMode});
                 writePacketSync(new byte[]{CMD_STATUS});
             }, "BleConnectSync").start(), 250);
+        }
+
+        private boolean bindLegacyNusGatt(BluetoothGatt g) {
+            BluetoothGattService legacyService = g.getService(LEGACY_SERVICE_UUID);
+            BluetoothGattCharacteristic legacyRx = legacyService != null
+                    ? legacyService.getCharacteristic(LEGACY_RX_CHAR_UUID) : null;
+            BluetoothGattCharacteristic legacyTx = legacyService != null
+                    ? legacyService.getCharacteristic(LEGACY_TX_CHAR_UUID) : null;
+            BluetoothGattService sharedService = g.getService(SHARED_SERVICE_UUID);
+            BleDeviceMatcher.GattBindingDecision binding = BleDeviceMatcher.selectGattBinding(
+                    legacyService != null, legacyRx != null, legacyTx != null, sharedService != null);
+            if (!binding.allowsLegacyOpcodeWrites()) {
+                rxChar = null;
+                txChar = null;
+                legacyNusBound = false;
+                String message = binding == BleDeviceMatcher.GattBindingDecision.INCOMPATIBLE_SHARED_ONLY
+                        ? "该硬件仅提供 v0.6 新协议 GATT 服务，当前 Android 端只支持 NUS 指令编码，未发送任何指令"
+                        : "未找到可用的 NUS 服务或 RX/TX 特征值，未发送任何指令";
+                session.disconnectAndClose();
+                session.updateError(message);
+                return false;
+            }
+            rxChar = legacyRx;
+            txChar = legacyTx;
+            legacyNusBound = true;
+            return true;
         }
 
         @Override
@@ -323,7 +601,7 @@ public final class BleHidController {
     private boolean writePacketSync(byte[] data) {
         synchronized (writeLock) {
             BluetoothGatt g = session.getGatt();
-            if (!isConnected() || g == null || rxChar == null) return false;
+            if (!isConnected() || g == null || rxChar == null || !legacyNusBound) return false;
             writeLatch = new CountDownLatch(1);
             boolean ok;
             try {
@@ -343,8 +621,9 @@ public final class BleHidController {
                 writeLatch.await(1500, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
+                return false;
             }
-            return true;
+            return hasLiveBleTransport();
         }
     }
 
@@ -362,17 +641,28 @@ public final class BleHidController {
         }, "BleSetName").start();
     }
 
-    public void startSendText(String content, AppCoordinator coordinator) {
+    public long startSendText(String content, AppCoordinator coordinator) {
+        if (!hasLiveBleTransport()) {
+            coordinator.toast("蓝牙打字机未连接");
+            notifyTypingError(0L, "蓝牙打字机未连接");
+            return 0L;
+        }
         if (content == null || content.isEmpty()) {
             coordinator.toast("待发送内容为空");
-            return;
+            notifyTypingError(0L, "待发送内容为空");
+            return 0L;
         }
         byte[] utf8 = content.getBytes(StandardCharsets.UTF_8);
         if (utf8.length > 32 * 1024) {
             coordinator.toast("文本超过 32KB 上限，请分段发送");
-            return;
+            notifyTypingError(0L, "文本超过 32KB 上限，请分段发送");
+            return 0L;
         }
 
+        final long batchId = typingBatchSeq.incrementAndGet();
+        synchronized (batchLock) {
+            activeTypingBatchId = batchId;
+        }
         sending = true;
         session.clearStopTypingRequest();
         session.updateTypingProgress(0, content.length());
@@ -385,10 +675,15 @@ public final class BleHidController {
                 }
                 int step = chunkPayloadSize;
                 for (int offset = 0; offset < utf8.length; offset += step) {
-                    if (session.isStopTypingRequested()) {
-                        writePacketSync(new byte[]{CMD_STOP});
+                    if (session.isStopTypingRequested() || activeTypingBatchId != batchId) {
+                        if (hasLiveBleTransport()) {
+                            writePacketSync(new byte[]{CMD_STOP});
+                        }
                         sending = false;
-                        session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+                        restoreConnectedIfAlive();
+                        if (consumeMatchingBatchId(batchId)) {
+                            notifyTypingStopped(batchId, 0, content.length());
+                        }
                         return;
                     }
                     int len = Math.min(step, utf8.length - offset);
@@ -408,20 +703,26 @@ public final class BleHidController {
                 sending = false;
             } catch (Exception e) {
                 sending = false;
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                coordinator.runOnUi(() -> coordinator.toast("发送失败：" + e.getMessage()));
+                restoreConnectedIfAlive();
+                if (consumeMatchingBatchId(batchId)) {
+                    String err = "发送失败：" + e.getMessage();
+                    coordinator.runOnUi(() -> coordinator.toast(err));
+                    notifyTypingError(batchId, err);
+                }
             }
         }, "BleSendText").start();
+        return batchId;
     }
 
     public void sendStopCommand() {
+        consumeActiveBatchId();
         session.requestStopTyping();
         sending = false;
         new Thread(() -> {
-            writePacketSync(new byte[]{CMD_STOP});
-            if (session.isConnected()) {
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
+            if (hasLiveBleTransport()) {
+                writePacketSync(new byte[]{CMD_STOP});
             }
+            restoreConnectedIfAlive();
         }, "BleStop").start();
     }
 
@@ -451,21 +752,37 @@ public final class BleHidController {
 
             String toastMsg = null;
             if ("typing".equals(state)) {
-                session.updateTypingProgress(done, total);
-                session.updateState(BleSessionManager.ConnectionState.TYPING);
+                long batchId = activeTypingBatchId;
+                if (batchId > 0L && hasLiveBleTransport()) {
+                    session.updateTypingProgress(done, total);
+                    session.updateState(BleSessionManager.ConnectionState.TYPING);
+                    notifyTypingProgress(batchId, done, total);
+                }
             } else if ("done".equals(state)) {
+                long batchId = consumeActiveBatchId();
                 sending = false;
                 session.updateTypingProgress(total, total);
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                toastMsg = "病历输入完成（共 " + done + " 字）";
+                restoreConnectedIfAlive();
+                if (batchId > 0L) {
+                    toastMsg = "病历输入完成（共 " + done + " 字）";
+                    notifyTypingCompleted(batchId, done);
+                }
             } else if ("stopped".equals(state)) {
+                long batchId = consumeActiveBatchId();
                 sending = false;
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                toastMsg = "已停止打字（已完成 " + done + "/" + total + " 字）";
+                restoreConnectedIfAlive();
+                if (batchId > 0L) {
+                    toastMsg = "已停止打字（已完成 " + done + "/" + total + " 字）";
+                    notifyTypingStopped(batchId, done, total);
+                }
             } else if ("error".equals(state)) {
+                long batchId = consumeActiveBatchId();
                 sending = false;
-                session.updateState(BleSessionManager.ConnectionState.CONNECTED);
-                toastMsg = msg.isEmpty() ? "打字过程出错" : msg;
+                restoreConnectedIfAlive();
+                if (batchId > 0L) {
+                    toastMsg = msg.isEmpty() ? "打字过程出错" : msg;
+                    notifyTypingError(batchId, toastMsg);
+                }
             }
 
             final String finalToast = toastMsg;

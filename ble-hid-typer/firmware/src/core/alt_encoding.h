@@ -9,6 +9,12 @@ namespace karute_alt {
 
 enum class Mode : uint8_t { GBK = 1, UNICODE_DECIMAL = 2 };
 
+static_assert(static_cast<uint8_t>(Mode::GBK) == 1 &&
+                  static_cast<uint8_t>(Mode::UNICODE_DECIMAL) == 2,
+              "wire/NVS encoding mode values changed");
+static_assert(sizeof(kGbkPairs) / sizeof(kGbkPairs[0]) == 21791,
+              "strict GBK mapping table size changed unexpectedly");
+
 // Strict UTF-8, with no replacement characters or truncated sequences.
 inline bool decode(const char *text, size_t length, size_t &index,
                    uint32_t &codepoint) {
@@ -78,11 +84,17 @@ inline bool outputCode(Mode mode, uint32_t codepoint, uint16_t &value) {
   return true;
 }
 
-inline uint8_t keypadUsage(char digit) {
-  if (digit == '0') return 0x62;
-  if (digit >= '1' && digit <= '9') return 0x59 + (digit - '1');
-  return 0;
+inline constexpr uint8_t keypadUsage(char digit) {
+  return digit == '0'
+             ? 0x62
+             : (digit >= '1' && digit <= '9'
+                    ? static_cast<uint8_t>(0x59 + (digit - '1'))
+                    : 0);
 }
+
+static_assert(keypadUsage('0') == 0x62 && keypadUsage('1') == 0x59 &&
+                  keypadUsage('5') == 0x5D && keypadUsage('9') == 0x61,
+              "Alt+numpad HID usage mapping changed");
 
 inline unsigned decimalDigits(uint16_t value) {
   unsigned count = 1;

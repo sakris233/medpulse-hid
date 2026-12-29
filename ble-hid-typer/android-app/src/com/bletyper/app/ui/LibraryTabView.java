@@ -26,8 +26,8 @@ import java.util.List;
 
 /**
  * Tab 3: Clinical Reference Library.
- * 4 sections: 药品库 (19,900 drugs) / 范文库 (5 categories x 6 essays = 30 all selectable)
- * / 病种库 (23 depts, 1,113 diseases) / 自定义模板 (full create/edit/delete + AI/photo extract).
+ * 4 sections: 药品库 (20,031 drugs) / 范文库 (5 categories x 6 essays = 30 all selectable)
+ * / 病种库 (23 depts, 1,178 diseases) / 自定义模板 (full create/edit/delete + AI/photo extract).
  */
 public final class LibraryTabView {
 
@@ -81,6 +81,48 @@ public final class LibraryTabView {
         if (sectionIndex < 0 || sectionIndex >= 4) return;
         this.activeSection = sectionIndex;
         updateSectionUi();
+        refreshActiveSection();
+    }
+
+    private void refreshActiveSection() {
+        OfflineDataRepo repo = coordinator.getRepo();
+        if (repo != null && repo.hasIdleDatasets()) {
+            repo.preloadAsync(false);
+        }
+        if (activeSection == SEC_DRUGS) {
+            renderDrugs(etDrugSearch != null ? etDrugSearch.getText().toString() : "");
+        } else if (activeSection == SEC_FANWEN) {
+            renderFanwen();
+        } else if (activeSection == SEC_DISEASES) {
+            renderDiseases(etDiseaseSearch != null ? etDiseaseSearch.getText().toString() : "");
+        } else if (activeSection == SEC_CUSTOM_TPL) {
+            renderCustomTemplates();
+        }
+    }
+
+    private LinearLayout buildStatusMessageCard(String title, String message, boolean isError, Runnable onRetry) {
+        LinearLayout card = theme.makeCard();
+        card.setPadding(theme.dp(16), theme.dp(16), theme.dp(16), theme.dp(16));
+
+        TextView tvTitle = theme.makeSectionTitle(title);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvTitle.setTextColor(isError ? UiTheme.COLOR_RED_TEXT : UiTheme.COLOR_TEXT_PRIMARY);
+        card.addView(tvTitle);
+
+        TextView tvMsg = theme.makeSecondaryLabel(message);
+        tvMsg.setPadding(0, theme.dp(6), 0, onRetry != null ? theme.dp(12) : 0);
+        card.addView(tvMsg);
+
+        if (onRetry != null) {
+            LinearLayout btnRow = new LinearLayout(context);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.START);
+            Button btnRetry = theme.makeCompactButton("重试加载", theme.accentColor(), android.graphics.Color.WHITE);
+            btnRetry.setOnClickListener(v -> onRetry.run());
+            btnRow.addView(btnRetry);
+            card.addView(btnRow);
+        }
+        return card;
     }
 
     private LinearLayout buildView() {
@@ -171,14 +213,50 @@ public final class LibraryTabView {
 
     private void renderDrugs(String query) {
         OfflineDataRepo repo = coordinator.getRepo();
+        OfflineDataRepo.LoadState state = repo.getDrugState();
         int count = repo.getDrugCount();
-        tvDrugStat.setText(count > 0
-                ? ("离线药品库共 " + count + " 种说明书 · 断网可用")
-                : "离线药品索引加载中...");
         drugListContainer.removeAllViews();
-        if (count == 0) return;
 
-        for (OfflineDataRepo.DrugSummary dr : repo.searchDrugs(query, 35)) {
+        if (state == OfflineDataRepo.LoadState.FAILED) {
+            tvDrugStat.setText("离线药品库加载失败");
+            tvDrugStat.setTextColor(UiTheme.COLOR_RED_TEXT);
+            String err = repo.getDrugError();
+            drugListContainer.addView(buildStatusMessageCard(
+                    "离线药品库加载失败",
+                    (err == null || err.isEmpty()) ? "无法读取离线药品索引，请点击重试。" : err,
+                    true,
+                    () -> repo.retryDrugsAsync(() -> coordinator.runOnUi(this::refresh))));
+            return;
+        }
+
+        if (state != OfflineDataRepo.LoadState.READY || count == 0) {
+            if (state == OfflineDataRepo.LoadState.IDLE) {
+                repo.preloadAsync(false);
+            }
+            tvDrugStat.setText("离线药品索引加载中...");
+            tvDrugStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+            drugListContainer.addView(buildStatusMessageCard(
+                    "正在加载离线药品库",
+                    "正在后台读取 20,031 种离线药品说明书索引，请稍候...",
+                    false,
+                    null));
+            return;
+        }
+
+        tvDrugStat.setText("离线药品库共 " + count + " 种说明书 · 断网可用");
+        tvDrugStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+
+        List<OfflineDataRepo.DrugSummary> results = repo.searchDrugs(query, 35);
+        if (results.isEmpty()) {
+            drugListContainer.addView(buildStatusMessageCard(
+                    "未检索到匹配药品",
+                    "请尝试输入其他药品通用名、拼音首字母或适应证关键词。",
+                    false,
+                    null));
+            return;
+        }
+
+        for (OfflineDataRepo.DrugSummary dr : results) {
             LinearLayout card = theme.makeCard();
             card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
 
@@ -253,14 +331,38 @@ public final class LibraryTabView {
 
     private void renderFanwen() {
         OfflineDataRepo repo = coordinator.getRepo();
+        OfflineDataRepo.LoadState state = repo.getFanwenState();
         List<String> cats = repo.getTemplateCategories();
         fanwenCatRow.removeAllViews();
         fanwenListContainer.removeAllViews();
 
-        if (cats.isEmpty()) {
-            tvFanwenStat.setText("内置范文加载中...");
+        if (state == OfflineDataRepo.LoadState.FAILED) {
+            tvFanwenStat.setText("内置范文库加载失败");
+            tvFanwenStat.setTextColor(UiTheme.COLOR_RED_TEXT);
+            String err = repo.getFanwenError();
+            fanwenListContainer.addView(buildStatusMessageCard(
+                    "内置范文库加载失败",
+                    (err == null || err.isEmpty()) ? "无法读取内置病历范文库，请点击重试。" : err,
+                    true,
+                    () -> repo.retryFanwenAsync(() -> coordinator.runOnUi(this::refresh))));
             return;
         }
+
+        if (state != OfflineDataRepo.LoadState.READY || cats.isEmpty()) {
+            if (state == OfflineDataRepo.LoadState.IDLE) {
+                repo.preloadAsync(false);
+            }
+            tvFanwenStat.setText("内置规范范文加载中...");
+            tvFanwenStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+            fanwenListContainer.addView(buildStatusMessageCard(
+                    "正在加载内置范文库",
+                    "正在读取规范病历范文数据，请稍候...",
+                    false,
+                    null));
+            return;
+        }
+
+        tvFanwenStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
         if (selectedFanwenCategory.isEmpty() || !cats.contains(selectedFanwenCategory)) {
             selectedFanwenCategory = cats.get(0);
         }
@@ -323,7 +425,7 @@ public final class LibraryTabView {
         }
     }
 
-    // ==================== Section 2: Diseases (23 Depts / 1,113 Diseases) ====================
+    // ==================== Section 2: Diseases (23 Depts / 1,178 Diseases) ====================
     private View buildDiseasesPane() {
         LinearLayout pane = new LinearLayout(context);
         pane.setOrientation(LinearLayout.VERTICAL);
@@ -357,14 +459,51 @@ public final class LibraryTabView {
 
     private void renderDiseases(String query) {
         OfflineDataRepo repo = coordinator.getRepo();
+        OfflineDataRepo.LoadState state = repo.getDiseaseState();
         int count = repo.getDiseaseCount();
-        tvDiseaseStat.setText(count > 0
-                ? ("23 科室 · 共 " + count + " 种中西医病种参考")
-                : "病种知识库加载中...");
         diseaseListContainer.removeAllViews();
-        if (count == 0) return;
 
-        for (OfflineDataRepo.DiseaseItem d : repo.searchDiseases(query, 40)) {
+        if (state == OfflineDataRepo.LoadState.FAILED) {
+            tvDiseaseStat.setText("病种知识库加载失败");
+            tvDiseaseStat.setTextColor(UiTheme.COLOR_RED_TEXT);
+            String err = repo.getDiseaseError();
+            diseaseListContainer.addView(buildStatusMessageCard(
+                    "病种知识库加载失败",
+                    (err == null || err.isEmpty()) ? "无法读取中西医病种知识库，请点击重试。" : err,
+                    true,
+                    () -> repo.retryDiseasesAsync(() -> coordinator.runOnUi(this::refresh))));
+            return;
+        }
+
+        if (state != OfflineDataRepo.LoadState.READY || count == 0) {
+            if (state == OfflineDataRepo.LoadState.IDLE) {
+                repo.preloadAsync(false);
+            }
+            tvDiseaseStat.setText("病种知识库加载中...");
+            tvDiseaseStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+            diseaseListContainer.addView(buildStatusMessageCard(
+                    "正在加载病种知识库",
+                    "正在后台读取中西医病种知识库，请稍候...",
+                    false,
+                    null));
+            return;
+        }
+
+        int deptCount = repo.getDiseaseDepartmentCount();
+        tvDiseaseStat.setText((deptCount > 0 ? deptCount : 23) + " 科室 · 共 " + count + " 种中西医病种参考");
+        tvDiseaseStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
+
+        List<OfflineDataRepo.DiseaseItem> results = repo.searchDiseases(query, 40);
+        if (results.isEmpty()) {
+            diseaseListContainer.addView(buildStatusMessageCard(
+                    "未检索到匹配病种",
+                    "请尝试输入其他西医诊断、中医病名或科室关键词。",
+                    false,
+                    null));
+            return;
+        }
+
+        for (OfflineDataRepo.DiseaseItem d : results) {
             LinearLayout card = theme.makeCard();
             card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
 
@@ -658,6 +797,10 @@ public final class LibraryTabView {
 
     public void refresh() {
         updateSectionUi();
+        OfflineDataRepo repo = coordinator.getRepo();
+        if (repo != null && repo.hasIdleDatasets()) {
+            repo.preloadAsync(false);
+        }
         renderDrugs(etDrugSearch != null ? etDrugSearch.getText().toString() : "");
         renderFanwen();
         renderDiseases(etDiseaseSearch != null ? etDiseaseSearch.getText().toString() : "");

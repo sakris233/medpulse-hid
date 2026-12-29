@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>病历打字通 v0.4 — 临床交互预览</title>
+  <link rel="icon" id="appFavicon" href="data:," />
+  <title>medpulse～HID v0.6 — 临床交互预览</title>
   <style>
     :root {
       --canvas: #F5F5F7;
@@ -634,6 +635,50 @@
       height: 22px;
       border-radius: 999px;
     }
+    .icon-picker-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .icon-tile {
+      background: var(--card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-control);
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .icon-tile.active {
+      border: 2px solid var(--accent);
+      padding: 11px 9px;
+    }
+    .icon-thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      object-fit: cover;
+      margin-bottom: 4px;
+      border: 1px solid var(--border-subtle);
+    }
+    .brand-title-row {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    .brand-header-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+    }
     .endpoint-box {
       background: var(--surface);
       border-radius: 8px;
@@ -642,6 +687,118 @@
       color: var(--text-secondary);
       line-height: 1.55;
       word-break: break-all;
+      white-space: pre-wrap;
+    }
+    .cap-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .cap-badge.custom {
+      background: var(--amber-bg);
+      color: var(--amber-text);
+    }
+    .api-key-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .api-key-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-control);
+      padding: 0 4px 0 12px;
+      min-width: 0;
+    }
+    .api-key-wrap:focus-within {
+      border-color: var(--accent);
+      background: var(--card);
+    }
+    .api-key-wrap input {
+      border: none;
+      background: transparent;
+      padding: 9px 4px 9px 0;
+      flex: 1;
+      min-width: 0;
+    }
+    .api-key-wrap input:focus {
+      border: none;
+      background: transparent;
+    }
+    .eye-btn {
+      width: 32px;
+      height: 32px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+    .eye-btn.active { color: var(--accent); }
+    .accordion-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 2px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .accordion-body {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .field-dimmed {
+      opacity: 0.55;
+      pointer-events: none;
+    }
+    .his-countdown-num {
+      font-size: 52px;
+      font-weight: 700;
+      line-height: 1.1;
+      text-align: center;
+      color: var(--accent);
+      margin: 10px 0 4px;
+    }
+    .his-countdown-num.paused { color: var(--text-muted); }
+    .his-prompt {
+      font-size: 14.5px;
+      font-weight: 700;
+      text-align: center;
+      color: var(--text-primary);
+      line-height: 1.45;
+      margin: 4px 0 8px;
+    }
+    .his-ctrl-grid {
+      display: flex;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    .his-section-card {
+      background: var(--card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card);
+      padding: 12px 14px;
+      cursor: pointer;
+    }
+    .his-section-card.current {
+      border: 2px solid var(--accent);
     }
     .divider {
       height: 1px;
@@ -930,8 +1087,11 @@
 </head>
 <body>
   <div class="page-header">
-    <h1>病历打字通 v0.4 — 安卓原生界面 1:1 交互预览</h1>
-    <p>4 Tab 临床动线 · 新入院语音自动填表 · 已确认病历二级菜单与病程隔离 · 双色采集卡与 GBK/Unicode 双编码切换</p>
+    <div class="brand-title-row">
+      <img id="headerBrandIcon" class="brand-header-icon" alt="medpulse～HID" />
+      <h1>medpulse～HID v0.6 — 安卓原生界面 1:1 交互预览</h1>
+    </div>
+    <p>双桌面图标动态切换 · 多开发板蓝牙自动发现 · 极简单 Key 大模型设置 · HIS 分段录入与离线临床资料库</p>
   </div>
 
   <div class="workspace">
@@ -1000,7 +1160,7 @@
             <div class="status-tile" id="homeBleStatusTile">
               <svg class="icon icon-sm" style="color:var(--text-secondary);" viewBox="0 0 24 24"><path d="M7 7.5l9.5 9L12 20.5v-17l4.5 4-9.5 9"/></svg>
               <div class="col" style="min-width:0;">
-                <span class="muted" style="font-size:11px;">ESP32</span>
+                <span class="muted" style="font-size:11px;">硬件打字机</span>
                 <div class="row" style="gap:6px;">
                   <span class="status-dot" id="homeBleDot"></span>
                   <span class="tnum" id="homeBleText" style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">未连接</span>
@@ -1143,7 +1303,7 @@
 
             <div class="tool-row">
               <span class="tool-link" id="btnInsertExam">常规查体</span>
-              <span class="tool-link" id="btnSplitSend">分段发送</span>
+              <span class="tool-link" id="btnSplitSend">HIS 分段</span>
               <span class="tool-link accent" id="btnArchiveDoc">归档文书</span>
               <span class="tool-link danger" id="btnClearDoc">清空</span>
             </div>
@@ -1162,7 +1322,10 @@
           <div class="progress-track hidden" id="sendProgressTrack">
             <div class="progress-fill" id="sendProgressFill"></div>
           </div>
-          <button class="btn-primary" id="btnSendEsp32" style="margin-top:8px;">ESP32 未连接 · 前往绑定</button>
+          <div class="row" style="margin-top:8px;">
+            <button class="btn-secondary" id="btnOpenHisModal" style="flex:1;background:var(--accent-soft);color:var(--accent);padding:11px 10px;">HIS 分段录入</button>
+            <button class="btn-primary" id="btnSendEsp32" style="flex:1.35;">打字机未连接 · 前往绑定</button>
+          </div>
         </div>
 
         <!-- ==================== TAB 2: 资料库 ==================== -->
@@ -1177,7 +1340,7 @@
           <!-- Section: Drugs -->
           <div class="col" style="gap:10px;" id="libSecDrugs">
             <div class="card" style="padding:12px;">
-              <input type="text" id="libDrugSearch" placeholder="检索 19,900 种药品（中文名 / 拼音 / 适应证）" />
+              <input type="text" id="libDrugSearch" placeholder="检索 20,031 种药品（中文名 / 拼音 / 适应证）" />
               <div class="muted tnum" id="libDrugStat" style="margin-top:6px;"></div>
             </div>
             <div class="col" style="gap:8px;" id="libDrugList"></div>
@@ -1193,7 +1356,7 @@
           <!-- Section: Diseases -->
           <div class="col hidden" style="gap:10px;" id="libSecDiseases">
             <div class="card" style="padding:12px;">
-              <input type="text" id="libDiseaseSearch" placeholder="检索 23 科室 1,113 种中西医病种" />
+              <input type="text" id="libDiseaseSearch" placeholder="检索 23 科室 1,178 种中西医病种" />
               <div class="muted tnum" id="libDiseaseStat" style="margin-top:6px;"></div>
             </div>
             <div class="col" style="gap:8px;" id="libDiseaseList"></div>
@@ -1221,31 +1384,70 @@
             <button class="btn-secondary" id="btnSaveDoctor" style="margin-top:10px;">保存医生信息</button>
           </div>
 
-          <!-- Theme Accent Selector (4 accents) -->
+          <!-- Appearance: Theme Accent + Dual App Icon Switcher -->
           <div class="card">
-            <div class="sec-title">主题主色</div>
+            <div class="sec-title">外观</div>
             <div class="muted" style="margin-top:4px;">纯中性浅色画布搭配单主色，即时生效并本地持久化</div>
             <div class="accent-grid" id="setAccentGrid"></div>
+            <div class="divider"></div>
+            <div style="font-size:14px;font-weight:700;color:var(--text-primary);">应用图标</div>
+            <div class="muted" style="margin-top:2px;">切换桌面启动图标，保留全部本地病历草稿</div>
+            <div class="icon-picker-grid" id="setIconGrid"></div>
           </div>
 
-          <!-- LLM API Presets (5 presets, DeepSeek default #0) -->
+          <!-- LLM API Presets (Minimal Single-Key + Collapsible Advanced) -->
           <div class="card">
-            <div class="sec-title">大模型 API 配置</div>
+            <div class="between">
+              <span class="sec-title">大模型 API 配置</span>
+              <span id="btnPasteApiKey" style="font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;">粘贴 Key</span>
+            </div>
             <div class="col" style="gap:8px;margin-top:10px;">
               <select id="setApiPreset"></select>
-              <div class="endpoint-box" id="setEndpointSummary"></div>
-              <input type="text" id="setBaseUrl" placeholder="API Base URL" />
-              <div class="row">
-                <input type="text" id="setChatModel" placeholder="Chat 模型" />
-                <input type="text" id="setAsrModel" placeholder="ASR 模型" />
+              <div class="cap-badge" id="setCapabilityBadge">
+                <svg class="icon icon-sm" id="iconCapabilityBadge" viewBox="0 0 24 24"><path d="M12 3.5L19 6.5V12c0 5.5-7 8.5-7 8.5S5 17.5 5 12V6.5l7-3z"/></svg>
+                <span id="setCapabilityText">一把 Key 自动覆盖：语音 ASR · 高清 OCR · 病历生成</span>
               </div>
-              <input type="text" id="setOcrModel" placeholder="OCR 模型" />
-              <input type="password" id="setApiKey" placeholder="API Key（仅存本机，不进入备份）" />
-              <div class="row" style="margin-top:4px;">
-                <button class="btn-secondary" id="btnTestConn" style="flex:1;">一键测试连接</button>
-                <button class="btn-primary" id="btnSaveApi" style="flex:1;">保存配置</button>
+              <div class="api-key-group">
+                <div class="api-key-wrap">
+                  <input type="password" id="setApiKey" placeholder="输入 API Key（仅存本机）" />
+                  <button type="button" class="eye-btn" id="btnToggleApiKey" aria-label="切换 API Key 显隐">
+                    <svg class="icon" id="iconApiKeyEye" viewBox="0 0 24 24"><path d="M2.5 12C5.5 6.5 9 4.5 12 4.5s6.5 2 9.5 7.5c-3 5.5-6.5 7.5-9.5 7.5S5.5 17.5 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+                  </button>
+                </div>
+                <button class="btn-compact accent" id="btnTestConn" style="height:40px;padding:0 12px;">测试连接</button>
               </div>
               <div class="badge hidden tnum" id="setTestResult" style="padding:8px 10px;white-space:normal;"></div>
+
+              <div class="divider" style="margin:6px 0 2px;"></div>
+              <div class="accordion-head" id="btnToggleApiAdvanced">
+                <span style="font-size:12px;font-weight:700;color:var(--text-secondary);">高级设置（自定义地址与模型覆写）</span>
+                <div class="row" style="gap:6px;">
+                  <span class="badge badge-neutral" id="setAdvancedTag">默认路由</span>
+                  <svg class="icon icon-sm" id="iconAdvancedChevron" style="color:var(--text-muted);" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+                </div>
+              </div>
+
+              <div class="accordion-body hidden" id="apiAdvancedBody">
+                <div class="between" id="apiOverrideSwitchRow" style="background:var(--surface);border-radius:8px;padding:8px 10px;">
+                  <div class="col" style="flex:1;">
+                    <span style="font-size:13px;font-weight:600;">启用自定义覆写</span>
+                    <span class="muted" style="font-size:11px;">关闭时 100% 走当前厂商官方统一默认路由</span>
+                  </div>
+                  <div class="toggle-switch" id="swCustomOverride"><div class="toggle-knob"></div></div>
+                </div>
+                <div class="badge badge-amber hidden" id="apiCustomEndpointNote" style="padding:8px 10px;white-space:normal;">自定义兼容端点需填写 API Base URL 与对应模型名</div>
+                <input type="text" id="setBaseUrl" placeholder="API Base URL（留空使用厂商默认）" />
+                <div class="row">
+                  <input type="text" id="setChatModel" placeholder="Chat 模型" />
+                  <input type="text" id="setAsrModel" placeholder="ASR 模型" />
+                </div>
+                <input type="text" id="setOcrModel" placeholder="OCR 模型" />
+                <div class="endpoint-box" id="setEndpointSummary"></div>
+                <div class="row" style="margin-top:2px;">
+                  <button class="btn-secondary" id="btnResetApiAdvanced" style="flex:1;">恢复默认</button>
+                  <button class="btn-primary" id="btnSaveApi" style="flex:1;">保存配置</button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1281,13 +1483,14 @@
             </div>
           </div>
 
-          <!-- ESP32 BLE Management -->
+          <!-- Multi-Board BLE Management -->
           <div class="card">
             <div class="between">
-              <span class="sec-title">ESP32-S3 蓝牙打字机</span>
+              <span class="sec-title">medpulse～HID 硬件打字机</span>
               <button class="btn-compact accent" id="btnSetBleConn">连接设备</button>
             </div>
-            <div class="muted tnum" id="setBleSub" style="margin-top:6px;">未连接 · 点击右上角连接 BLE-Typer-S3</div>
+            <div class="muted" style="margin-top:4px;">兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机</div>
+            <div class="muted tnum" id="setBleSub" style="margin-top:4px;">未连接 · 点击右上角扫描兼容开发板</div>
             <div class="row" style="margin-top:10px;">
               <span class="badge badge-green" id="setUsbBadge">USB 键盘: 就绪</span>
               <span class="badge badge-green" id="setNumBadge">NumLock: 开启</span>
@@ -1309,7 +1512,7 @@
             </div>
           </div>
 
-          <div class="muted tnum" id="setVersionFooter" style="text-align:center;padding:8px 0;">病历打字通 v0.4（v0.4.0） · 纯本地离线病历与蓝牙打字助手</div>
+          <div class="muted tnum" id="setVersionFooter" style="text-align:center;padding:8px 0;">medpulse～HID v0.6（v0.6.0） · 纯本地离线病历与蓝牙打字助手</div>
         </div>
 
         <!-- Bottom 4-Tab Bar -->
@@ -1464,6 +1667,65 @@
           </div>
         </div>
 
+        <!-- ==================== DEDICATED MODAL 3: HIS 分段录入 ==================== -->
+        <div class="overlay" id="hisSectionOverlay" style="z-index:55;">
+          <div class="overlay-top">
+            <div class="col" style="min-width:0;flex:1;">
+              <span class="sec-title" id="hisModalTitle">HIS 分段录入</span>
+              <span class="muted tnum" id="hisModalSub" style="margin-top:2px;">共 0 段 · 严禁输出段标题</span>
+            </div>
+            <span id="btnCloseHisModal" style="font-size:13.5px;font-weight:600;color:var(--text-secondary);cursor:pointer;padding-left:10px;">关闭</span>
+          </div>
+
+          <div class="overlay-body">
+            <!-- Mode B Launch Card -->
+            <div class="card" id="hisSeqLaunchCard">
+              <div class="between">
+                <span class="sec-title">顺序连打模式</span>
+                <div class="row" style="gap:4px;">
+                  <span class="muted" style="font-size:11px;">换框</span>
+                  <span class="pill his-delay-pill tnum" data-delay="2" style="padding:4px 10px;font-size:11px;">2秒</span>
+                  <span class="pill active his-delay-pill tnum" data-delay="3" style="padding:4px 10px;font-size:11px;">3秒</span>
+                  <span class="pill his-delay-pill tnum" data-delay="5" style="padding:4px 10px;font-size:11px;">5秒</span>
+                </div>
+              </div>
+              <div class="muted" style="margin-top:6px;">逐段仅发送纯正文，段间自动倒计时留出鼠标切换 HIS 输入框时间</div>
+              <button class="btn-primary tnum" id="btnStartHisSequential" style="margin-top:12px;">按顺序逐段连打（每段留 3 秒换框）</button>
+            </div>
+
+            <!-- Mode B Active Stepper Control Card -->
+            <div class="card hidden" id="hisSeqControlCard">
+              <div class="between">
+                <span class="badge badge-accent" id="hisSeqPhaseBadge">换框倒计时</span>
+                <span class="badge badge-neutral tnum" id="hisSeqStepBadge">第 1/5 段</span>
+              </div>
+              <div class="his-countdown-num tnum" id="hisSeqCountdown">3</div>
+              <div class="his-prompt tnum" id="hisSeqPrompt">请点击 HIS 的「主诉」框（第 1/5 段）</div>
+              <div class="progress-track hidden" id="hisSeqProgressTrack" style="margin-bottom:10px;">
+                <div class="progress-fill" id="hisSeqProgressFill"></div>
+              </div>
+              <div class="sub-item" id="hisSeqPreviewBox">
+                <div class="muted tnum" id="hisSeqPreviewMeta" style="font-size:11px;">即将输入纯正文（不含段标题）</div>
+                <div id="hisSeqPreviewBody" style="margin-top:4px;font-size:12.5px;color:var(--text-primary);white-space:pre-wrap;"></div>
+              </div>
+              <div class="his-ctrl-grid" id="hisSeqActiveControls">
+                <button class="btn-compact accent" id="btnHisSeqPauseResume" style="flex:1.1;height:38px;">暂停</button>
+                <button class="btn-compact" id="btnHisSeqSkip" style="flex:1;height:38px;">跳过本段</button>
+                <button class="btn-compact" id="btnHisSeqRetry" style="flex:1;height:38px;">重打本段</button>
+                <button class="btn-compact danger" id="btnHisSeqStop" style="flex:0.8;height:38px;">停止</button>
+              </div>
+              <div class="row hidden" id="hisSeqFinishedControls" style="margin-top:12px;">
+                <button class="btn-secondary" id="btnHisSeqRestart" style="flex:1;">重新顺序连打</button>
+                <button class="btn-primary" id="btnHisSeqBackList" style="flex:1;">返回分段列表</button>
+              </div>
+            </div>
+
+            <!-- Mode A Section List -->
+            <div class="muted" style="padding:0 2px;">按段点选输入（点击任意段落即发送纯正文，不含段标题）</div>
+            <div class="col" style="gap:8px;" id="hisSectionList"></div>
+          </div>
+        </div>
+
         <!-- Generic Modal Dialog -->
         <div class="dialog-mask" id="dialogMask">
           <div class="dialog-box">
@@ -1482,7 +1744,7 @@
     <div class="side-panel">
       <div class="side-card">
         <div class="between">
-          <span class="sec-title">ESP32-S3 0.96 寸屏幕联动</span>
+          <span class="sec-title">硬件打字机 0.96 寸屏幕联动</span>
           <span class="badge badge-neutral tnum">2x 视图</span>
         </div>
         <div class="lcd-bezel">
@@ -1505,12 +1767,13 @@
       </div>
 
       <div class="side-card">
-        <div class="sec-title">临床质控与设计规范核对</div>
+        <div class="sec-title">临床质控与 v0.6 升级核对</div>
         <div class="col" style="gap:8px;margin-top:10px;font-size:12.5px;color:var(--text-secondary);line-height:1.55;">
-          <div>1. 标黄待核校对：正文中的待核项以柔和琥珀色标记，单点即刻转正常黑字，发送至 ESP32 前自动拦截未核对项。</div>
-          <div>2. 出院 14 天留存：已出院患者展示剩余清理天数，到期自动清理，期内支持一键召回住院。</div>
-          <div>3. 资料库完整开放：5 大类共 30 份内置范文全部可选，自定义模板支持新建、编辑、删除与 AI 提取。</div>
-          <div>4. 本地 JSON 备份：支持导出不含 API Key 的标准备份，导入支持合并或覆盖两种策略。</div>
+          <div>1. 极简单 Key API 设置：默认仅展示厂商选择、1 行能力说明与单行 API Key（带显隐眼标与行内测试连接），高级地址与模型覆写默认折叠。</div>
+          <div>2. HIS 无标题分段录入：按段点选发送严格剥离「主诉」「【主诉】」等段标题，顺序连打提供 3 秒换框倒计时与暂停/继续/跳过/重打/停止。</div>
+          <div>3. 标黄待核校对：单段点打可仅确认本段并精准回写原文，顺序连打前自动拦截未核对项。</div>
+          <div>4. 离线资料库与本地备份：20,031 种药品、30 份范文、1,178 种病种与自定义模板完整可用，JSON 备份不含 API Key。</div>
+          <div>5. medpulse～HID 品牌与双图标：默认「正式临床版」与「累趴下的女仆」无感切换并持久化，兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机。</div>
         </div>
       </div>
     </div>
@@ -1519,7 +1782,7 @@
   <div class="toast" id="toast"></div>
   <script src="preview_data.js"></script>
   <script>
-    const D = window.PREVIEW_DATA || { totalDrugs: 19900, totalDiseases: 1113, fanwen: {}, diseases: [], drugs: [] };
+    const D = window.PREVIEW_DATA || { totalDrugs: 20031, totalDiseases: 1178, fanwen: {}, diseases: [], drugs: [] };
     const $ = (id) => document.getElementById(id);
     const DAY_MS = 24 * 60 * 60 * 1000;
     const RETENTION_DAYS = 14;
@@ -1532,13 +1795,44 @@
       { id: 'graphite', label: '石墨灰', hex: '#27272A', soft: 'rgba(39,39,42,0.10)', border: 'rgba(39,39,42,0.28)' }
     ];
 
-    const API_PRESETS = [
-      { id: 'deepseek', name: 'DeepSeek 官方', baseUrl: 'https://api.deepseek.com', chatPath: '/v1/chat/completions', chatModel: 'deepseek-chat', asrPath: '/v1/tools/asr', asrModel: 'deepseek-asr', ocrPath: '/v1/tools/ocr', ocrModel: 'deepseek-ocr' },
-      { id: 'siliconflow', name: '硅基流动 (SiliconFlow)', baseUrl: 'https://api.siliconflow.cn', chatPath: '/v1/chat/completions', chatModel: 'deepseek-ai/DeepSeek-V3', asrPath: '/v1/audio/transcriptions', asrModel: 'FunAudioLLM/SenseVoiceSmall', ocrPath: '/v1/chat/completions', ocrModel: 'Qwen/Qwen2.5-VL-72B-Instruct' },
-      { id: 'zhipu', name: '智谱 AI (GLM)', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', chatPath: '/chat/completions', chatModel: 'glm-4-plus', asrPath: '/audio/transcriptions', asrModel: 'glm-asr', ocrPath: '/chat/completions', ocrModel: 'glm-4v-plus' },
-      { id: 'dashscope', name: '阿里云百炼 (Qwen)', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', chatPath: '/chat/completions', chatModel: 'qwen-plus', asrPath: '/audio/transcriptions', asrModel: 'paraformer-v2', ocrPath: '/chat/completions', ocrModel: 'qwen-vl-max' },
-      { id: 'custom', name: '自定义 (OpenAI 兼容)', baseUrl: '', chatPath: '/v1/chat/completions', chatModel: 'gpt-4o-mini', asrPath: '/v1/audio/transcriptions', asrModel: 'whisper-1', ocrPath: '/v1/chat/completions', ocrModel: 'gpt-4o-mini' }
+    const APP_ICONS = [
+      { id: 'formal', title: '正式临床版', sub: '默认桌面图标', src: 'data:image/png;base64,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' },
+      { id: 'maid', title: '累趴下的女仆', sub: '硬件同款趣味图标', src: 'data:image/png;base64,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' }
     ];
+
+    const UNIFIED_CAPABILITY_BADGE = '一把 Key 自动覆盖：语音 ASR · 高清 OCR · 病历生成';
+    const CUSTOM_CAPABILITY_BADGE = '自定义兼容端点：手动配置 Chat、ASR 与 OCR 能力';
+
+    const API_PRESETS = [
+      { id: 'deepseek', name: 'DeepSeek 官方', baseUrl: 'https://api.deepseek.com', chatPath: '/v1/chat/completions', chatModel: 'deepseek-chat', asrPath: '/v1/tools/asr', asrModel: 'deepseek-asr', ocrPath: '/v1/tools/ocr', ocrModel: 'deepseek-ocr', unifiedSingleKey: true, requiresCustomEndpoint: false, capabilityBadge: UNIFIED_CAPABILITY_BADGE },
+      { id: 'siliconflow', name: '硅基流动 (SiliconFlow)', baseUrl: 'https://api.siliconflow.cn', chatPath: '/v1/chat/completions', chatModel: 'deepseek-ai/DeepSeek-V3', asrPath: '/v1/audio/transcriptions', asrModel: 'FunAudioLLM/SenseVoiceSmall', ocrPath: '/v1/chat/completions', ocrModel: 'Qwen/Qwen2.5-VL-72B-Instruct', unifiedSingleKey: true, requiresCustomEndpoint: false, capabilityBadge: UNIFIED_CAPABILITY_BADGE },
+      { id: 'zhipu', name: '智谱 AI (GLM)', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', chatPath: '/chat/completions', chatModel: 'glm-4-plus', asrPath: '/audio/transcriptions', asrModel: 'glm-asr', ocrPath: '/chat/completions', ocrModel: 'glm-4v-plus', unifiedSingleKey: true, requiresCustomEndpoint: false, capabilityBadge: UNIFIED_CAPABILITY_BADGE },
+      { id: 'dashscope', name: '阿里云百炼 (Qwen)', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', chatPath: '/chat/completions', chatModel: 'qwen-plus', asrPath: '/audio/transcriptions', asrModel: 'paraformer-v2', ocrPath: '/chat/completions', ocrModel: 'qwen-vl-max', unifiedSingleKey: true, requiresCustomEndpoint: false, capabilityBadge: UNIFIED_CAPABILITY_BADGE },
+      { id: 'custom', name: '自定义 (OpenAI 兼容)', baseUrl: '', chatPath: '/v1/chat/completions', chatModel: 'gpt-4o-mini', asrPath: '/v1/audio/transcriptions', asrModel: 'whisper-1', ocrPath: '/v1/chat/completions', ocrModel: 'gpt-4o-mini', unifiedSingleKey: false, requiresCustomEndpoint: true, capabilityBadge: CUSTOM_CAPABILITY_BADGE }
+    ];
+
+    function resolveEffectiveValue(presetDefault, overrideVal, overrideEnabled) {
+      if (overrideEnabled && overrideVal && String(overrideVal).trim()) {
+        return String(overrideVal).trim();
+      }
+      return String(presetDefault || '').trim();
+    }
+    function resolveEffectiveBaseUrl(preset, overrideVal, overrideEnabled) {
+      const p = preset || API_PRESETS[0];
+      return resolveEffectiveValue(p.baseUrl, overrideVal, p.requiresCustomEndpoint || overrideEnabled);
+    }
+    function resolveEffectiveChatModel(preset, overrideVal, overrideEnabled) {
+      const p = preset || API_PRESETS[0];
+      return resolveEffectiveValue(p.chatModel, overrideVal, p.requiresCustomEndpoint || overrideEnabled);
+    }
+    function resolveEffectiveAsrModel(preset, overrideVal, overrideEnabled) {
+      const p = preset || API_PRESETS[0];
+      return resolveEffectiveValue(p.asrModel, overrideVal, p.requiresCustomEndpoint || overrideEnabled);
+    }
+    function resolveEffectiveOcrModel(preset, overrideVal, overrideEnabled) {
+      const p = preset || API_PRESETS[0];
+      return resolveEffectiveValue(p.ocrModel, overrideVal, p.requiresCustomEndpoint || overrideEnabled);
+    }
 
     // ==================== YellowMarkEngine (1:1 Mirror) ====================
     const MARKER_PREFIX = '{{待核:';
@@ -1648,6 +1942,281 @@
       return out;
     }
     window.sanitizeForTyping = sanitizeForTyping;
+
+    // ==================== HisSectionEngine (1:1 Mirror) ====================
+    const HIS_TITLE_ALIASES = (() => {
+      const map = new Map();
+      const norm = (v) => String(v || '').trim().replace(/[\s\u3000]+/g, '').toLowerCase();
+      const add = (canon, ...aliases) => {
+        map.set(norm(canon), canon);
+        aliases.forEach(a => map.set(norm(a), canon));
+      };
+      add('主诉', 'chiefcomplaint', 'chiefcomplaints');
+      add('现病史', 'historyofpresentillness', 'presentillness');
+      add('既往史', 'pasthistory', 'pastmedicalhistory', '过去史', '既往病史');
+      add('个人史', 'personalhistory');
+      add('婚育史', 'maritalandchildbearinghistory', '婚姻生育史', '月经婚育史');
+      add('家族史', 'familyhistory');
+      add('体格检查', 'physicalexamination', '查体', '体格检查结果');
+      add('专科检查', 'specialistexamination', 'specializedexamination', '专科情况', '专科查体');
+      add('辅助检查', 'auxiliaryexamination', 'auxiliaryexaminations', '辅助检查结果');
+      add('病例特点', 'casesummary', '病例摘要');
+      add('初步诊断', 'preliminarydiagnosis', 'initialdiagnosis', '入院诊断');
+      add('鉴别诊断', 'differentialdiagnosis');
+      add('拟诊讨论', 'diagnosticdiscussion', '诊断讨论');
+      add('拟诊讨论与诊断依据', '诊断依据', '拟诊讨论及诊断依据');
+      add('诊疗计划', 'treatmentplan', 'treatmentplanning', '诊治计划', '处理计划');
+      add('今日查房情况', '查房情况', '今日病情');
+      add('辅助检查回报', '检查回报', '辅助检查结果回报');
+      add('诊疗调整意见', '诊疗意见', '治疗调整意见', '查房意见');
+      add('查房医师与时间', '查房时间', '查房医师');
+      add('病情汇报', '病史汇报');
+      add('查房查体与分析', '查体与分析', '查房分析');
+      add('入院情况', 'admissionstatus', 'admissioncondition');
+      add('诊疗经过', 'treatmentcourse', '诊治经过', '治疗经过', '住院经过');
+      add('出院情况', 'dischargestatus', 'dischargecondition');
+      add('出院诊断', 'dischargediagnosis', '最后诊断', 'finaldiagnosis');
+      add('出院医嘱', 'dischargeinstructions', 'dischargeadvice', '出院指导', '出院带药');
+      add('术前诊断', 'preoperativediagnosis');
+      add('手术名称', 'operationname', 'procedurename');
+      add('手术经过', 'operationcourse', 'operativeprocedure');
+      add('术后处理', 'postoperativemanagement', '术后医嘱');
+      add('会诊目的', 'consultationpurpose');
+      add('会诊意见', 'consultationopinion');
+      add('抢救经过', 'resuscitationcourse');
+      add('交班摘要', 'handoversummary', '交班小结');
+      add('接班计划', 'takeoverplan', '接班诊疗计划');
+      return { get: (raw) => map.get(norm(raw)) || null };
+    })();
+
+    const HIS_BRACKET_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(?:(\*\*|__)[ \t]*)?([【\[])[ \t]*([^】\]:：\r\n]+?)[ \t]*([】\]])(?:[ \t]*(\*\*|__))?[ \t]*([:：])?[ \t]*/;
+    const HIS_EXPLICIT_FULLWIDTH_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(?:(\*\*|__)[ \t]*)?【([^【】\r\n]{2,16})】(?:[ \t]*(\*\*|__))?[ \t]*([:：])?[ \t]*/;
+    const HIS_BOLD_COLON_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(\*\*|__)[ \t]*([^:：\r\n*_]+?)[ \t]*[:：][ \t]*(\2)[ \t]*/;
+    const HIS_COLON_RE = /^([ \t]*(?:#{1,6}[ \t]*)?)(?:(\*\*|__)[ \t]*)?([^:：\r\n*_]+?)[ \t]*(?:(\*\*|__)[ \t]*)?([:：])[ \t]*/;
+    const HIS_MD_ONLY_RE = /^([ \t]*#{1,6}[ \t]*)([^:：【】\[\]\r\n]+?)[ \t]*$/;
+
+    function isValidCustomBracketTitle(raw) {
+      const t = String(raw || '').trim();
+      if (t.length < 2 || t.length > 16) return false;
+      if (/[。！？；]/.test(t)) return false;
+      if (t.includes('{{') || t.includes('}}') || t.includes('待核:') || t.includes('待核：')) return false;
+      return true;
+    }
+
+    function matchHisHeaderLine(line) {
+      let m = line.match(HIS_BRACKET_RE);
+      if (m) {
+        const matchB = (m[3] === '【' && m[5] === '】') || (m[3] === '[' && m[5] === ']');
+        const matchEm = (!m[2] && !m[6]) || (m[2] && m[2] === m[6]);
+        if (matchB && matchEm) {
+          return { rawTitle: m[4], matchedLength: m[0].length, explicitFullwidth: m[3] === '【' };
+        }
+      }
+      m = line.match(HIS_EXPLICIT_FULLWIDTH_RE);
+      if (m) {
+        const matchEm = (!m[2] && !m[4]) || (m[2] && m[2] === m[4]);
+        if (matchEm) {
+          return { rawTitle: m[3], matchedLength: m[0].length, explicitFullwidth: true };
+        }
+      }
+      m = line.match(HIS_BOLD_COLON_RE);
+      if (m) return { rawTitle: m[3], matchedLength: m[0].length, explicitFullwidth: false };
+      m = line.match(HIS_COLON_RE);
+      if (m) {
+        const matchEm = (!m[2] && !m[4]) || (m[2] && m[2] === m[4]);
+        if (matchEm) return { rawTitle: m[3], matchedLength: m[0].length, explicitFullwidth: false };
+      }
+      m = line.match(HIS_MD_ONLY_RE);
+      if (m) return { rawTitle: m[2], matchedLength: m[0].length, explicitFullwidth: false };
+      return null;
+    }
+
+    function parseHisSections(documentText) {
+      if (!documentText || !String(documentText).trim()) return [];
+      const doc = String(documentText);
+      const len = doc.length;
+      const headers = [];
+      let lineStart = 0;
+      while (lineStart < len) {
+        let contentEnd = lineStart;
+        while (contentEnd < len && doc[contentEnd] !== '\r' && doc[contentEnd] !== '\n') contentEnd++;
+        let lineEnd = contentEnd;
+        if (lineEnd < len) {
+          if (doc[lineEnd] === '\r' && lineEnd + 1 < len && doc[lineEnd + 1] === '\n') lineEnd += 2;
+          else lineEnd++;
+        }
+        const line = doc.slice(lineStart, contentEnd);
+        const match = matchHisHeaderLine(line);
+        if (match) {
+          const canon = HIS_TITLE_ALIASES.get(match.rawTitle);
+          if (canon) {
+            headers.push({ lineStart, matchedPrefixEnd: lineStart + match.matchedLength, canonicalTitle: canon });
+          } else if (match.explicitFullwidth && isValidCustomBracketTitle(match.rawTitle)) {
+            headers.push({ lineStart, matchedPrefixEnd: lineStart + match.matchedLength, canonicalTitle: match.rawTitle.trim() });
+          }
+        }
+        lineStart = lineEnd;
+      }
+
+      const cleanBodyFn = (rawBody) => sanitizeForTyping(confirmAllMarks(rawBody));
+
+      if (!headers.length) {
+        return [{
+          index: 0, title: '正文', rawHeader: '', rawBody: doc,
+          cleanBody: cleanBodyFn(doc), startOffset: 0, endOffset: len,
+          hasPendingMarkers: countPendingMarks(doc) > 0,
+          pendingMarkerCount: countPendingMarks(doc)
+        }];
+      }
+
+      return headers.map((h, i) => {
+        const nextStart = i + 1 < headers.length ? headers[i + 1].lineStart : len;
+        let bodyStart = h.matchedPrefixEnd;
+        while (bodyStart < nextStart && /\s/.test(doc[bodyStart])) bodyStart++;
+        let rawHeader, rawBody, bodyEnd;
+        if (bodyStart >= nextStart) {
+          bodyStart = h.matchedPrefixEnd;
+          bodyEnd = h.matchedPrefixEnd;
+          rawHeader = doc.slice(h.lineStart, bodyStart);
+          rawBody = '';
+        } else {
+          bodyEnd = nextStart;
+          while (bodyEnd > bodyStart && /\s/.test(doc[bodyEnd - 1])) bodyEnd--;
+          rawHeader = doc.slice(h.lineStart, bodyStart);
+          rawBody = doc.slice(bodyStart, bodyEnd);
+        }
+        const pendCount = countPendingMarks(rawBody);
+        return {
+          index: i,
+          title: h.canonicalTitle,
+          rawHeader,
+          rawBody,
+          cleanBody: cleanBodyFn(rawBody),
+          startOffset: h.lineStart,
+          endOffset: bodyEnd,
+          hasPendingMarkers: pendCount > 0,
+          pendingMarkerCount: pendCount
+        };
+      });
+    }
+
+    function replaceHisSectionBody(originalDoc, section, newRawBody) {
+      const bodyStart = section.startOffset + section.rawHeader.length;
+      if (originalDoc.slice(section.startOffset, bodyStart) !== section.rawHeader
+          || originalDoc.slice(bodyStart, section.endOffset) !== section.rawBody) {
+        throw new Error('Section is stale or does not belong to this document');
+      }
+      return originalDoc.slice(0, bodyStart) + newRawBody + originalDoc.slice(section.endOffset);
+    }
+
+    // ==================== SequentialTypingState (1:1 Mirror) ====================
+    class SequentialTypingState {
+      constructor(switchDelaySeconds = 3) {
+        this.sections = [];
+        this.phase = 'IDLE';
+        this.currentIndex = -1;
+        this.remainingSeconds = 0;
+        this.switchDelaySeconds = Math.max(1, Number(switchDelaySeconds) || 3);
+        this.completedIndexes = new Set();
+        this.skippedIndexes = new Set();
+      }
+      _hasStored() { return this.currentIndex >= 0 && this.currentIndex < this.sections.length; }
+      _isAvail() { return this._hasStored() && ['COUNTDOWN', 'TYPING', 'PAUSED'].includes(this.phase); }
+      snapshot() {
+        return {
+          phase: this.phase,
+          currentIndex: this.currentIndex,
+          remainingSeconds: this.remainingSeconds,
+          switchDelaySeconds: this.switchDelaySeconds,
+          currentSection: this._isAvail() ? this.sections[this.currentIndex] : null,
+          sections: [...this.sections],
+          completedIndexes: new Set(this.completedIndexes),
+          skippedIndexes: new Set(this.skippedIndexes)
+        };
+      }
+      start(sections, delay = this.switchDelaySeconds) {
+        this.switchDelaySeconds = Math.max(1, Number(delay) || 3);
+        this.sections = Array.isArray(sections) ? [...sections] : [];
+        this.completedIndexes.clear();
+        this.skippedIndexes.clear();
+        if (!this.sections.length) {
+          this.phase = 'IDLE'; this.currentIndex = -1; this.remainingSeconds = 0;
+        } else {
+          this.phase = 'COUNTDOWN'; this.currentIndex = 0; this.remainingSeconds = this.switchDelaySeconds;
+        }
+        return this.snapshot();
+      }
+      tickOneSecond() {
+        if (this.phase !== 'COUNTDOWN' || !this._hasStored()) return this.snapshot();
+        if (this.remainingSeconds > 1) this.remainingSeconds--;
+        else { this.remainingSeconds = 0; this.phase = 'TYPING'; }
+        return this.snapshot();
+      }
+      onCurrentSectionTyped() {
+        if (this.phase !== 'TYPING' || !this._hasStored()) return this.snapshot();
+        this.completedIndexes.add(this.currentIndex);
+        this.skippedIndexes.delete(this.currentIndex);
+        this._advance(this.currentIndex);
+        return this.snapshot();
+      }
+      pause() {
+        if ((this.phase === 'COUNTDOWN' || this.phase === 'TYPING') && this._hasStored()) this.phase = 'PAUSED';
+        return this.snapshot();
+      }
+      resume() {
+        if (this.phase === 'PAUSED' && this._hasStored()) {
+          this.phase = 'COUNTDOWN';
+          this.remainingSeconds = this.switchDelaySeconds;
+        }
+        return this.snapshot();
+      }
+      skipCurrent() {
+        if (!this._isAvail()) return this.snapshot();
+        this.completedIndexes.delete(this.currentIndex);
+        this.skippedIndexes.add(this.currentIndex);
+        this._advance(this.currentIndex);
+        return this.snapshot();
+      }
+      retryCurrent() {
+        if (!this._hasStored() || this.phase === 'STOPPED' || this.phase === 'IDLE') return this.snapshot();
+        this.completedIndexes.delete(this.currentIndex);
+        this.skippedIndexes.delete(this.currentIndex);
+        this.phase = 'COUNTDOWN';
+        this.remainingSeconds = this.switchDelaySeconds;
+        return this.snapshot();
+      }
+      jumpTo(index) {
+        if (index < 0 || index >= this.sections.length) throw new Error('Out of bounds');
+        if (this.phase === 'STOPPED') return this.snapshot();
+        this.completedIndexes.delete(index);
+        this.skippedIndexes.delete(index);
+        this.currentIndex = index;
+        this.remainingSeconds = this.switchDelaySeconds;
+        this.phase = 'COUNTDOWN';
+        return this.snapshot();
+      }
+      stop() {
+        this.phase = 'STOPPED';
+        this.remainingSeconds = 0;
+        return this.snapshot();
+      }
+      _advance(fromIdx) {
+        let next = -1;
+        for (let c = fromIdx + 1; c < this.sections.length; c++) {
+          if (!this.skippedIndexes.has(c)) { next = c; break; }
+        }
+        if (next >= 0) {
+          this.currentIndex = next;
+          this.remainingSeconds = this.switchDelaySeconds;
+          this.phase = 'COUNTDOWN';
+        } else {
+          this.remainingSeconds = 0;
+          this.phase = 'COMPLETED';
+        }
+      }
+    }
+    window.parseHisSections = parseHisSections;
+    window.SequentialTypingState = SequentialTypingState;
 
     // ==================== PatientInfoExtractor (1:1 Mirror) ====================
     function extractPatientInfoByRegex(transcript) {
@@ -1805,6 +2374,7 @@
       doctorName: localStorage.getItem('bt_doc_name') || '',
       doctorDept: localStorage.getItem('bt_doc_dept') || '',
       accentId: localStorage.getItem('bt_accent') || 'clinical_blue',
+      appIconStyle: localStorage.getItem('app_icon_style') === 'maid' ? 'maid' : 'formal',
       maskPhoneAndId: localStorage.getItem('bt_mask') !== 'false',
       apiConfig: {
         presetId: 'deepseek',
@@ -1813,6 +2383,24 @@
         asrModel: API_PRESETS[0].asrModel,
         ocrModel: API_PRESETS[0].ocrModel,
         apiKey: ''
+      },
+      apiKeys: (() => {
+        const defaults = { deepseek: '', siliconflow: '', zhipu: '', dashscope: '', custom: '' };
+        try {
+          const saved = JSON.parse(localStorage.getItem('bt_api_keys') || '{}');
+          return Object.assign(defaults, saved && typeof saved === 'object' ? saved : {});
+        } catch (_) {
+          return defaults;
+        }
+      })(),
+      apiKeyVisible: false,
+      apiAdvancedExpanded: false,
+      apiOverrides: {
+        deepseek: { enabled: false, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' },
+        siliconflow: { enabled: false, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' },
+        zhipu: { enabled: false, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' },
+        dashscope: { enabled: false, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' },
+        custom: { enabled: true, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' }
       },
       bleConnected: false,
       typing: false,
@@ -2197,9 +2785,10 @@
             ${badge}
           </div>
           <div class="muted" style="margin-top:4px;">${escapeHtml(doc.text.replace(/\n/g, ' ').slice(0, 62))}...</div>
-          <div class="row" style="justify-content:flex-end;margin-top:8px;gap:6px;">
+          <div class="row" style="justify-content:flex-end;margin-top:8px;gap:6px;flex-wrap:wrap;">
             <button class="btn-compact arch-view-btn" data-docid="${doc.id}" style="background:var(--card);">查看</button>
             <button class="btn-compact accent-soft arch-load-btn" data-docid="${doc.id}">载入编辑</button>
+            <button class="btn-compact accent-soft arch-his-btn" data-docid="${doc.id}">HIS 分段</button>
             <button class="btn-compact accent arch-send-btn" data-docid="${doc.id}">发送打字</button>
             <button class="btn-compact danger arch-del-btn" data-docid="${doc.id}">删除</button>
           </div>
@@ -2211,11 +2800,28 @@
         btn.onclick = () => {
           const doc = p.docs.find(x => x.id === btn.dataset.docid);
           if (!doc) return;
-          openDialog(`${doc.type} · ${doc.date} ${doc.time}`, doc.text, [
+          const detailHtml = `<div style="white-space:pre-wrap;">${escapeHtml(doc.text)}</div>
+            <button class="btn-primary" id="btnDetailHisSection" style="margin-top:14px;">HIS 分段录入</button>`;
+          openDialog(`${doc.type} · ${doc.date} ${doc.time}`, detailHtml, [
             { text: '删除', cls: 'btn-compact danger', fn: () => { p.docs = p.docs.filter(x => x.id !== doc.id); if (state.editingDocId === doc.id) { state.editingDocId = null; state.editorForceExpanded = false; } closeDialog(); renderDoc(); renderHome(); toast('已删除文书'); } },
             { text: '载入编辑', cls: 'btn-secondary', fn: () => { closeDialog(); loadArchivedDocIntoEditor(doc); toast(`已载入《${doc.type}》`); } },
-            { text: '直接发送打字', cls: 'btn-primary', fn: () => { closeDialog(); sendArchivedDocDirectly(doc); } }
-          ]);
+            { text: '整篇发送打字', cls: 'btn-primary', fn: () => { closeDialog(); sendArchivedDocDirectly(doc); } }
+          ], true);
+          const hisBtn = $('btnDetailHisSection');
+          if (hisBtn) {
+            hisBtn.onclick = () => {
+              closeDialog();
+              openHisSectionModalForArchivedDoc(doc);
+            };
+          }
+        };
+      });
+      $('dialogBody').querySelectorAll('.arch-his-btn').forEach(btn => {
+        btn.onclick = () => {
+          const doc = p.docs.find(x => x.id === btn.dataset.docid);
+          if (!doc) return;
+          closeDialog();
+          openHisSectionModalForArchivedDoc(doc);
         };
       });
       $('dialogBody').querySelectorAll('.arch-load-btn').forEach(btn => {
@@ -2607,41 +3213,449 @@
       toast('已插入常规查体');
     };
 
-    $('btnSplitSend').onclick = () => {
+    $('btnSplitSend').onclick = () => openHisSectionModalForCurrentDoc();
+    $('btnOpenHisModal').onclick = () => openHisSectionModalForCurrentDoc();
+
+    // ==================== DEDICATED MODAL 3: HIS 分段录入 ====================
+    const hisCtx = {
+      open: false,
+      docTitle: '',
+      docText: '',
+      sections: [],
+      onDocUpdated: null,
+      onReturnToReview: null,
+      selectedDelay: 3,
+      seqState: new SequentialTypingState(3),
+      seqActive: false,
+      seqTimer: null,
+      singleTypingIdx: -1,
+      singleTypedIndexes: new Set()
+    };
+
+    function openHisSectionModalForCurrentDoc() {
       const p = getActivePatient();
       const fullText = getActiveEditorText(p);
-      if (!fullText.trim()) return toast('文书正文为空');
-      const rawParts = fullText.split(/(?=【[^】]+】)/);
-      const sectionEntries = [];
-      rawParts.forEach((raw, rawIdx) => {
-        const trimmed = raw.trim();
-        if (!trimmed) return;
-        const title = (trimmed.match(/^【[^】]+】/) || [`段落 ${sectionEntries.length + 1}`])[0];
-        const body = trimmed.replace(/^【[^】]+】\s*/, '');
-        sectionEntries.push({ rawIdx, title, body });
+      if (!fullText.trim()) {
+        if (p && p.docs && p.docs.length) {
+          toast('当前草稿为空，请从「已确认病历」选择文书分段录入');
+          showArchivedDocsMenu();
+        } else {
+          toast('文书正文为空');
+        }
+        return;
+      }
+      openHisSectionModal(
+        state.activeDocType || '当前文书',
+        fullText,
+        (updated) => {
+          setActiveEditorText(p, updated);
+          $('docSourceEdit').value = updated;
+          renderDoc();
+          renderHome();
+        },
+        () => {
+          state.reviewMode = true;
+          renderYellowReview();
+        }
+      );
+    }
+
+    function openHisSectionModalForArchivedDoc(doc) {
+      if (!doc || !doc.text || !doc.text.trim()) return toast('该归档文书正文为空');
+      openHisSectionModal(
+        doc.type || '已确认病历',
+        doc.text,
+        (updated) => {
+          doc.text = updated;
+          doc.updatedAtMs = Date.now();
+          if (state.editingDocId === doc.id) {
+            $('docSourceEdit').value = updated;
+          }
+          renderDoc();
+          renderHome();
+        },
+        () => {
+          loadArchivedDocIntoEditor(doc);
+          state.reviewMode = true;
+          renderYellowReview();
+        }
+      );
+    }
+
+    function openHisSectionModal(docTitle, docText, onDocUpdated, onReturnToReview) {
+      cleanupHisModal();
+      const parsed = parseHisSections(docText);
+      if (!parsed.length) return toast('文书正文为空，无法分段录入');
+      hisCtx.open = true;
+      hisCtx.docTitle = docTitle;
+      hisCtx.docText = docText;
+      hisCtx.sections = parsed;
+      hisCtx.onDocUpdated = onDocUpdated;
+      hisCtx.onReturnToReview = onReturnToReview;
+      hisCtx.seqActive = false;
+      hisCtx.singleTypingIdx = -1;
+      hisCtx.singleTypedIndexes = new Set();
+      hisCtx.seqState = new SequentialTypingState(hisCtx.selectedDelay);
+      $('hisSectionOverlay').classList.add('show');
+      renderHisModal();
+    }
+
+    function cleanupHisModal() {
+      if (hisCtx.seqTimer) {
+        clearTimeout(hisCtx.seqTimer);
+        hisCtx.seqTimer = null;
+      }
+      if ((hisCtx.seqActive && hisCtx.seqState.phase === 'TYPING') || hisCtx.singleTypingIdx >= 0) {
+        stopActiveBleTyping(true);
+      }
+      hisCtx.seqState.stop();
+      hisCtx.seqActive = false;
+      hisCtx.singleTypingIdx = -1;
+      hisCtx.open = false;
+    }
+
+    function closeHisModal() {
+      cleanupHisModal();
+      $('hisSectionOverlay').classList.remove('show');
+    }
+
+    $('btnCloseHisModal').onclick = () => closeHisModal();
+
+    document.querySelectorAll('.his-delay-pill').forEach(pill => {
+      pill.onclick = () => {
+        hisCtx.selectedDelay = Number(pill.dataset.delay) || 3;
+        renderHisModal();
+      };
+    });
+
+    function ensureHisBleConnected() {
+      if (!state.bleConnected) {
+        closeHisModal();
+        switchTab('settings');
+        toast('请先在设置中连接 medpulse～HID 蓝牙打字机');
+        return false;
+      }
+      return true;
+    }
+
+    function renderHisModal() {
+      $('hisModalTitle').textContent = `HIS 分段录入 · ${hisCtx.docTitle}`;
+      const pendingTotal = countPendingMarks(hisCtx.docText);
+      $('hisModalSub').textContent = `共 ${hisCtx.sections.length} 段 · ${pendingTotal > 0 ? `${pendingTotal} 处待核` : '已核对'} · 严禁输出段标题`;
+
+      document.querySelectorAll('.his-delay-pill').forEach(el => {
+        el.classList.toggle('active', Number(el.dataset.delay) === hisCtx.selectedDelay);
       });
-      const html = sectionEntries.map((item, i) => {
-        const pend = countPendingMarks(item.body);
-        return `<div class="sub-item" style="margin-bottom:8px;">
+      $('btnStartHisSequential').textContent = `按顺序逐段连打（每段留 ${hisCtx.selectedDelay} 秒换框）`;
+
+      $('hisSeqLaunchCard').classList.toggle('hidden', hisCtx.seqActive);
+      $('hisSeqControlCard').classList.toggle('hidden', !hisCtx.seqActive);
+
+      if (hisCtx.seqActive) {
+        renderHisSeqControl();
+      }
+      renderHisSectionCards();
+    }
+
+    function renderHisSeqControl() {
+      const snap = hisCtx.seqState.snapshot();
+      const phase = snap.phase;
+      const total = snap.sections.length;
+      const idx = snap.currentIndex;
+      const cur = snap.currentSection;
+      const title = cur ? cur.title : '';
+
+      $('hisSeqStepBadge').textContent = (idx >= 0 && idx < total) ? `第 ${idx + 1}/${total} 段` : `共 ${total} 段`;
+
+      const phaseBadge = $('hisSeqPhaseBadge');
+      const cdEl = $('hisSeqCountdown');
+      const promptEl = $('hisSeqPrompt');
+      const progTrack = $('hisSeqProgressTrack');
+      const activeCtrls = $('hisSeqActiveControls');
+      const finCtrls = $('hisSeqFinishedControls');
+      const pauseBtn = $('btnHisSeqPauseResume');
+
+      if (phase === 'COUNTDOWN') {
+        phaseBadge.className = 'badge badge-accent';
+        phaseBadge.textContent = '换框倒计时';
+        cdEl.className = 'his-countdown-num tnum';
+        cdEl.textContent = String(snap.remainingSeconds);
+        const verb = idx === 0 ? '请点击' : '请切换到';
+        promptEl.textContent = `${verb} HIS 的「${title}」框（第 ${idx + 1}/${total} 段）`;
+        progTrack.classList.add('hidden');
+        activeCtrls.classList.remove('hidden');
+        finCtrls.classList.add('hidden');
+        pauseBtn.className = 'btn-compact accent';
+        pauseBtn.textContent = '暂停';
+      } else if (phase === 'TYPING') {
+        phaseBadge.className = 'badge badge-green';
+        phaseBadge.textContent = '正在录入';
+        cdEl.className = 'his-countdown-num tnum hidden';
+        promptEl.textContent = `正在录入「${title}」纯正文（第 ${idx + 1}/${total} 段）`;
+        progTrack.classList.remove('hidden');
+        activeCtrls.classList.remove('hidden');
+        finCtrls.classList.add('hidden');
+        pauseBtn.className = 'btn-compact amber';
+        pauseBtn.textContent = '暂停';
+      } else if (phase === 'PAUSED') {
+        phaseBadge.className = 'badge badge-amber';
+        phaseBadge.textContent = '已暂停';
+        cdEl.className = 'his-countdown-num tnum paused';
+        cdEl.textContent = String(snap.switchDelaySeconds);
+        promptEl.textContent = `已暂停 · 停留在「${title}」（第 ${idx + 1}/${total} 段），继续后重新给足 ${snap.switchDelaySeconds} 秒换框`;
+        progTrack.classList.add('hidden');
+        activeCtrls.classList.remove('hidden');
+        finCtrls.classList.add('hidden');
+        pauseBtn.className = 'btn-compact accent';
+        pauseBtn.textContent = '继续';
+      } else if (phase === 'COMPLETED') {
+        phaseBadge.className = 'badge badge-green';
+        phaseBadge.textContent = '全部录入完成';
+        cdEl.className = 'his-countdown-num tnum hidden';
+        promptEl.textContent = `全部录入完成（已录入 ${snap.completedIndexes.size} 段${snap.skippedIndexes.size ? `，跳过 ${snap.skippedIndexes.size} 段` : ''}）`;
+        progTrack.classList.add('hidden');
+        activeCtrls.classList.add('hidden');
+        finCtrls.classList.remove('hidden');
+      } else {
+        phaseBadge.className = 'badge badge-neutral';
+        phaseBadge.textContent = '已停止';
+        cdEl.className = 'his-countdown-num tnum hidden';
+        promptEl.textContent = `已停止顺序连打（已录入 ${snap.completedIndexes.size} 段）`;
+        progTrack.classList.add('hidden');
+        activeCtrls.classList.add('hidden');
+        finCtrls.classList.remove('hidden');
+      }
+
+      if (cur && ['COUNTDOWN', 'TYPING', 'PAUSED'].includes(phase)) {
+        const bytes = new TextEncoder().encode(cur.cleanBody).length;
+        $('hisSeqPreviewBox').classList.remove('hidden');
+        $('hisSeqPreviewMeta').textContent = `即将输入纯正文（不含「${title}」标题 · ${bytes} B）`;
+        $('hisSeqPreviewBody').textContent = cur.cleanBody || '本段正文为空，倒计时结束后将自动推进';
+      } else {
+        $('hisSeqPreviewBox').classList.add('hidden');
+      }
+    }
+
+    function renderHisSectionCards() {
+      const snap = hisCtx.seqState.snapshot();
+      const box = $('hisSectionList');
+      box.innerHTML = hisCtx.sections.map((sec, i) => {
+        const bytes = new TextEncoder().encode(sec.cleanBody).length;
+        const isSeqCurrent = hisCtx.seqActive && snap.currentIndex === i && ['COUNTDOWN', 'TYPING', 'PAUSED'].includes(snap.phase);
+        const isTypingNow = (hisCtx.singleTypingIdx === i) || (isSeqCurrent && snap.phase === 'TYPING');
+        const isDone = hisCtx.singleTypedIndexes.has(i) || (hisCtx.seqActive && snap.completedIndexes.has(i));
+        const isSkipped = hisCtx.seqActive && snap.skippedIndexes.has(i);
+
+        let statusHtml = '<span class="badge badge-accent">录入本段</span>';
+        if (isTypingNow) statusHtml = '<span class="badge badge-accent">录入中</span>';
+        else if (isDone) statusHtml = '<span class="badge badge-green">已录入</span>';
+        else if (isSkipped) statusHtml = '<span class="badge badge-neutral">已跳过</span>';
+
+        const preview = (sec.cleanBody || '').replace(/\n/g, ' ');
+        return `<div class="his-section-card ${isSeqCurrent ? 'current' : ''}" data-sidx="${i}">
           <div class="between">
-            <span style="font-weight:600;">${escapeHtml(item.title)} ${pend > 0 ? `<span class="badge badge-amber tnum">${pend}处待核</span>` : ''}</span>
-            <button class="btn-compact accent split-send-btn" data-idx="${i}">发送本段</button>
+            <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0;">
+              <span class="badge ${isSeqCurrent ? 'badge-accent' : 'badge-neutral'} tnum">${i + 1}</span>
+              <span style="font-size:14.5px;font-weight:700;color:var(--text-primary);">${escapeHtml(sec.title)}</span>
+              <span class="muted tnum" style="font-size:11px;">${bytes} B</span>
+              ${sec.pendingMarkerCount > 0 ? `<span class="badge badge-amber tnum">${sec.pendingMarkerCount} 处待核</span>` : ''}
+            </div>
+            ${statusHtml}
           </div>
-          <div class="muted" style="margin-top:4px;">${escapeHtml(item.body.slice(0, 72))}</div>
+          <div class="sub-text" style="font-size:12.5px;margin-top:6px;">${escapeHtml(preview ? (preview.length > 78 ? preview.slice(0, 78) + '...' : preview) : '本段正文为空')}</div>
         </div>`;
       }).join('');
-      openDialog(`分段发送至电脑（共 ${sectionEntries.length} 段）`, html, [], true);
-      $('dialogBody').querySelectorAll('.split-send-btn').forEach(btn => {
-        btn.onclick = () => {
-          const entry = sectionEntries[Number(btn.dataset.idx)];
-          closeDialog();
-          sendWithYellowGuard(entry.body, () => {
-            const updatedParts = rawParts.map((part, k) => k === entry.rawIdx ? confirmAllMarks(part) : part);
-            setActiveEditorText(p, updatedParts.join(''));
-            renderDoc();
-          });
-        };
+
+      box.querySelectorAll('.his-section-card').forEach(el => {
+        el.onclick = () => onHisSectionCardClicked(Number(el.dataset.sidx));
       });
+    }
+
+    function onHisSectionCardClicked(sectionIdx) {
+      const sec = hisCtx.sections[sectionIdx];
+      if (!sec) return;
+      if (hisCtx.seqActive) {
+        const phase = hisCtx.seqState.phase;
+        if (phase === 'TYPING') return toast('正在录入当前段，请先暂停或等待完成');
+        if (['COUNTDOWN', 'PAUSED', 'COMPLETED'].includes(phase)) {
+          clearTimeout(hisCtx.seqTimer);
+          hisCtx.seqState.jumpTo(sectionIdx);
+          renderHisModal();
+          scheduleHisSeqTick();
+          return;
+        }
+      }
+      if (!ensureHisBleConnected()) return;
+      if (state.typing) return toast('硬件打字机正在打字中，请稍候');
+
+      if (sec.hasPendingMarkers) {
+        const guard = checkBeforeTyping(sec.rawBody);
+        const msg = `「${sec.title}」存在 ${guard.pendingCount} 处未确认标黄待核内容：\n\n`
+          + guard.pendingSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')
+          + '\n\n可返回核对，或仅确认本段标黄并发送纯正文。';
+        openDialog('本段标黄待核确认', msg, [
+          { text: '返回核对', cls: 'btn-secondary', fn: () => { closeDialog(); closeHisModal(); if (hisCtx.onReturnToReview) hisCtx.onReturnToReview(); } },
+          { text: '确认本段并录入', cls: 'btn-primary', fn: () => {
+            closeDialog();
+            const confirmedRaw = confirmAllMarks(sec.rawBody);
+            hisCtx.docText = replaceHisSectionBody(hisCtx.docText, sec, confirmedRaw);
+            if (hisCtx.onDocUpdated) hisCtx.onDocUpdated(hisCtx.docText);
+            hisCtx.sections = parseHisSections(hisCtx.docText);
+            renderHisModal();
+            if (hisCtx.sections[sectionIdx]) sendHisSingleSection(sectionIdx, hisCtx.sections[sectionIdx]);
+          }}
+        ]);
+      } else {
+        sendHisSingleSection(sectionIdx, sec);
+      }
+    }
+
+    function sendHisSingleSection(sectionIdx, sec) {
+      if (!sec.cleanBody || !sec.cleanBody.trim()) return toast(`「${sec.title}」正文为空`);
+      hisCtx.singleTypingIdx = sectionIdx;
+      renderHisSectionCards();
+      toast(`正在向 HIS 录入「${sec.title}」纯正文`);
+      dispatchBleTyping(sec.cleanBody, {
+        skipDelay: true,
+        onComplete: () => {
+          if (!hisCtx.open) return;
+          hisCtx.singleTypedIndexes.add(sectionIdx);
+          hisCtx.singleTypingIdx = -1;
+          renderHisSectionCards();
+        },
+        onStopped: () => {
+          hisCtx.singleTypingIdx = -1;
+          if (hisCtx.open) renderHisSectionCards();
+        }
+      });
+    }
+
+    function scheduleHisSeqTick() {
+      clearTimeout(hisCtx.seqTimer);
+      if (!hisCtx.open || !hisCtx.seqActive || hisCtx.seqState.phase !== 'COUNTDOWN') return;
+      hisCtx.seqTimer = setTimeout(() => {
+        if (!hisCtx.open || !hisCtx.seqActive || hisCtx.seqState.phase !== 'COUNTDOWN') return;
+        const snap = hisCtx.seqState.tickOneSecond();
+        renderHisModal();
+        if (snap.phase === 'COUNTDOWN') {
+          scheduleHisSeqTick();
+        } else if (snap.phase === 'TYPING') {
+          dispatchHisSequentialCurrent(snap);
+        }
+      }, 1000);
+    }
+
+    function dispatchHisSequentialCurrent(snap) {
+      const cur = snap.currentSection;
+      if (!cur) return;
+      if (!state.bleConnected) {
+        clearTimeout(hisCtx.seqTimer);
+        hisCtx.seqState.pause();
+        renderHisModal();
+        toast('蓝牙打字机已断开，顺序连打已暂停，重连后可继续');
+        return;
+      }
+      if (!cur.cleanBody || !cur.cleanBody.trim()) {
+        const next = hisCtx.seqState.onCurrentSectionTyped();
+        renderHisModal();
+        if (next.phase === 'COUNTDOWN') scheduleHisSeqTick();
+        return;
+      }
+      $('hisSeqProgressFill').style.width = '0%';
+      dispatchBleTyping(cur.cleanBody, {
+        skipDelay: true,
+        onProgress: (pct) => {
+          if (hisCtx.open) $('hisSeqProgressFill').style.width = pct + '%';
+        },
+        onComplete: () => {
+          if (!hisCtx.open || !hisCtx.seqActive || hisCtx.seqState.phase !== 'TYPING') return;
+          const next = hisCtx.seqState.onCurrentSectionTyped();
+          renderHisModal();
+          if (next.phase === 'COUNTDOWN') scheduleHisSeqTick();
+          else if (next.phase === 'COMPLETED') toast('HIS 全部段落录入完成');
+        },
+        onStopped: () => {
+          if (hisCtx.open && hisCtx.seqActive && hisCtx.seqState.phase === 'TYPING') {
+            hisCtx.seqState.pause();
+            renderHisModal();
+          }
+        }
+      });
+    }
+
+    function startHisSequentialRun() {
+      clearTimeout(hisCtx.seqTimer);
+      hisCtx.singleTypingIdx = -1;
+      hisCtx.seqActive = true;
+      const snap = hisCtx.seqState.start(hisCtx.sections, hisCtx.selectedDelay);
+      renderHisModal();
+      if (snap.phase === 'COUNTDOWN') scheduleHisSeqTick();
+    }
+
+    function requestStartHisSequential() {
+      if (!hisCtx.sections.length) return toast('文书正文为空');
+      if (!ensureHisBleConnected()) return;
+      if (state.typing) return toast('硬件打字机正在打字中，请稍候');
+
+      if (countPendingMarks(hisCtx.docText) > 0) {
+        const guard = checkBeforeTyping(hisCtx.docText);
+        const msg = `全文检测到 ${guard.pendingCount} 处未确认标黄待核内容：\n\n`
+          + guard.pendingSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')
+          + '\n\n为保障医疗安全，顺序连打前请先核对或确认全部标黄。';
+        openDialog('开始顺序连打前核对', msg, [
+          { text: '先返回核对', cls: 'btn-secondary', fn: () => { closeDialog(); closeHisModal(); if (hisCtx.onReturnToReview) hisCtx.onReturnToReview(); } },
+          { text: '全部确认并开始连打', cls: 'btn-primary', fn: () => {
+            closeDialog();
+            hisCtx.docText = confirmAllMarks(hisCtx.docText);
+            if (hisCtx.onDocUpdated) hisCtx.onDocUpdated(hisCtx.docText);
+            hisCtx.sections = parseHisSections(hisCtx.docText);
+            startHisSequentialRun();
+          }}
+        ]);
+      } else {
+        startHisSequentialRun();
+      }
+    }
+
+    $('btnStartHisSequential').onclick = () => requestStartHisSequential();
+    $('btnHisSeqRestart').onclick = () => requestStartHisSequential();
+    $('btnHisSeqBackList').onclick = () => {
+      hisCtx.seqActive = false;
+      renderHisModal();
+    };
+    $('btnHisSeqPauseResume').onclick = () => {
+      const phase = hisCtx.seqState.phase;
+      if (phase === 'COUNTDOWN' || phase === 'TYPING') {
+        clearTimeout(hisCtx.seqTimer);
+        if (phase === 'TYPING') stopActiveBleTyping(true);
+        hisCtx.seqState.pause();
+        renderHisModal();
+      } else if (phase === 'PAUSED') {
+        const snap = hisCtx.seqState.resume();
+        renderHisModal();
+        if (snap.phase === 'COUNTDOWN') scheduleHisSeqTick();
+      }
+    };
+    $('btnHisSeqSkip').onclick = () => {
+      clearTimeout(hisCtx.seqTimer);
+      if (hisCtx.seqState.phase === 'TYPING') stopActiveBleTyping(true);
+      const next = hisCtx.seqState.skipCurrent();
+      renderHisModal();
+      if (next.phase === 'COUNTDOWN') scheduleHisSeqTick();
+    };
+    $('btnHisSeqRetry').onclick = () => {
+      clearTimeout(hisCtx.seqTimer);
+      if (hisCtx.seqState.phase === 'TYPING') stopActiveBleTyping(true);
+      const next = hisCtx.seqState.retryCurrent();
+      renderHisModal();
+      if (next.phase === 'COUNTDOWN') scheduleHisSeqTick();
+    };
+    $('btnHisSeqStop').onclick = () => {
+      clearTimeout(hisCtx.seqTimer);
+      if (hisCtx.seqState.phase === 'TYPING') stopActiveBleTyping(true);
+      hisCtx.seqState.stop();
+      renderHisModal();
+      toast('已停止 HIS 顺序连打');
     };
 
     $('btnArchiveDoc').onclick = () => {
@@ -2728,12 +3742,18 @@
       });
 
       const btn = $('btnSendEsp32');
+      const hisBtn = $('btnOpenHisModal');
+      if (hisBtn) {
+        const busy = !!(state.typing || state.countdownTimer);
+        hisBtn.disabled = busy;
+        hisBtn.style.opacity = busy ? '0.5' : '1';
+      }
       if (state.typing) {
         btn.textContent = '正在打字 · 点击紧急停止';
         btn.className = 'btn-primary danger';
         $('sendProgressTrack').classList.remove('hidden');
       } else if (!state.bleConnected) {
-        btn.textContent = 'ESP32 未连接 · 前往绑定';
+        btn.textContent = '打字机未连接 · 前往绑定';
         btn.className = 'btn-primary';
         $('sendProgressTrack').classList.add('hidden');
       } else {
@@ -2753,7 +3773,7 @@
 
       $('btnSetBleConn').textContent = state.bleConnected ? '断开连接' : '连接设备';
       $('btnSetBleConn').className = 'btn-compact ' + (state.bleConnected ? '' : 'accent');
-      $('setBleSub').textContent = state.bleConnected ? '已连接 BLE-Typer-S3 · 单包 180 B' : '未连接 · 点击右上角连接 BLE-Typer-S3';
+      $('setBleSub').textContent = state.bleConnected ? '已连接 medpulse～HID · 单包 180 B' : '未连接 · 点击右上角扫描兼容开发板';
     }
 
     $('sendMetaLeft').onclick = () => setTypingMode(state.typingMode === 2 ? 1 : 2, true);
@@ -2762,7 +3782,7 @@
     function sendWithYellowGuard(text, onConfirmClean) {
       if (!state.bleConnected) {
         switchTab('settings');
-        toast('请先在设置中连接 ESP32 蓝牙打字机');
+        toast('请先在设置中连接 medpulse～HID 蓝牙打字机');
         return;
       }
       if (!text || !text.trim()) return toast('待发送内容为空');
@@ -2791,8 +3811,33 @@
       }
     }
 
-    function dispatchBleTyping(cleanText) {
+    function stopActiveBleTyping(silent = false) {
+      if (state.countdownTimer) {
+        clearInterval(state.countdownTimer);
+        state.countdownTimer = null;
+      }
+      if (state.typingTimer) {
+        clearInterval(state.typingTimer);
+        state.typingTimer = null;
+      }
+      const cb = state._activeTypingCallbacks;
+      state._activeTypingCallbacks = null;
+      if (state.typing) {
+        state.typing = false;
+        $('lcdStatus').textContent = 'STOPPED';
+        $('lcdStatus').style.color = '#ff8c30';
+        syncBleUi();
+        if (!silent && cb && typeof cb.onStopped === 'function') cb.onStopped();
+      }
+    }
+
+    function dispatchBleTyping(cleanText, options = {}) {
       window._lastTypedText = cleanText;
+      if (!Array.isArray(window._typedHistory)) window._typedHistory = [];
+      window._typedHistory.push(cleanText);
+      const skipDelay = !!options.skipDelay;
+      state._activeTypingCallbacks = options;
+
       const start = () => {
         const total = cleanText.length;
         let done = 0;
@@ -2801,24 +3846,28 @@
         $('lcdStatus').style.color = '#38e06e';
         syncBleUi();
         state.typingTimer = setInterval(() => {
-          done = Math.min(total, done + Math.max(1, Math.ceil(total / 18)));
-          const pct = Math.round((done * 100) / total);
+          done = Math.min(total, done + Math.max(1, Math.ceil(total / 12)));
+          const pct = Math.round((done * 100) / Math.max(1, total));
           $('sendProgressFill').style.width = pct + '%';
           $('lcdStatus').textContent = `TYPE ${pct}%`;
           $('lcdSub').textContent = `${done}/${total}`;
           $('lcdBarFill').style.width = pct + '%';
+          if (typeof options.onProgress === 'function') options.onProgress(pct);
           if (done >= total) {
             clearInterval(state.typingTimer);
+            state.typingTimer = null;
             state.typing = false;
+            state._activeTypingCallbacks = null;
             $('lcdStatus').textContent = 'DONE';
             $('lcdSub').textContent = `${total} CHARS`;
             syncBleUi();
             toast(`病历输入完成（共 ${total} 字）`);
+            if (typeof options.onComplete === 'function') options.onComplete(total);
           }
-        }, 70);
+        }, 45);
       };
 
-      if (state.delay3s) {
+      if (state.delay3s && !skipDelay) {
         let sec = 3;
         const btn = $('btnSendEsp32');
         btn.className = 'btn-primary amber';
@@ -2840,18 +3889,13 @@
 
     $('btnSendEsp32').onclick = () => {
       if (state.countdownTimer) {
-        clearInterval(state.countdownTimer);
-        state.countdownTimer = null;
+        stopActiveBleTyping(false);
         syncBleUi();
         toast('已取消倒计时');
         return;
       }
       if (state.typing) {
-        clearInterval(state.typingTimer);
-        state.typing = false;
-        $('lcdStatus').textContent = 'STOPPED';
-        $('lcdStatus').style.color = '#ff8c30';
-        syncBleUi();
+        stopActiveBleTyping(false);
         toast('已紧急停止打字');
         return;
       }
@@ -2892,7 +3936,7 @@
     function renderDrugs(q) {
       const kw = (q || '').trim().toLowerCase();
       const list = (D.drugs || []).filter(dr => !kw || dr.n.toLowerCase().includes(kw) || dr.py.toLowerCase().includes(kw) || dr.brief.toLowerCase().includes(kw)).slice(0, 30);
-      $('libDrugStat').textContent = `离线药品库共 ${D.totalDrugs || 19900} 种说明书 · 当前展示 ${list.length} 条`;
+      $('libDrugStat').textContent = `离线药品库共 ${D.totalDrugs || 20031} 种说明书 · 当前展示 ${list.length} 条`;
       $('libDrugList').innerHTML = list.map((dr, idx) => `<div class="card drug-item" data-idx="${idx}" style="padding:12px 14px;cursor:pointer;">
         <div class="between"><span style="font-size:14px;font-weight:700;">${escapeHtml(dr.n)}</span><span class="badge badge-neutral">${escapeHtml(dr.t || '药品')}</span></div>
         <div class="muted" style="margin-top:4px;">${escapeHtml(dr.brief || '点击查看完整说明书')}</div>
@@ -2953,7 +3997,7 @@
     function renderDiseases(q) {
       const kw = (q || '').trim().toLowerCase();
       const list = (D.diseases || []).filter(d => !kw || `${d.dep} ${d.wm} ${(d.tcm || []).map(x => x.name).join(' ')}`.toLowerCase().includes(kw)).slice(0, 35);
-      $('libDiseaseStat').textContent = `23 科室 · 共 ${D.totalDiseases || 1113} 种中西医病种 · 当前展示 ${list.length} 条`;
+      $('libDiseaseStat').textContent = `23 科室 · 共 ${D.totalDiseases || 1178} 种中西医病种 · 当前展示 ${list.length} 条`;
       $('libDiseaseList').innerHTML = list.map((d, idx) => `<div class="card dis-item" data-idx="${idx}" style="padding:12px 14px;cursor:pointer;">
         <div class="between"><span style="font-size:14px;font-weight:700;">${escapeHtml(d.wm)}</span><span class="badge badge-neutral">${escapeHtml(d.dep)}</span></div>
         <div class="muted" style="margin-top:4px;">${escapeHtml((d.tcm || []).map(t => t.name).join(' / ') || '西医病种')}</div>
@@ -3068,21 +4112,139 @@
       grid.querySelectorAll('.accent-tile').forEach(el => el.onclick = () => applyAccent(el.dataset.aid, true));
     }
 
+    function applyAppIconStyle(iconId, notify = false) {
+      const next = iconId === 'maid' ? 'maid' : 'formal';
+      const changed = next !== state.appIconStyle;
+      state.appIconStyle = next;
+      try {
+        localStorage.setItem('app_icon_style', next);
+      } catch (_) {}
+      const meta = APP_ICONS.find(x => x.id === next) || APP_ICONS[0];
+      const hdr = $('headerBrandIcon');
+      if (hdr) hdr.src = meta.src;
+      const fav = $('appFavicon');
+      if (fav) fav.href = meta.src;
+      renderSettingsIcons();
+      if (notify && changed) {
+        toast('桌面图标已切换，返回桌面数秒后生效');
+      }
+    }
+
+    function renderSettingsIcons() {
+      const grid = $('setIconGrid');
+      if (!grid) return;
+      grid.innerHTML = APP_ICONS.map(ic => {
+        const active = ic.id === state.appIconStyle;
+        return `<div class="icon-tile ${active ? 'active' : ''}" data-icon="${ic.id}">
+          <img class="icon-thumb" src="${ic.src}" alt="${ic.title}" />
+          <div style="font-size:13px;font-weight:700;color:${active ? 'var(--accent)' : 'var(--text-primary)'};">${ic.title}</div>
+          <div class="muted" style="font-size:11px;">${ic.sub}</div>
+          ${active ? '<span class="badge badge-accent" style="margin-top:4px;">当前使用</span>' : ''}
+        </div>`;
+      }).join('');
+      grid.querySelectorAll('.icon-tile').forEach(el => {
+        el.onclick = () => applyAppIconStyle(el.dataset.icon, true);
+      });
+    }
+
+    function getPresetOverride(presetId) {
+      if (!state.apiOverrides[presetId]) {
+        const p = getPreset(presetId);
+        state.apiOverrides[presetId] = { enabled: p.requiresCustomEndpoint, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' };
+      }
+      return state.apiOverrides[presetId];
+    }
+
+    function persistApiKeysLocal() {
+      try {
+        localStorage.setItem('bt_api_keys', JSON.stringify(state.apiKeys));
+      } catch (_) {}
+    }
+
+    function syncEffectiveApiConfig() {
+      const p = getPreset(state.apiConfig.presetId);
+      const ov = getPresetOverride(p.id);
+      const enabled = p.requiresCustomEndpoint || !!ov.enabled;
+      state.apiConfig.baseUrl = resolveEffectiveBaseUrl(p, ov.baseUrl, enabled);
+      state.apiConfig.chatModel = resolveEffectiveChatModel(p, ov.chatModel, enabled);
+      state.apiConfig.asrModel = resolveEffectiveAsrModel(p, ov.asrModel, enabled);
+      state.apiConfig.ocrModel = resolveEffectiveOcrModel(p, ov.ocrModel, enabled);
+      state.apiConfig.apiKey = String(state.apiKeys[p.id] || '').trim();
+    }
+
+    function renderApiKeyVisibility() {
+      const inp = $('setApiKey');
+      const btn = $('btnToggleApiKey');
+      const icon = $('iconApiKeyEye');
+      inp.type = state.apiKeyVisible ? 'text' : 'password';
+      btn.classList.toggle('active', state.apiKeyVisible);
+      icon.innerHTML = state.apiKeyVisible
+        ? '<path d="M3 12c2.8-5 6.2-7 9-7s6.2 2 9 7c-2.8 5-6.2 7-9 7s-6.2-2-9-7z"/><circle cx="12" cy="12" r="2.6"/><path d="M4.5 4.5l15 15"/>'
+        : '<path d="M2.5 12C5.5 6.5 9 4.5 12 4.5s6.5 2 9.5 7.5c-3 5.5-6.5 7.5-9.5 7.5S5.5 17.5 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>';
+    }
+
     function renderSettings() {
       $('setDocName').value = state.doctorName;
       $('setDocDept').value = state.doctorDept;
       renderSettingsAccents();
+      renderSettingsIcons();
 
       const sel = $('setApiPreset');
       if (!sel.options.length) {
         sel.innerHTML = API_PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
       }
-      sel.value = state.apiConfig.presetId;
-      $('setBaseUrl').value = state.apiConfig.baseUrl;
-      $('setChatModel').value = state.apiConfig.chatModel;
-      $('setAsrModel').value = state.apiConfig.asrModel;
-      $('setOcrModel').value = state.apiConfig.ocrModel;
-      $('setApiKey').value = state.apiConfig.apiKey;
+      const p = getPreset(state.apiConfig.presetId);
+      const ov = getPresetOverride(p.id);
+      sel.value = p.id;
+
+      // Capability badge
+      const capEl = $('setCapabilityBadge');
+      capEl.classList.toggle('custom', p.requiresCustomEndpoint);
+      $('setCapabilityText').textContent = p.capabilityBadge;
+      $('iconCapabilityBadge').innerHTML = p.requiresCustomEndpoint
+        ? '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5M12 16v.3"/>'
+        : '<path d="M12 3.5L19 6.5V12c0 5.5-7 8.5-7 8.5S5 17.5 5 12V6.5l7-3z"/>';
+
+      $('setApiKey').value = state.apiKeys[p.id] || '';
+      renderApiKeyVisibility();
+
+      // Collapsible Advanced Accordion
+      if (p.requiresCustomEndpoint) state.apiAdvancedExpanded = true;
+      const effectiveOverride = p.requiresCustomEndpoint || !!ov.enabled;
+      $('apiAdvancedBody').classList.toggle('hidden', !state.apiAdvancedExpanded);
+      $('iconAdvancedChevron').innerHTML = state.apiAdvancedExpanded
+        ? '<path d="M6 9l6 6 6-6"/>'
+        : '<path d="M9 6l6 6-6 6"/>';
+
+      const tag = $('setAdvancedTag');
+      if (p.requiresCustomEndpoint) {
+        tag.className = 'badge badge-amber'; tag.textContent = '需配置';
+      } else if (effectiveOverride) {
+        tag.className = 'badge badge-accent'; tag.textContent = '已覆写';
+      } else {
+        tag.className = 'badge badge-neutral'; tag.textContent = '默认路由';
+      }
+
+      $('apiOverrideSwitchRow').classList.toggle('hidden', p.requiresCustomEndpoint);
+      $('apiCustomEndpointNote').classList.toggle('hidden', !p.requiresCustomEndpoint);
+      $('swCustomOverride').classList.toggle('on', effectiveOverride);
+
+      $('setBaseUrl').value = ov.baseUrl || '';
+      $('setBaseUrl').placeholder = p.baseUrl ? `默认：${p.baseUrl}` : 'API Base URL（例如 https://api.example.com）';
+      $('setChatModel').value = ov.chatModel || '';
+      $('setChatModel').placeholder = `Chat 默认：${p.chatModel}`;
+      $('setAsrModel').value = ov.asrModel || '';
+      $('setAsrModel').placeholder = `ASR 默认：${p.asrModel}`;
+      $('setOcrModel').value = ov.ocrModel || '';
+      $('setOcrModel').placeholder = `OCR 默认：${p.ocrModel}`;
+
+      ['setBaseUrl', 'setChatModel', 'setAsrModel', 'setOcrModel'].forEach(id => {
+        const el = $(id);
+        el.disabled = !effectiveOverride;
+        el.classList.toggle('field-dimmed', !effectiveOverride);
+      });
+
+      syncEffectiveApiConfig();
       updateEndpointSummary();
 
       $('swMaskPrivacy').classList.toggle('on', state.maskPhoneAndId);
@@ -3091,6 +4253,7 @@
 
     function resolveEndpointUrl(base, path) {
       const cleanBase = (base || '').trim().replace(/\/+$/, '');
+      if (!cleanBase) return '';
       let cleanPath = (path || '').trim();
       if (cleanPath && !cleanPath.startsWith('/')) cleanPath = '/' + cleanPath;
       if (cleanBase.endsWith('/v1') && cleanPath.startsWith('/v1/')) cleanPath = cleanPath.slice(3);
@@ -3099,11 +4262,15 @@
 
     function updateEndpointSummary() {
       const p = getPreset(state.apiConfig.presetId);
-      const base = ($('setBaseUrl').value || p.baseUrl || '').replace(/\/+$/, '');
+      syncEffectiveApiConfig();
+      const base = state.apiConfig.baseUrl;
+      const chatUrl = resolveEndpointUrl(base, p.chatPath) || '未填写地址';
+      const asrUrl = resolveEndpointUrl(base, p.asrPath) || '未填写地址';
+      const ocrUrl = resolveEndpointUrl(base, p.ocrPath) || '未填写地址';
       $('setEndpointSummary').textContent =
-        `Chat: ${$('setChatModel').value || p.chatModel} (${resolveEndpointUrl(base, p.chatPath)})\n` +
-        `ASR: ${$('setAsrModel').value || p.asrModel} (${resolveEndpointUrl(base, p.asrPath)})\n` +
-        `OCR: ${$('setOcrModel').value || p.ocrModel} (${resolveEndpointUrl(base, p.ocrPath)})`;
+        `Chat: ${state.apiConfig.chatModel} (${chatUrl})\n` +
+        `ASR: ${state.apiConfig.asrModel} (${asrUrl})\n` +
+        `OCR: ${state.apiConfig.ocrModel} (${ocrUrl})`;
     }
 
     $('btnSaveDoctor').onclick = () => {
@@ -3114,45 +4281,116 @@
       toast('医生信息已保存在本机');
     };
 
-    $('setApiPreset').onchange = (e) => {
-      const p = getPreset(e.target.value);
-      state.apiConfig.presetId = p.id;
-      state.apiConfig.baseUrl = p.baseUrl;
-      state.apiConfig.chatModel = p.chatModel;
-      state.apiConfig.asrModel = p.asrModel;
-      state.apiConfig.ocrModel = p.ocrModel;
+    $('btnToggleApiKey').onclick = () => {
+      state.apiKeyVisible = !state.apiKeyVisible;
+      renderApiKeyVisibility();
+    };
+
+    $('btnPasteApiKey').onclick = () => {
+      const demoKey = 'sk-medpulse-demo-key-v06';
+      const curId = state.apiConfig.presetId;
+      $('setApiKey').value = demoKey;
+      state.apiKeys[curId] = demoKey;
+      state.apiConfig.apiKey = demoKey;
+      persistApiKeysLocal();
+      toast('已粘贴 API Key');
+    };
+
+    $('btnToggleApiAdvanced').onclick = () => {
+      const p = getPreset(state.apiConfig.presetId);
+      if (p.requiresCustomEndpoint) {
+        state.apiAdvancedExpanded = true;
+      } else {
+        state.apiAdvancedExpanded = !state.apiAdvancedExpanded;
+      }
       renderSettings();
     };
 
+    $('swCustomOverride').onclick = () => {
+      const p = getPreset(state.apiConfig.presetId);
+      if (p.requiresCustomEndpoint) return;
+      const ov = getPresetOverride(p.id);
+      ov.enabled = !ov.enabled;
+      syncEffectiveApiConfig();
+      renderSettings();
+    };
+
+    $('setApiPreset').onchange = (e) => {
+      const prevId = state.apiConfig.presetId;
+      if (prevId) {
+        const prevOv = getPresetOverride(prevId);
+        prevOv.baseUrl = $('setBaseUrl').value.trim();
+        prevOv.chatModel = $('setChatModel').value.trim();
+        prevOv.asrModel = $('setAsrModel').value.trim();
+        prevOv.ocrModel = $('setOcrModel').value.trim();
+        state.apiKeys[prevId] = $('setApiKey').value.trim();
+        persistApiKeysLocal();
+      }
+      const nextId = e.target.value;
+      const p = getPreset(nextId);
+      const ov = getPresetOverride(p.id);
+      state.apiConfig.presetId = p.id;
+      // Auto-expand for custom endpoint; auto-collapse for standard vendor unless user explicitly enabled override
+      state.apiAdvancedExpanded = p.requiresCustomEndpoint || !!ov.enabled;
+      $('setTestResult').classList.add('hidden');
+      syncEffectiveApiConfig();
+      renderSettings();
+    };
+
+    const syncOverrideInputsLive = () => {
+      const p = getPreset(state.apiConfig.presetId);
+      const ov = getPresetOverride(p.id);
+      ov.baseUrl = $('setBaseUrl').value.trim();
+      ov.chatModel = $('setChatModel').value.trim();
+      ov.asrModel = $('setAsrModel').value.trim();
+      ov.ocrModel = $('setOcrModel').value.trim();
+      state.apiKeys[p.id] = $('setApiKey').value.trim();
+      state.apiConfig.apiKey = state.apiKeys[p.id];
+      persistApiKeysLocal();
+      updateEndpointSummary();
+    };
+    ['setApiKey', 'setBaseUrl', 'setChatModel', 'setAsrModel', 'setOcrModel'].forEach(id => {
+      $(id).oninput = syncOverrideInputsLive;
+    });
+
+    $('btnResetApiAdvanced').onclick = () => {
+      const p = getPreset(state.apiConfig.presetId);
+      state.apiOverrides[p.id] = { enabled: p.requiresCustomEndpoint, baseUrl: '', chatModel: '', asrModel: '', ocrModel: '' };
+      if (!p.requiresCustomEndpoint) state.apiAdvancedExpanded = false;
+      syncEffectiveApiConfig();
+      renderSettings();
+      toast(`已恢复 ${p.name} 官方默认路由`);
+    };
+
     $('btnSaveApi').onclick = () => {
-      state.apiConfig = {
-        presetId: $('setApiPreset').value,
-        baseUrl: $('setBaseUrl').value.trim(),
-        chatModel: $('setChatModel').value.trim(),
-        asrModel: $('setAsrModel').value.trim(),
-        ocrModel: $('setOcrModel').value.trim(),
-        apiKey: $('setApiKey').value.trim()
-      };
+      syncOverrideInputsLive();
+      syncEffectiveApiConfig();
       updateEndpointSummary();
       toast('接口配置已保存：' + getPreset(state.apiConfig.presetId).name);
     };
 
     $('btnTestConn').onclick = () => {
-      $('btnSaveApi').click();
+      syncOverrideInputsLive();
+      syncEffectiveApiConfig();
       const resEl = $('setTestResult');
       resEl.classList.remove('hidden');
       const p = getPreset(state.apiConfig.presetId);
       if (!state.apiConfig.apiKey) {
         resEl.className = 'badge badge-red tnum';
-        resEl.textContent = '请先填写 API Key 再测试连接';
+        resEl.textContent = '请先填写 API Key';
+        return;
+      }
+      if (!state.apiConfig.baseUrl || !state.apiConfig.baseUrl.startsWith('http')) {
+        resEl.className = 'badge badge-red tnum';
+        resEl.textContent = '请先填写有效的 API Base URL';
         return;
       }
       resEl.className = 'badge badge-neutral tnum';
-      resEl.textContent = `正在探测 ${p.name} 接口连通性...`;
+      resEl.textContent = `正在探测 ${p.name} 连通性...`;
       setTimeout(() => {
         resEl.className = 'badge badge-green tnum';
-        resEl.textContent = `连接成功（${p.name} · 128 ms）`;
-      }, 360);
+        resEl.textContent = `已连接 · 128ms · ${p.name}`;
+      }, 280);
     };
 
     $('swMaskPrivacy').onclick = () => {
@@ -3266,7 +4504,7 @@
     $('btnSetBleConn').onclick = () => {
       state.bleConnected = !state.bleConnected;
       syncBleUi();
-      toast(state.bleConnected ? '已连接 BLE-Typer-S3' : '已断开蓝牙打字机');
+      toast(state.bleConnected ? '已连接 medpulse～HID 硬件打字机' : '已断开蓝牙打字机');
     };
     document.querySelectorAll('.spd-pill').forEach(el => {
       el.onclick = () => {
@@ -3541,6 +4779,7 @@
 
     // ==================== Init ====================
     applyAccent(state.accentId, false);
+    applyAppIconStyle(state.appIconStyle, false);
     renderHome();
     syncBleUi();
   </script>
