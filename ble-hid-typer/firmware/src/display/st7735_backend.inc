@@ -1,4 +1,5 @@
-#include "lcd_display.h"
+#include "hal/board_profile.h"
+#include "hal/display_backend.h"
 #include "maid_anim.h"
 
 #include <Arduino.h>
@@ -9,14 +10,15 @@
 
 namespace {
 
-// Pocket-Dongle-S3-0.96 (ST7735S 160x80) verified pinout
-constexpr int kPinSclk = 10;
-constexpr int kPinMosi = 11;
-constexpr int kPinCs = 12;
-constexpr int kPinDc = 13;
-constexpr int kPinRst = 14;
-constexpr int kPinBl = 21;
-constexpr int kSpiClockHz = 40000000;
+// Pocket-Dongle-S3-0.96 (ST7735S 160x80) verified pinout. Defaults live in
+// board_profile.h and match v0.5 byte-for-byte; each value is -D overridable.
+constexpr int kPinSclk = ST7735_SCLK;
+constexpr int kPinMosi = ST7735_MOSI;
+constexpr int kPinCs = ST7735_CS;
+constexpr int kPinDc = ST7735_DC;
+constexpr int kPinRst = ST7735_RST;
+constexpr int kPinBl = ST7735_BL;
+constexpr int kSpiClockHz = ST7735_SPI_HZ;
 
 constexpr int kLcdW = 160;
 constexpr int kLcdH = 80;
@@ -215,7 +217,7 @@ void drawTextCenteredIn(int boxX, int boxW, int y, const char *s,
 
 }  // namespace
 
-bool lcdInit() {
+bool displayInit() {
   if (s_ready) return true;
 
   gpio_config_t io{};
@@ -295,7 +297,7 @@ bool lcdInit() {
   return true;
 }
 
-void lcdRender(const LcdStatus &st) {
+void displayRender(const DisplayStatus &st) {
   if (!s_ready) return;
 
   fbFill(kColorBg);
@@ -341,13 +343,13 @@ void lcdRender(const LcdStatus &st) {
   int progressPct = -1;
   uint16_t barColor = kColorGreen;
 
-  if (st.numLockOff && st.mode != LcdMode::TYPING) {
+  if (st.numLockOff && st.mode != DisplayMode::TYPING) {
     snprintf(statusLine, sizeof(statusLine), "NUMLOCK OFF");
     snprintf(subLine, sizeof(subLine), "TURN ON NUM");
     statusColor = kColorRed;
   } else {
     switch (st.mode) {
-      case LcdMode::IDLE:
+      case DisplayMode::IDLE:
         snprintf(statusLine, sizeof(statusLine),
                  st.bleConnected ? "READY" : "WAIT BLE");
         snprintf(subLine, sizeof(subLine),
@@ -355,14 +357,14 @@ void lcdRender(const LcdStatus &st) {
         statusColor = st.bleConnected ? kColorGreen : kColorYellow;
         break;
 
-      case LcdMode::RECEIVING:
+      case DisplayMode::RECEIVING:
         snprintf(statusLine, sizeof(statusLine), "RECV DATA");
         snprintf(subLine, sizeof(subLine), "%u BYTES",
                  static_cast<unsigned>(st.rxBytes));
         statusColor = kColorYellow;
         break;
 
-      case LcdMode::TYPING: {
+      case DisplayMode::TYPING: {
         const unsigned pct = st.totalChars > 0
                                  ? static_cast<unsigned>((st.doneChars * 100) / st.totalChars)
                                  : 0;
@@ -376,7 +378,7 @@ void lcdRender(const LcdStatus &st) {
         break;
       }
 
-      case LcdMode::DONE:
+      case DisplayMode::DONE:
         snprintf(statusLine, sizeof(statusLine), "DONE!");
         snprintf(subLine, sizeof(subLine), "%u CHARS",
                  static_cast<unsigned>(st.doneChars));
@@ -385,7 +387,7 @@ void lcdRender(const LcdStatus &st) {
         barColor = kColorCyan;
         break;
 
-      case LcdMode::STOPPED:
+      case DisplayMode::STOPPED:
         snprintf(statusLine, sizeof(statusLine), "STOPPED");
         snprintf(subLine, sizeof(subLine), "%u/%u",
                  static_cast<unsigned>(st.doneChars),
@@ -397,7 +399,7 @@ void lcdRender(const LcdStatus &st) {
         barColor = kColorOrange;
         break;
 
-      case LcdMode::ERROR:
+      case DisplayMode::ERROR:
         snprintf(statusLine, sizeof(statusLine), "ERROR");
         snprintf(subLine, sizeof(subLine), "%s",
                  st.message[0] ? st.message : "CHECK USB");
@@ -425,4 +427,12 @@ void lcdRender(const LcdStatus &st) {
   }
 
   lcdFlush();
+}
+
+uint32_t displayRefreshIntervalMs() {
+  return 150;  // Original maid animation cadence (~6.5 fps).
+}
+
+uint8_t displayAnimationFrameCount() {
+  return kMaidFrameCount;
 }
