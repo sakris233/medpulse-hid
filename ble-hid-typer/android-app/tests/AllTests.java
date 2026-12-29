@@ -48,11 +48,15 @@ public final class AllTests {
         Wave5Tests.registerAll(AllTests::run);
         int wave5Count = (passed + failed) - wave0Count - wave1ACount - wave1BCount - wave4Count;
 
+        Wave6Tests.registerAll(AllTests::run);
+        int wave6Count = (passed + failed) - wave0Count - wave1ACount - wave1BCount
+                - wave4Count - wave5Count;
+
         int total = passed + failed;
         System.out.println("========================================");
         System.out.println("Summary: Total=" + total + ", Passed=" + passed + ", Failed=" + failed
                 + " (Wave0=" + wave0Count + ", Wave1A=" + wave1ACount + ", Wave1B=" + wave1BCount
-                + ", Wave4=" + wave4Count + ", Wave5=" + wave5Count + ")");
+                + ", Wave4=" + wave4Count + ", Wave5=" + wave5Count + ", Wave6=" + wave6Count + ")");
         System.out.println("========================================");
         System.exit(failed > 0 ? 1 : 0);
     }

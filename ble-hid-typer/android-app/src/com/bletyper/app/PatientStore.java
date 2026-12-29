@@ -78,6 +78,15 @@ public class PatientStore {
         public String dischargeDate = "";
         public long createdAtMs;
         public long dischargedAtMs;
+        public String caseType = "";
+        public String severityLevel = PatientRecord.SEVERITY_STABLE;
+        public long admissionAtMs = 0L;
+        public long surgeryAtMs = 0L;
+        public int operationGrade = 0;
+        public long lastInvasiveOpAtMs = 0L;
+        public long lastTransfusionAtMs = 0L;
+        public long lastRescueAtMs = 0L;
+        public boolean historyConfirmSigned = false;
         public String draftText = "";
         /** Per-document-type drafts; legacy {@link #draftText} remains independent. */
         public Map<String, String> docTypeDrafts = new LinkedHashMap<>();
@@ -350,6 +359,16 @@ public class PatientStore {
                     p.dischargeDate = o.optString("dischargeDate", "");
                     p.createdAtMs = o.optLong("createdAtMs", 0L);
                     p.dischargedAtMs = o.optLong("dischargedAtMs", 0L);
+                    p.caseType = PatientRecord.normalizeCaseType(o.optString("caseType", ""));
+                    p.severityLevel = PatientRecord.normalizeSeverityLevel(
+                            o.optString("severityLevel", PatientRecord.SEVERITY_STABLE));
+                    p.admissionAtMs = Math.max(0L, o.optLong("admissionAtMs", 0L));
+                    p.surgeryAtMs = Math.max(0L, o.optLong("surgeryAtMs", 0L));
+                    p.operationGrade = Math.max(0, Math.min(4, o.optInt("operationGrade", 0)));
+                    p.lastInvasiveOpAtMs = Math.max(0L, o.optLong("lastInvasiveOpAtMs", 0L));
+                    p.lastTransfusionAtMs = Math.max(0L, o.optLong("lastTransfusionAtMs", 0L));
+                    p.lastRescueAtMs = Math.max(0L, o.optLong("lastRescueAtMs", 0L));
+                    p.historyConfirmSigned = o.optBoolean("historyConfirmSigned", false);
                     p.draftText = o.optString("draftText", "");
                     JSONObject drafts = o.optJSONObject("docTypeDrafts");
                     if (drafts != null) {
@@ -481,6 +500,15 @@ public class PatientStore {
             object.put("dischargeDate", safe(p.dischargeDate));
             object.put("createdAtMs", Math.max(0L, p.createdAtMs));
             object.put("dischargedAtMs", Math.max(0L, p.dischargedAtMs));
+            object.put("caseType", PatientRecord.normalizeCaseType(p.caseType));
+            object.put("severityLevel", PatientRecord.normalizeSeverityLevel(p.severityLevel));
+            object.put("admissionAtMs", Math.max(0L, p.admissionAtMs));
+            object.put("surgeryAtMs", Math.max(0L, p.surgeryAtMs));
+            object.put("operationGrade", Math.max(0, Math.min(4, p.operationGrade)));
+            object.put("lastInvasiveOpAtMs", Math.max(0L, p.lastInvasiveOpAtMs));
+            object.put("lastTransfusionAtMs", Math.max(0L, p.lastTransfusionAtMs));
+            object.put("lastRescueAtMs", Math.max(0L, p.lastRescueAtMs));
+            object.put("historyConfirmSigned", p.historyConfirmSigned);
             object.put("draftText", safe(p.draftText));
             JSONObject docTypeDrafts = new JSONObject();
             if (p.docTypeDrafts != null) {
@@ -775,6 +803,15 @@ public class PatientStore {
                 ? PatientRecord.STATUS_DISCHARGED : PatientRecord.STATUS_ADMITTED;
         record.createdAtMs = Math.max(0L, patient.createdAtMs);
         record.dischargedAtMs = patient.discharged ? Math.max(0L, patient.dischargedAtMs) : 0L;
+        record.caseType = PatientRecord.normalizeCaseType(patient.caseType);
+        record.severityLevel = PatientRecord.normalizeSeverityLevel(patient.severityLevel);
+        record.admissionAtMs = Math.max(0L, patient.admissionAtMs);
+        record.surgeryAtMs = Math.max(0L, patient.surgeryAtMs);
+        record.operationGrade = Math.max(0, Math.min(4, patient.operationGrade));
+        record.lastInvasiveOpAtMs = Math.max(0L, patient.lastInvasiveOpAtMs);
+        record.lastTransfusionAtMs = Math.max(0L, patient.lastTransfusionAtMs);
+        record.lastRescueAtMs = Math.max(0L, patient.lastRescueAtMs);
+        record.historyConfirmSigned = patient.historyConfirmSigned;
         record.draftText = safe(patient.draftText);
         record.docTypeDrafts = copyDocTypeDrafts(patient.docTypeDrafts);
         record.records = new ArrayList<>();
@@ -808,6 +845,15 @@ public class PatientStore {
         patient.discharged = record.isDischarged();
         patient.dischargedAtMs = patient.discharged ? record.dischargedAtMs : 0L;
         patient.createdAtMs = Math.max(0L, record.createdAtMs);
+        patient.caseType = PatientRecord.normalizeCaseType(record.caseType);
+        patient.severityLevel = PatientRecord.normalizeSeverityLevel(record.severityLevel);
+        patient.admissionAtMs = Math.max(0L, record.admissionAtMs);
+        patient.surgeryAtMs = Math.max(0L, record.getSurgeryAtMs());
+        patient.operationGrade = record.getOperationGrade();
+        patient.lastInvasiveOpAtMs = record.getLastInvasiveOpAtMs();
+        patient.lastTransfusionAtMs = record.getLastTransfusionAtMs();
+        patient.lastRescueAtMs = record.getLastRescueAtMs();
+        patient.historyConfirmSigned = record.isHistoryConfirmSigned();
         patient.draftText = safe(record.draftText);
         patient.docTypeDrafts = copyDocTypeDrafts(record.docTypeDrafts);
         patient.docs = new ArrayList<>();

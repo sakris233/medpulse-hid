@@ -1,5 +1,7 @@
 package com.bletyper.app.ai;
 
+import com.bletyper.app.model.ClinicalDocCatalog;
+import com.bletyper.app.model.ClinicalDocCatalog.ClinicalDocumentSpec;
 import com.bletyper.app.model.TextRedactor;
 import com.bletyper.app.model.YellowMarkEngine;
 
@@ -168,6 +170,141 @@ public final class MedicalPromptBuilder {
         GenerationMode mode = GenerationMode.fromLegacy(genMode, templateName);
         return buildSystemPrompt(mode, false) + "\n"
                 + buildUserPrompt(templateName, templateFormat, mode, false, combinedNotes, null, maskPhoneAndId);
+    }
+
+    /** Immutable pair returned by the bilingual catalog prompt builder. */
+    public static final class BuiltPrompt {
+        public final String systemPrompt;
+        public final String userPrompt;
+
+        private BuiltPrompt(String systemPrompt, String userPrompt) {
+            this.systemPrompt = systemPrompt != null ? systemPrompt : "";
+            this.userPrompt = userPrompt != null ? userPrompt : "";
+        }
+
+        public String getSystemPrompt() { return systemPrompt; }
+        public String getUserPrompt() { return userPrompt; }
+
+        @Override
+        public String toString() {
+            return systemPrompt + "\n" + userPrompt;
+        }
+    }
+
+    /**
+     * Builds a catalog-driven system prompt for one of the twenty v0.7 document IDs (legacy
+     * Chinese/English names are also accepted). {@code lang} is {@code zh} or {@code en}; any
+     * other value falls back to Chinese. The returned prompt includes the document skeleton,
+     * inspection prompts, quality-control redlines, time rule, marker convention, and a strict
+     * no-invention rule.
+     */
+    public static String buildSystemPrompt(String docTypeId, String lang) {
+        ClinicalDocumentSpec spec = requireCatalogSpec(docTypeId);
+        boolean english = isEnglish(lang);
+        StringBuilder sb = new StringBuilder();
+        if (english) {
+            sb.append("You are a clinical documentation assistant applying the generic 2025 inpatient documentation and quality-control rules.\n");
+            sb.append("Target document: ").append(spec.titleEn).append(" (").append(spec.titleZh).append("), ID=").append(spec.id).append(".\n\n");
+            sb.append("MANDATORY FACTUALITY RULE: Use only facts explicitly present in the ward-round recording/transcript, OCR results, uploaded source material, or archived history supplied in this request. Never invent, guess, complete, or fabricate a patient fact, time, result, medication, participant, diagnosis, or negative finding that the sources do not provide. Omission is not evidence of a negative.\n\n");
+            sb.append("UNCERTAINTY CONTRACT: Write any needed but unconfirmed content as {{VERIFY:...}}. Preserve these markers exactly and never replace them with generic placeholders such as TBC or XXX.\n\n");
+            sb.append("OUTPUT STYLE: Produce a standard English clinical record in plain text suitable for direct HIS/EMR entry. Use no Markdown decoration: no # headings, ** or __ emphasis, backticks, tables, code fences, horizontal rules, or Markdown bullet symbols.\n\n");
+            sb.append("STANDARD SECTION SKELETON (retain the clinical structure and headings):\n")
+                    .append(spec.skeletonEn).append("\n\n");
+            sb.append("2025 QUALITY-CONTROL REDLINES (all are mandatory):\n");
+            for (String line : spec.qcRedlinesEn) sb.append("- ").append(line).append('\n');
+            sb.append("\nREQUIRED RECORDING/INTERVIEW EVIDENCE:\n");
+            for (String line : spec.inquiryPromptsEn) sb.append("- ").append(line).append('\n');
+            sb.append("\nTIME RULE: ").append(spec.timeRuleEn).append('\n');
+        } else {
+            sb.append("你是一名遵循《临床住院病历书写与质控规范（2025 通用版）》的临床文书助手。\n");
+            sb.append("目标文书：").append(spec.titleZh).append("（").append(spec.titleEn).append("），目录 ID=").append(spec.id).append("。\n\n");
+            sb.append("【强制真实性规则】只能使用本次查房录音/转写、OCR 结果、上传材料及所提供历史归档中明确出现的事实。材料未提及的患者事实、时间、数值、用药、参加人员、诊断、检查结果或阴性体征一律不得虚构、猜测或自行补全；未提及不等于阴性。\n\n");
+            sb.append("【待核标记契约】确需书写但尚未证实的内容必须使用 {{待核:待核实内容}}，原样保留标记；禁止用“待补充”“XXX”等旧占位符替代。\n\n");
+            sb.append("【纯文本输出】生成规范中文病历，可直接输入 HIS/电子病历。禁止任何 Markdown 装饰，包括 # 标题、** 或 __ 加粗、反引号、表格、代码围栏、分隔线及 Markdown 列表符号。\n\n");
+            sb.append("【标准段落骨架】\n").append(spec.skeletonZh).append("\n\n");
+            sb.append("【2025 质控红线】\n");
+            for (String line : spec.qcRedlinesZh) sb.append("- ").append(line).append('\n');
+            sb.append("\n【必须询问或核实的内容】\n");
+            for (String line : spec.inquiryPromptsZh) sb.append("- ").append(line).append('\n');
+            sb.append("\n【时限规则】").append(spec.timeRuleZh).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** Catalog-driven bilingual user prompt; transcript/history are redacted through TextRedactor. */
+    public static String buildUserPrompt(
+            String docTypeId,
+            String lang,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId) {
+        ClinicalDocumentSpec spec = requireCatalogSpec(docTypeId);
+        boolean english = isEnglish(lang);
+        String safeNotes = TextRedactor.redact(combinedNotes == null ? "" : combinedNotes, maskPhoneAndId);
+        String safeHistory = historyContext == null ? "" : historyContext.trim();
+        if (!safeHistory.isEmpty()) {
+            safeHistory = TextRedactor.redact(safeHistory, maskPhoneAndId);
+        }
+        StringBuilder sb = new StringBuilder();
+        if (english) {
+            sb.append("Write the standard English clinical record ").append(spec.titleEn)
+                    .append(". Follow this catalog skeleton exactly and use plain text only:\n")
+                    .append(spec.skeletonEn).append("\n\n");
+            sb.append("Before drafting, check every required evidence item below. Mark any needed unconfirmed item with {{VERIFY:...}}; never invent facts absent from the supplied recording or materials.\n");
+            for (String line : spec.inquiryPromptsEn) sb.append("- ").append(line).append('\n');
+            sb.append("\nTime rule: ").append(spec.timeRuleEn).append("\n\n");
+            if (!safeHistory.isEmpty()) {
+                sb.append("ARCHIVED CLINICAL HISTORY (reference only):\n").append(safeHistory).append("\n\n");
+            }
+            sb.append("CURRENT SOURCE MATERIAL (the only source of new facts):\n").append(safeNotes);
+        } else {
+            sb.append("请书写标准中文病历《").append(spec.titleZh).append("》。严格采用以下目录骨架和纯文本格式：\n")
+                    .append(spec.skeletonZh).append("\n\n");
+            sb.append("动笔前逐项核对以下询问/记录要求；确需书写但材料未证实的内容使用 {{待核:...}}，绝不可虚构本次录音或材料之外的事实。\n");
+            for (String line : spec.inquiryPromptsZh) sb.append("- ").append(line).append('\n');
+            sb.append("\n时限规则：").append(spec.timeRuleZh).append("\n\n");
+            if (!safeHistory.isEmpty()) {
+                sb.append("【历史归档病历（仅作一致性参考）】\n").append(safeHistory).append("\n\n");
+            }
+            sb.append("【本次临床素材（唯一新增事实来源）】\n").append(safeNotes);
+        }
+        return sb.toString();
+    }
+
+    public static String buildUserPrompt(String docTypeId, String lang,
+                                         String combinedNotes, boolean maskPhoneAndId) {
+        return buildUserPrompt(docTypeId, lang, combinedNotes, null, maskPhoneAndId);
+    }
+
+    /** Convenience pair builder for server/API call sites that need system and user prompts together. */
+    public static BuiltPrompt buildPrompt(String docTypeId, String lang, String combinedNotes,
+                                          String historyContext, boolean maskPhoneAndId) {
+        return new BuiltPrompt(buildSystemPrompt(docTypeId, lang),
+                buildUserPrompt(docTypeId, lang, combinedNotes, historyContext, maskPhoneAndId));
+    }
+
+    public static BuiltPrompt buildPrompt(String docTypeId, String lang, String combinedNotes,
+                                          boolean maskPhoneAndId) {
+        return buildPrompt(docTypeId, lang, combinedNotes, null, maskPhoneAndId);
+    }
+
+    /** Catalog-based unified prompt string; kept separate from the legacy five-argument overload. */
+    public static String buildCustomPrompt(String docTypeId, String lang, String combinedNotes,
+                                           boolean maskPhoneAndId) {
+        BuiltPrompt prompt = buildPrompt(docTypeId, lang, combinedNotes, maskPhoneAndId);
+        return prompt.systemPrompt + "\n" + prompt.userPrompt;
+    }
+
+    private static ClinicalDocumentSpec requireCatalogSpec(String docTypeId) {
+        ClinicalDocumentSpec spec = ClinicalDocCatalog.resolve(docTypeId);
+        if (spec == null) {
+            throw new IllegalArgumentException("Unknown clinical document type: " + docTypeId);
+        }
+        return spec;
+    }
+
+    private static boolean isEnglish(String lang) {
+        return lang != null && lang.trim().toLowerCase(java.util.Locale.ROOT).startsWith("en");
     }
 
     public static String buildDiarizationSystemPrompt() {

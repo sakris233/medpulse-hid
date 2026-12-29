@@ -7,13 +7,23 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Unified yellow pending-verification mark engine for syntax {@code {{待核:内容}}}.
+ * Unified pending-verification mark engine for both {@code {{待核:内容}}} and the
+ * English-output form {@code {{VERIFY:text}}}. The two forms share one ordered pending list,
+ * so mixed-language documents are counted, confirmed, guarded, and stripped deterministically.
  * Pure Java contract with zero Android framework dependencies.
  */
 public final class YellowMarkEngine {
     public static final String MARKER_PREFIX = "{{待核:";
+    public static final String MARKER_PREFIX_EN = "{{VERIFY:";
+    /** Descriptive alias for callers that use language-qualified marker constants. */
+    public static final String MARKER_PREFIX_ZH = MARKER_PREFIX;
     public static final String MARKER_SUFFIX = "}}";
     public static final int DEFAULT_PENDING_SNIPPET_LIMIT = 3;
+
+    public enum MarkerType {
+        ZH,
+        EN
+    }
 
     private YellowMarkEngine() {
     }
@@ -25,11 +35,19 @@ public final class YellowMarkEngine {
         private final String text;
         private final boolean pending;
         private final int pendingIndex;
+        private final String markerPrefix;
 
         public Segment(String text, boolean pending, int pendingIndex) {
+            this(text, pending, pendingIndex, pending ? MARKER_PREFIX : "");
+        }
+
+        public Segment(String text, boolean pending, int pendingIndex, String markerPrefix) {
             this.text = text != null ? text : "";
             this.pending = pending;
             this.pendingIndex = pending ? pendingIndex : -1;
+            this.markerPrefix = pending
+                    ? (MARKER_PREFIX_EN.equals(markerPrefix) ? MARKER_PREFIX_EN : MARKER_PREFIX)
+                    : "";
         }
 
         public String getText() {
@@ -47,6 +65,19 @@ public final class YellowMarkEngine {
             return pendingIndex;
         }
 
+        /** Original marker prefix for a pending segment, or an empty string for plain text. */
+        public String getMarkerPrefix() {
+            return markerPrefix;
+        }
+
+        public MarkerType getMarkerType() {
+            return MARKER_PREFIX_EN.equals(markerPrefix) ? MarkerType.EN : MarkerType.ZH;
+        }
+
+        public boolean isEnglishMarker() {
+            return MARKER_PREFIX_EN.equals(markerPrefix);
+        }
+
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
@@ -54,17 +85,19 @@ public final class YellowMarkEngine {
             Segment other = (Segment) o;
             return pending == other.pending
                     && pendingIndex == other.pendingIndex
+                    && Objects.equals(markerPrefix, other.markerPrefix)
                     && Objects.equals(text, other.text);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(text, pending, pendingIndex);
+            return Objects.hash(text, pending, pendingIndex, markerPrefix);
         }
 
         @Override
         public String toString() {
-            return "Segment{text='" + text + "', pending=" + pending + ", pendingIndex=" + pendingIndex + '}';
+            return "Segment{text='" + text + "', pending=" + pending + ", pendingIndex=" + pendingIndex
+                    + ", markerPrefix='" + markerPrefix + "'}";
         }
     }
 
@@ -131,7 +164,8 @@ public final class YellowMarkEngine {
 
     /**
      * Parses text into plain and pending segments.
-     * Unclosed or nested {@code {{待核:} prefixes are kept verbatim as plain text without throwing.
+     * Unclosed or nested prefixes of either marker type are kept verbatim as plain text without
+     * throwing. Pending indices follow left-to-right occurrence order across both languages.
      */
     public static List<Segment> parseSegments(String text) {
         if (text == null || text.isEmpty()) {
@@ -144,7 +178,20 @@ public final class YellowMarkEngine {
         int pendingIndex = 0;
 
         while (pos < len) {
-            int open = text.indexOf(MARKER_PREFIX, pos);
+            int zhOpen = text.indexOf(MARKER_PREFIX, pos);
+            int enOpen = text.indexOf(MARKER_PREFIX_EN, pos);
+            int open;
+            String prefix;
+            if (zhOpen < 0) {
+                open = enOpen;
+                prefix = MARKER_PREFIX_EN;
+            } else if (enOpen < 0 || zhOpen < enOpen) {
+                open = zhOpen;
+                prefix = MARKER_PREFIX;
+            } else {
+                open = enOpen;
+                prefix = MARKER_PREFIX_EN;
+            }
             if (open < 0) {
                 plainBuf.append(text, pos, len);
                 break;
@@ -152,14 +199,17 @@ public final class YellowMarkEngine {
             if (open > pos) {
                 plainBuf.append(text, pos, open);
             }
-            int contentStart = open + MARKER_PREFIX.length();
+            int contentStart = open + prefix.length();
             int close = text.indexOf(MARKER_SUFFIX, contentStart);
             if (close < 0) {
                 // Unclosed marker: preserve remainder verbatim as plain text.
                 plainBuf.append(text, open, len);
                 break;
             }
-            int nestedOpen = text.indexOf(MARKER_PREFIX, contentStart);
+            int nestedZh = text.indexOf(MARKER_PREFIX, contentStart);
+            int nestedEn = text.indexOf(MARKER_PREFIX_EN, contentStart);
+            int nestedOpen = nestedZh < 0 ? nestedEn
+                    : (nestedEn < 0 ? nestedZh : Math.min(nestedZh, nestedEn));
             if (nestedOpen >= 0 && nestedOpen < close) {
                 // Outer prefix was never closed before another prefix opened; keep outer prefix verbatim.
                 plainBuf.append(text, open, nestedOpen);
@@ -172,7 +222,7 @@ public final class YellowMarkEngine {
                 plainBuf.setLength(0);
             }
             String inner = text.substring(contentStart, close);
-            segments.add(new Segment(inner, true, pendingIndex++));
+            segments.add(new Segment(inner, true, pendingIndex++, prefix));
             pos = close + MARKER_SUFFIX.length();
         }
 
@@ -220,14 +270,14 @@ public final class YellowMarkEngine {
                 out.append(seg.getText());
                 matched = true;
             } else {
-                out.append(MARKER_PREFIX).append(seg.getText()).append(MARKER_SUFFIX);
+                out.append(seg.getMarkerPrefix()).append(seg.getText()).append(MARKER_SUFFIX);
             }
         }
         return matched ? out.toString() : text;
     }
 
     /**
-     * Confirms all pending markers, replacing every {@code {{待核:内容}}} with {@code 内容}.
+     * Confirms all pending markers, replacing every Chinese or English wrapper with its inner text.
      * Returns {@code ""} when {@code text} is {@code null}.
      */
     public static String confirmAll(String text) {

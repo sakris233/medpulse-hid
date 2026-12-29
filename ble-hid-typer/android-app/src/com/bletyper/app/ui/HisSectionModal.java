@@ -19,6 +19,8 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.bletyper.app.model.ClinicalDocCatalog;
+import com.bletyper.app.model.ClinicalDocCatalog.ClinicalDocumentSpec;
 import com.bletyper.app.model.HisSectionEngine;
 import com.bletyper.app.model.HisSectionEngine.HisSection;
 import com.bletyper.app.model.SequentialTypingState;
@@ -27,8 +29,11 @@ import com.bletyper.app.model.SequentialTypingState.Snapshot;
 import com.bletyper.app.model.YellowMarkEngine;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -46,6 +51,64 @@ public final class HisSectionModal {
     }
 
     private static final int[] DELAY_OPTIONS = {2, 3, 5};
+    private static final Map<String, String> ZH_TO_EN_SECTION_TITLES = buildZhToEnSectionTitles();
+
+    private static Map<String, String> buildZhToEnSectionTitles() {
+        Map<String, String> map = new HashMap<>();
+        map.put("正文", "Body");
+        map.put("今日查房情况", "Daily Round Findings");
+        map.put("拟诊讨论", "Diagnostic Discussion");
+        for (ClinicalDocumentSpec spec : ClinicalDocCatalog.all()) {
+            String[] zhLines = spec.skeletonZh.split("\\n");
+            String[] enLines = spec.skeletonEn.split("\\n");
+            int n = Math.min(zhLines.length, enLines.length);
+            for (int i = 0; i < n; i++) {
+                String zh = stripHeadingBrackets(zhLines[i]);
+                String en = stripHeadingBrackets(enLines[i]);
+                if (!zh.isEmpty() && !en.isEmpty() && !map.containsKey(zh)) {
+                    map.put(zh, en);
+                }
+            }
+        }
+        return Collections.unmodifiableMap(map);
+    }
+
+    private static String stripHeadingBrackets(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if ((t.startsWith("【") && t.endsWith("】")) || (t.startsWith("[") && t.endsWith("]"))) {
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        return t;
+    }
+
+    private static String displaySectionTitle(HisSection sec, String lang) {
+        if (sec == null) return "";
+        String title = sec.getTitle();
+        if (!UiI18n.isEn(lang)) return title;
+        String rawHeader = sec.getRawHeader();
+        if (rawHeader != null && !rawHeader.trim().isEmpty()) {
+            String cleaned = rawHeader.trim()
+                    .replaceFirst("^#{1,6}\\s*", "")
+                    .replaceAll("^(\\*\\*|__)|(\\*\\*|__)$", "")
+                    .replaceFirst("[:：]\\s*$", "")
+                    .trim();
+            cleaned = stripHeadingBrackets(cleaned);
+            if (!cleaned.isEmpty() && !containsCjk(cleaned)) {
+                return cleaned;
+            }
+        }
+        String mapped = ZH_TO_EN_SECTION_TITLES.get(title);
+        return mapped != null ? mapped : title;
+    }
+
+    private static boolean containsCjk(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '\u4e00' && c <= '\u9fff') return true;
+        }
+        return false;
+    }
 
     private final Context context;
     private final AppCoordinator coordinator;
@@ -134,7 +197,7 @@ public final class HisSectionModal {
                         if (next.getPhase() == Phase.COUNTDOWN) {
                             scheduleNextTick();
                         } else if (next.getPhase() == Phase.COMPLETED) {
-                            coordinator.toast("HIS 全部段落录入完成");
+                            coordinator.toast(UiI18n.pick(lang(), "HIS 全部段落录入完成", "All HIS sections typed"));
                         }
                     } else if (singleTypingIndex >= 0 && batchId == activeSingleBatchId) {
                         activeSingleBatchId = 0L;
@@ -171,7 +234,8 @@ public final class HisSectionModal {
                         cancelTickTimer();
                         sequentialState.pause();
                         renderAll();
-                        coordinator.toast("录入中断，已暂停：" + message);
+                        coordinator.toast(UiI18n.pick(lang(),
+                                "录入中断，已暂停：", "Typing interrupted and paused: ") + message);
                     } else if (singleTypingIndex >= 0 && batchId == activeSingleBatchId) {
                         activeSingleBatchId = 0L;
                         singleTypingIndex = -1;
@@ -190,16 +254,22 @@ public final class HisSectionModal {
         this.context = context;
         this.coordinator = coordinator;
         this.theme = coordinator.getUiTheme();
-        this.docTitle = (docTitle == null || docTitle.trim().isEmpty()) ? "当前文书" : docTitle.trim();
+        this.docTitle = (docTitle == null || docTitle.trim().isEmpty())
+                ? UiI18n.pick(coordinator.getAppLanguage(), "当前文书", "Current Document")
+                : docTitle.trim();
         this.currentDocText = initialDocText != null ? initialDocText : "";
         this.docTextUpdater = docTextUpdater;
         this.onRequestReturnToReview = onRequestReturnToReview;
         this.sections = HisSectionEngine.parseSections(this.currentDocText);
     }
 
+    private String lang() {
+        return coordinator.getAppLanguage();
+    }
+
     public void show() {
         if (sections.isEmpty()) {
-            coordinator.toast("文书正文为空，无法分段录入");
+            coordinator.toast(UiI18n.pick(lang(), "文书正文为空，无法分段录入", "Document is empty"));
             return;
         }
         dismissed = false;
@@ -254,7 +324,8 @@ public final class HisSectionModal {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView tvTitle = theme.makeSectionTitle("HIS 分段录入 · " + docTitle);
+        String lang = lang();
+        TextView tvTitle = theme.makeSectionTitle(UiI18n.pick(lang, "HIS 分段录入 · ", "HIS Section Typing · ") + docTitle);
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         titleCol.addView(tvTitle);
 
@@ -265,7 +336,7 @@ public final class HisSectionModal {
         top.addView(titleCol);
 
         TextView tvClose = new TextView(context);
-        tvClose.setText("关闭");
+        tvClose.setText(UiI18n.t(lang, "close"));
         tvClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tvClose.setTypeface(Typeface.DEFAULT_BOLD);
         tvClose.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
@@ -293,7 +364,9 @@ public final class HisSectionModal {
         llSeqControlCard.setVisibility(View.GONE);
         body.addView(llSeqControlCard);
 
-        TextView listHeader = theme.makeMutedLabel("按段点选输入（点击任意段落即发送纯正文，不含段标题）");
+        TextView listHeader = theme.makeMutedLabel(UiI18n.pick(lang(),
+                "按段点选输入（点击任意段落即发送纯正文，不含段标题）",
+                "Tap any section to type clean body text without section headings"));
         listHeader.setPadding(theme.dp(2), theme.dp(4), theme.dp(2), theme.dp(8));
         body.addView(listHeader);
 
@@ -312,11 +385,12 @@ public final class HisSectionModal {
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView title = theme.makeSectionTitle("顺序连打模式");
+        String lang = lang();
+        TextView title = theme.makeSectionTitle(UiI18n.pick(lang, "顺序连打模式", "Sequential Typing Mode"));
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         topRow.addView(title);
 
-        TextView delayLbl = theme.makeMutedLabel("换框间隔");
+        TextView delayLbl = theme.makeMutedLabel(UiI18n.pick(lang, "换框间隔", "Switch Delay"));
         LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dlLp.rightMargin = theme.dp(6);
@@ -325,7 +399,7 @@ public final class HisSectionModal {
 
         for (int i = 0; i < DELAY_OPTIONS.length; i++) {
             final int sec = DELAY_OPTIONS[i];
-            TextView pill = theme.makeFilterPill(sec + "秒", sec == selectedDelaySeconds);
+            TextView pill = theme.makeFilterPill(sec + UiI18n.pick(lang, "秒", "s"), sec == selectedDelaySeconds);
             pill.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4));
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -340,11 +414,15 @@ public final class HisSectionModal {
         }
         card.addView(topRow);
 
-        TextView sub = theme.makeMutedLabel("逐段仅发送纯正文，段间自动倒计时留出鼠标切换 HIS 输入框时间");
+        TextView sub = theme.makeMutedLabel(UiI18n.pick(lang,
+                "逐段仅发送纯正文，段间自动倒计时留出鼠标切换 HIS 输入框时间",
+                "Types headingless body per section with automatic countdown to move cursor"));
         sub.setPadding(0, theme.dp(6), 0, theme.dp(12));
         card.addView(sub);
 
-        btnStartSequential = theme.makePrimaryButton("按顺序逐段连打（每段留 3 秒换框）");
+        btnStartSequential = theme.makePrimaryButton(UiI18n.pick(lang,
+                "按顺序逐段连打（每段留 3 秒换框）",
+                "Start Sequential Typing (3s Delay per Field)"));
         theme.applyTabularNums(btnStartSequential);
         btnStartSequential.setOnClickListener(v -> requestStartSequential());
         card.addView(btnStartSequential);
@@ -354,19 +432,22 @@ public final class HisSectionModal {
 
     private LinearLayout buildSequentialControlCard() {
         LinearLayout card = theme.makeCard();
+        String lang = lang();
 
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
 
-        tvSeqPhaseBadge = theme.makeBadge("换框倒计时", theme.accentSoftBg(), theme.accentColor());
+        tvSeqPhaseBadge = theme.makeBadge(
+                UiI18n.pick(lang, "换框倒计时", "Countdown"), theme.accentSoftBg(), theme.accentColor());
         head.addView(tvSeqPhaseBadge);
 
         View spacer = new View(context);
         spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         head.addView(spacer);
 
-        tvSeqStepBadge = theme.makeBadge("第 1/1 段", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
+        tvSeqStepBadge = theme.makeBadge(
+                UiI18n.pick(lang, "第 1/1 段", "Section 1/1"), UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
         head.addView(tvSeqStepBadge);
         card.addView(head);
 
@@ -408,7 +489,8 @@ public final class HisSectionModal {
         prevLp.topMargin = theme.dp(4);
         llSeqPreviewBox.setLayoutParams(prevLp);
 
-        tvSeqPreviewMeta = theme.makeMutedLabel("即将输入纯正文（不含段标题）");
+        tvSeqPreviewMeta = theme.makeMutedLabel(UiI18n.pick(lang,
+                "即将输入纯正文（不含段标题）", "Clean body preview (no section heading)"));
         tvSeqPreviewMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         theme.applyTabularNums(tvSeqPreviewMeta);
         llSeqPreviewBox.addView(tvSeqPreviewMeta);
@@ -430,28 +512,32 @@ public final class HisSectionModal {
         acLp.topMargin = theme.dp(12);
         llSeqActiveControls.setLayoutParams(acLp);
 
-        btnSeqPauseResume = theme.makeCompactButton("暂停", theme.accentColor(), Color.WHITE);
+        btnSeqPauseResume = theme.makeCompactButton(
+                UiI18n.pick(lang, "暂停", "Pause"), theme.accentColor(), Color.WHITE);
         btnSeqPauseResume.setMinHeight(theme.dp(40));
         LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
         b1Lp.rightMargin = theme.dp(6);
         btnSeqPauseResume.setLayoutParams(b1Lp);
         btnSeqPauseResume.setOnClickListener(v -> onPauseResumeClicked());
 
-        btnSeqSkip = theme.makeCompactButton("跳过本段", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnSeqSkip = theme.makeCompactButton(
+                UiI18n.pick(lang, "跳过本段", "Skip Section"), UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
         btnSeqSkip.setMinHeight(theme.dp(40));
         LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         b2Lp.rightMargin = theme.dp(6);
         btnSeqSkip.setLayoutParams(b2Lp);
         btnSeqSkip.setOnClickListener(v -> onSkipClicked());
 
-        btnSeqRetry = theme.makeCompactButton("重打本段", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnSeqRetry = theme.makeCompactButton(
+                UiI18n.pick(lang, "重打本段", "Retry Section"), UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
         btnSeqRetry.setMinHeight(theme.dp(40));
         LinearLayout.LayoutParams b3Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         b3Lp.rightMargin = theme.dp(6);
         btnSeqRetry.setLayoutParams(b3Lp);
         btnSeqRetry.setOnClickListener(v -> onRetryClicked());
 
-        btnSeqStop = theme.makeCompactButton("停止", UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
+        btnSeqStop = theme.makeCompactButton(
+                UiI18n.pick(lang, "停止", "Stop"), UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
         btnSeqStop.setMinHeight(theme.dp(40));
         btnSeqStop.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
         btnSeqStop.setOnClickListener(v -> onStopClicked());
@@ -471,13 +557,15 @@ public final class HisSectionModal {
         fcLp.topMargin = theme.dp(12);
         llSeqFinishedControls.setLayoutParams(fcLp);
 
-        Button btnRestart = theme.makeSecondaryButton("重新顺序连打");
+        Button btnRestart = theme.makeSecondaryButton(
+                UiI18n.pick(lang, "重新顺序连打", "Restart Sequential Typing"));
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         rLp.rightMargin = theme.dp(8);
         btnRestart.setLayoutParams(rLp);
         btnRestart.setOnClickListener(v -> requestStartSequential());
 
-        Button btnBackList = theme.makePrimaryButton("返回分段列表");
+        Button btnBackList = theme.makePrimaryButton(
+                UiI18n.pick(lang, "返回分段列表", "Back to Section List"));
         btnBackList.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnBackList.setOnClickListener(v -> {
             sequentialActive = false;
@@ -492,11 +580,17 @@ public final class HisSectionModal {
     }
 
     private void refreshDelayPills() {
+        String lang = lang();
         for (int i = 0; i < DELAY_OPTIONS.length; i++) {
-            theme.styleFilterPill(delayPills[i], DELAY_OPTIONS[i] == selectedDelaySeconds);
+            if (delayPills[i] != null) {
+                delayPills[i].setText(DELAY_OPTIONS[i] + UiI18n.pick(lang, "秒", "s"));
+                theme.styleFilterPill(delayPills[i], DELAY_OPTIONS[i] == selectedDelaySeconds);
+            }
         }
         if (btnStartSequential != null) {
-            btnStartSequential.setText("按顺序逐段连打（每段留 " + selectedDelaySeconds + " 秒换框）");
+            btnStartSequential.setText(UiI18n.pick(lang,
+                    "按顺序逐段连打（每段留 " + selectedDelaySeconds + " 秒换框）",
+                    "Start Sequential Typing (" + selectedDelaySeconds + "s Delay per Field)"));
             btnStartSequential.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
         }
     }
@@ -506,10 +600,15 @@ public final class HisSectionModal {
     }
 
     private void renderAll() {
+        String lang = lang();
         if (tvHeaderSub != null) {
             int pendingTotal = YellowMarkEngine.countPending(currentDocText);
-            String pendingStr = pendingTotal > 0 ? (" · " + pendingTotal + " 处待核") : " · 已核对";
-            tvHeaderSub.setText("共 " + sections.size() + " 段" + pendingStr + " · 严禁输出段标题");
+            String pendingStr = pendingTotal > 0
+                    ? UiI18n.pick(lang, " · " + pendingTotal + " 处待核", " · " + pendingTotal + " to verify")
+                    : UiI18n.pick(lang, " · 已核对", " · Verified");
+            tvHeaderSub.setText(UiI18n.pick(lang,
+                    "共 " + sections.size() + " 段" + pendingStr + " · 严禁输出段标题",
+                    sections.size() + " sections" + pendingStr + " · Headings stripped"));
         }
         refreshDelayPills();
         if (sequentialActive) {
@@ -524,19 +623,20 @@ public final class HisSectionModal {
     }
 
     private void renderSequentialControl() {
+        String lang = lang();
         Snapshot snap = sequentialState.snapshot();
         Phase phase = snap.getPhase();
         int total = snap.getSectionCount();
         int idx = snap.getCurrentIndex();
         HisSection cur = snap.getCurrentSection();
-        String title = cur != null ? cur.getTitle() : "";
+        String title = displaySectionTitle(cur, lang);
 
         tvSeqStepBadge.setText(idx >= 0 && idx < total
-                ? ("第 " + (idx + 1) + "/" + total + " 段")
-                : ("共 " + total + " 段"));
+                ? UiI18n.pick(lang, "第 " + (idx + 1) + "/" + total + " 段", "Section " + (idx + 1) + "/" + total)
+                : UiI18n.pick(lang, "共 " + total + " 段", total + " sections"));
 
         if (phase == Phase.COUNTDOWN) {
-            tvSeqPhaseBadge.setText("换框倒计时");
+            tvSeqPhaseBadge.setText(UiI18n.pick(lang, "换框倒计时", "Countdown"));
             tvSeqPhaseBadge.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_BADGE));
             tvSeqPhaseBadge.setTextColor(theme.accentColor());
 
@@ -544,29 +644,33 @@ public final class HisSectionModal {
             tvSeqCountdown.setText(String.valueOf(snap.getRemainingSeconds()));
             tvSeqCountdown.setTextColor(theme.accentColor());
 
-            String actionVerb = idx == 0 ? "请点击" : "请切换到";
-            tvSeqPrompt.setText(actionVerb + " HIS 的「" + title + "」框（第 " + (idx + 1) + "/" + total + " 段）");
+            String actionVerb = idx == 0 ? UiI18n.pick(lang, "请点击", "Focus") : UiI18n.pick(lang, "请切换到", "Switch to");
+            tvSeqPrompt.setText(UiI18n.pick(lang,
+                    actionVerb + " HIS 的「" + title + "」框（第 " + (idx + 1) + "/" + total + " 段）",
+                    actionVerb + " HIS field \"" + title + "\" (" + (idx + 1) + "/" + total + ")"));
             pbSeqTyping.setVisibility(View.GONE);
             llSeqActiveControls.setVisibility(View.VISIBLE);
             llSeqFinishedControls.setVisibility(View.GONE);
 
-            btnSeqPauseResume.setText("暂停");
+            btnSeqPauseResume.setText(UiI18n.pick(lang, "暂停", "Pause"));
             btnSeqPauseResume.setBackground(theme.rounded(theme.accentColor(), 8));
         } else if (phase == Phase.TYPING) {
-            tvSeqPhaseBadge.setText("正在录入");
+            tvSeqPhaseBadge.setText(UiI18n.pick(lang, "正在录入", "Typing"));
             tvSeqPhaseBadge.setBackground(theme.rounded(UiTheme.COLOR_GREEN_BG, UiTheme.RADIUS_BADGE));
             tvSeqPhaseBadge.setTextColor(UiTheme.COLOR_GREEN_TEXT);
 
             tvSeqCountdown.setVisibility(View.GONE);
-            tvSeqPrompt.setText("正在录入「" + title + "」纯正文（第 " + (idx + 1) + "/" + total + " 段）");
+            tvSeqPrompt.setText(UiI18n.pick(lang,
+                    "正在录入「" + title + "」纯正文（第 " + (idx + 1) + "/" + total + " 段）",
+                    "Typing \"" + title + "\" body (" + (idx + 1) + "/" + total + ")"));
             pbSeqTyping.setVisibility(View.VISIBLE);
             llSeqActiveControls.setVisibility(View.VISIBLE);
             llSeqFinishedControls.setVisibility(View.GONE);
 
-            btnSeqPauseResume.setText("暂停");
+            btnSeqPauseResume.setText(UiI18n.pick(lang, "暂停", "Pause"));
             btnSeqPauseResume.setBackground(theme.rounded(UiTheme.COLOR_AMBER_TEXT, 8));
         } else if (phase == Phase.PAUSED) {
-            tvSeqPhaseBadge.setText("已暂停");
+            tvSeqPhaseBadge.setText(UiI18n.pick(lang, "已暂停", "Paused"));
             tvSeqPhaseBadge.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, UiTheme.RADIUS_BADGE));
             tvSeqPhaseBadge.setTextColor(UiTheme.COLOR_AMBER_TEXT);
 
@@ -574,32 +678,38 @@ public final class HisSectionModal {
             tvSeqCountdown.setText(String.valueOf(snap.getSwitchDelaySeconds()));
             tvSeqCountdown.setTextColor(UiTheme.COLOR_TEXT_MUTED);
 
-            tvSeqPrompt.setText("已暂停 · 停留在「" + title + "」（第 " + (idx + 1) + "/" + total
-                    + " 段），点继续后重新给足 " + snap.getSwitchDelaySeconds() + " 秒换框");
+            tvSeqPrompt.setText(UiI18n.pick(lang,
+                    "已暂停 · 停留在「" + title + "」（第 " + (idx + 1) + "/" + total + " 段），点继续后重新给足 " + snap.getSwitchDelaySeconds() + " 秒换框",
+                    "Paused at \"" + title + "\" (" + (idx + 1) + "/" + total + "); Resume restarts " + snap.getSwitchDelaySeconds() + "s delay"));
             pbSeqTyping.setVisibility(View.GONE);
             llSeqActiveControls.setVisibility(View.VISIBLE);
             llSeqFinishedControls.setVisibility(View.GONE);
 
-            btnSeqPauseResume.setText("继续");
+            btnSeqPauseResume.setText(UiI18n.pick(lang, "继续", "Resume"));
             btnSeqPauseResume.setBackground(theme.rounded(theme.accentColor(), 8));
         } else if (phase == Phase.COMPLETED) {
-            tvSeqPhaseBadge.setText("全部录入完成");
+            tvSeqPhaseBadge.setText(UiI18n.pick(lang, "全部录入完成", "Completed"));
             tvSeqPhaseBadge.setBackground(theme.rounded(UiTheme.COLOR_GREEN_BG, UiTheme.RADIUS_BADGE));
             tvSeqPhaseBadge.setTextColor(UiTheme.COLOR_GREEN_TEXT);
 
             tvSeqCountdown.setVisibility(View.GONE);
-            tvSeqPrompt.setText("全部录入完成（已录入 " + snap.getCompletedCount() + " 段"
-                    + (snap.getSkippedCount() > 0 ? ("，跳过 " + snap.getSkippedCount() + " 段") : "") + "）");
+            tvSeqPrompt.setText(UiI18n.pick(lang,
+                    "全部录入完成（已录入 " + snap.getCompletedCount() + " 段"
+                            + (snap.getSkippedCount() > 0 ? ("，跳过 " + snap.getSkippedCount() + " 段") : "") + "）",
+                    "All sections done (" + snap.getCompletedCount() + " typed"
+                            + (snap.getSkippedCount() > 0 ? (", " + snap.getSkippedCount() + " skipped") : "") + ")"));
             pbSeqTyping.setVisibility(View.GONE);
             llSeqActiveControls.setVisibility(View.GONE);
             llSeqFinishedControls.setVisibility(View.VISIBLE);
         } else {
-            tvSeqPhaseBadge.setText("已停止");
+            tvSeqPhaseBadge.setText(UiI18n.pick(lang, "已停止", "Stopped"));
             tvSeqPhaseBadge.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, UiTheme.RADIUS_BADGE));
             tvSeqPhaseBadge.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
 
             tvSeqCountdown.setVisibility(View.GONE);
-            tvSeqPrompt.setText("已停止顺序连打（已录入 " + snap.getCompletedCount() + " 段）");
+            tvSeqPrompt.setText(UiI18n.pick(lang,
+                    "已停止顺序连打（已录入 " + snap.getCompletedCount() + " 段）",
+                    "Sequential typing stopped (" + snap.getCompletedCount() + " typed)"));
             pbSeqTyping.setVisibility(View.GONE);
             llSeqActiveControls.setVisibility(View.GONE);
             llSeqFinishedControls.setVisibility(View.VISIBLE);
@@ -609,8 +719,12 @@ public final class HisSectionModal {
             String clean = cur.getCleanBody();
             int bytes = clean.getBytes(StandardCharsets.UTF_8).length;
             llSeqPreviewBox.setVisibility(View.VISIBLE);
-            tvSeqPreviewMeta.setText("即将输入纯正文（不含「" + title + "」标题 · " + bytes + " B）");
-            tvSeqPreviewBody.setText(clean.isEmpty() ? "本段正文为空，倒计时结束后将自动跳过" : clean);
+            tvSeqPreviewMeta.setText(UiI18n.pick(lang,
+                    "即将输入纯正文（不含「" + title + "」标题 · " + bytes + " B）",
+                    "Clean body preview (excluding \"" + title + "\" · " + bytes + " B)"));
+            tvSeqPreviewBody.setText(clean.isEmpty()
+                    ? UiI18n.pick(lang, "本段正文为空，倒计时结束后将自动跳过", "Empty section; will auto-advance")
+                    : clean);
         } else {
             llSeqPreviewBox.setVisibility(View.GONE);
         }
@@ -619,6 +733,7 @@ public final class HisSectionModal {
     private void renderSectionList() {
         llSectionList.removeAllViews();
         Snapshot snap = sequentialState.snapshot();
+        String lang = lang();
 
         for (int i = 0; i < sections.size(); i++) {
             final int sectionIdx = i;
@@ -665,7 +780,7 @@ public final class HisSectionModal {
             topRow.addView(idxBadge);
 
             TextView tvName = new TextView(context);
-            tvName.setText(sec.getTitle());
+            tvName.setText(displaySectionTitle(sec, lang));
             tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             tvName.setTypeface(Typeface.DEFAULT_BOLD);
             tvName.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
@@ -681,7 +796,9 @@ public final class HisSectionModal {
             topRow.addView(tvBytes);
 
             if (pendingCount > 0) {
-                TextView pBadge = theme.makeBadge(pendingCount + " 处待核", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
+                TextView pBadge = theme.makeBadge(
+                        UiI18n.pick(lang, pendingCount + " 处待核", pendingCount + " to verify"),
+                        UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
                 LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 pbLp.leftMargin = theme.dp(6);
@@ -695,13 +812,13 @@ public final class HisSectionModal {
 
             TextView statusBadge;
             if (isTypingNow) {
-                statusBadge = theme.makeBadge("录入中", theme.accentSoftBg(), theme.accentColor());
+                statusBadge = theme.makeBadge(UiI18n.pick(lang, "录入中", "Typing"), theme.accentSoftBg(), theme.accentColor());
             } else if (isCompleted) {
-                statusBadge = theme.makeBadge("已录入", UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT);
+                statusBadge = theme.makeBadge(UiI18n.pick(lang, "已录入", "Typed"), UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT);
             } else if (isSkipped) {
-                statusBadge = theme.makeBadge("已跳过", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_MUTED);
+                statusBadge = theme.makeBadge(UiI18n.pick(lang, "已跳过", "Skipped"), UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_MUTED);
             } else {
-                statusBadge = theme.makeBadge("录入本段", theme.accentSoftBg(), theme.accentColor());
+                statusBadge = theme.makeBadge(UiI18n.pick(lang, "录入本段", "Type"), theme.accentSoftBg(), theme.accentColor());
             }
             topRow.addView(statusBadge);
             card.addView(topRow);
@@ -710,7 +827,8 @@ public final class HisSectionModal {
             if (preview.length() > 78) {
                 preview = preview.substring(0, 78) + "...";
             }
-            TextView tvBody = theme.makeSecondaryLabel(preview.isEmpty() ? "本段正文为空" : preview);
+            TextView tvBody = theme.makeSecondaryLabel(
+                    preview.isEmpty() ? UiI18n.pick(lang, "本段正文为空", "Empty section body") : preview);
             tvBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             tvBody.setPadding(0, theme.dp(6), 0, 0);
             card.addView(tvBody);
@@ -724,11 +842,14 @@ public final class HisSectionModal {
 
     private void onSectionCardClicked(int sectionIdx) {
         if (sectionIdx < 0 || sectionIdx >= sections.size()) return;
+        String lang = lang();
 
         if (sequentialActive) {
             Phase phase = sequentialState.getPhase();
             if (phase == Phase.TYPING) {
-                coordinator.toast("正在录入当前段，请先暂停或等待完成");
+                coordinator.toast(UiI18n.pick(lang,
+                        "正在录入当前段，请先暂停或等待完成",
+                        "Typing current section; pause or wait for completion first"));
                 return;
             }
             if (phase == Phase.COUNTDOWN || phase == Phase.PAUSED || phase == Phase.COMPLETED) {
@@ -742,30 +863,37 @@ public final class HisSectionModal {
 
         if (!ensureBleConnected()) return;
         if (coordinator.getBle().isBusyTyping()) {
-            coordinator.toast("硬件打字机正在打字中，请稍候");
+            coordinator.toast(UiI18n.pick(lang,
+                    "硬件打字机正在打字中，请稍候",
+                    "Hardware typer is busy; please wait"));
             return;
         }
 
         HisSection sec = sections.get(sectionIdx);
+        String secTitle = displaySectionTitle(sec, lang);
         if (sec.hasPendingMarkers()) {
             YellowMarkEngine.TypingGuardResult guard = YellowMarkEngine.checkBeforeTyping(sec.getRawBody());
             StringBuilder msg = new StringBuilder();
-            msg.append("「").append(sec.getTitle()).append("」存在 ")
-                    .append(guard.pendingCount).append(" 处未确认标黄待核内容：\n\n");
+            msg.append(UiI18n.pick(lang,
+                    "「" + secTitle + "」存在 " + guard.pendingCount + " 处未确认标黄待核内容：\n\n",
+                    "Section \"" + secTitle + "\" has " + guard.pendingCount
+                            + " unconfirmed highlighted item(s):\n\n"));
             for (int i = 0; i < guard.pendingSnippets.size(); i++) {
                 msg.append(i + 1).append(". ").append(guard.pendingSnippets.get(i)).append("\n");
             }
-            msg.append("\n可返回核对，或仅确认本段标黄并发送纯正文。");
+            msg.append(UiI18n.pick(lang,
+                    "\n可返回核对，或仅确认本段标黄并发送纯正文。",
+                    "\nReturn to review, or confirm this section only and type its clean body."));
             new AlertDialog.Builder(context)
-                    .setTitle("本段标黄待核确认")
+                    .setTitle(UiI18n.pick(lang, "本段标黄待核确认", "Confirm Section Highlights"))
                     .setMessage(msg.toString())
-                    .setNegativeButton("返回核对", (d, w) -> {
+                    .setNegativeButton(UiI18n.pick(lang, "返回核对", "Back to Review"), (d, w) -> {
                         if (onRequestReturnToReview != null) {
                             dismiss();
                             onRequestReturnToReview.run();
                         }
                     })
-                    .setPositiveButton("确认本段并录入", (d, w) -> {
+                    .setPositiveButton(UiI18n.pick(lang, "确认本段并录入", "Confirm Section & Type"), (d, w) -> {
                         String confirmedRawBody = YellowMarkEngine.confirmAll(sec.getRawBody());
                         currentDocText = HisSectionEngine.replaceSectionBody(currentDocText, sec, confirmedRawBody);
                         if (docTextUpdater != null) {
@@ -784,15 +912,21 @@ public final class HisSectionModal {
     }
 
     private void sendSingleSectionCleanBody(int sectionIdx, HisSection sec) {
+        String lang = lang();
+        String secTitle = displaySectionTitle(sec, lang);
         String cleanBody = sec.getCleanBody();
         if (cleanBody.trim().isEmpty()) {
-            coordinator.toast("「" + sec.getTitle() + "」正文为空");
+            coordinator.toast(UiI18n.pick(lang,
+                    "「" + secTitle + "」正文为空",
+                    "Section \"" + secTitle + "\" is empty"));
             return;
         }
         activeSingleBatchId = 0L;
         singleTypingIndex = sectionIdx;
         renderSectionList();
-        coordinator.toast("正在向 HIS 录入「" + sec.getTitle() + "」纯正文");
+        coordinator.toast(UiI18n.pick(lang,
+                "正在向 HIS 录入「" + secTitle + "」纯正文",
+                "Typing clean body for \"" + secTitle + "\" to HIS"));
         long batchId = coordinator.getBle().startSendText(cleanBody, coordinator);
         if (batchId <= 0L) {
             singleTypingIndex = -1;
@@ -805,34 +939,44 @@ public final class HisSectionModal {
     // ==================== Mode B: Sequential 3s Switch-Delay Typing ====================
 
     private void requestStartSequential() {
+        String lang = lang();
         if (sections.isEmpty()) {
-            coordinator.toast("文书正文为空");
+            coordinator.toast(UiI18n.pick(lang, "文书正文为空", "Document body is empty"));
             return;
         }
         if (!ensureBleConnected()) return;
         if (coordinator.getBle().isBusyTyping()) {
-            coordinator.toast("硬件打字机正在打字中，请稍候");
+            coordinator.toast(UiI18n.pick(lang,
+                    "硬件打字机正在打字中，请稍候",
+                    "Hardware typer is busy; please wait"));
             return;
         }
 
         if (YellowMarkEngine.hasPending(currentDocText)) {
             YellowMarkEngine.TypingGuardResult guard = YellowMarkEngine.checkBeforeTyping(currentDocText);
             StringBuilder msg = new StringBuilder();
-            msg.append("全文检测到 ").append(guard.pendingCount).append(" 处未确认标黄待核内容：\n\n");
+            msg.append(UiI18n.pick(lang,
+                    "全文检测到 " + guard.pendingCount + " 处未确认标黄待核内容：\n\n",
+                    "Detected " + guard.pendingCount
+                            + " unconfirmed highlighted item(s) in the document:\n\n"));
             for (int i = 0; i < guard.pendingSnippets.size(); i++) {
                 msg.append(i + 1).append(". ").append(guard.pendingSnippets.get(i)).append("\n");
             }
-            msg.append("\n为保障医疗安全，顺序连打前请先核对或确认全部标黄。");
+            msg.append(UiI18n.pick(lang,
+                    "\n为保障医疗安全，顺序连打前请先核对或确认全部标黄。",
+                    "\nFor clinical safety, verify or confirm all highlights before sequential typing."));
             new AlertDialog.Builder(context)
-                    .setTitle("开始顺序连打前核对")
+                    .setTitle(UiI18n.pick(lang,
+                            "开始顺序连打前核对", "Review Before Sequential Typing"))
                     .setMessage(msg.toString())
-                    .setNegativeButton("先返回核对", (d, w) -> {
+                    .setNegativeButton(UiI18n.pick(lang, "先返回核对", "Back to Review"), (d, w) -> {
                         if (onRequestReturnToReview != null) {
                             dismiss();
                             onRequestReturnToReview.run();
                         }
                     })
-                    .setPositiveButton("全部确认并开始连打", (d, w) -> {
+                    .setPositiveButton(UiI18n.pick(lang,
+                            "全部确认并开始连打", "Confirm All & Start Typing"), (d, w) -> {
                         currentDocText = YellowMarkEngine.confirmAll(currentDocText);
                         if (docTextUpdater != null) {
                             docTextUpdater.onDocumentUpdated(currentDocText);
@@ -862,17 +1006,23 @@ public final class HisSectionModal {
     private void dispatchCurrentSequentialSection(Snapshot snap) {
         HisSection cur = snap.getCurrentSection();
         if (cur == null) return;
+        String lang = lang();
         if (!coordinator.getBle().isConnected()) {
             cancelTickTimer();
             activeSeqBatchId = 0L;
             sequentialState.pause();
             renderAll();
-            coordinator.toast("蓝牙打字机已断开，顺序连打已暂停，重连后可继续");
+            coordinator.toast(UiI18n.pick(lang,
+                    "蓝牙打字机已断开，顺序连打已暂停，重连后可继续",
+                    "Bluetooth typer disconnected; sequential typing paused. Reconnect to continue."));
             return;
         }
         String cleanBody = cur.getCleanBody();
         if (cleanBody.trim().isEmpty()) {
-            coordinator.toast("「" + cur.getTitle() + "」正文为空，已自动推进下一段");
+            String curTitle = displaySectionTitle(cur, lang);
+            coordinator.toast(UiI18n.pick(lang,
+                    "「" + curTitle + "」正文为空，已自动推进下一段",
+                    "Section \"" + curTitle + "\" is empty; advanced to next"));
             Snapshot next = sequentialState.onCurrentSectionTyped();
             renderAll();
             if (next.getPhase() == Phase.COUNTDOWN) {
@@ -887,7 +1037,9 @@ public final class HisSectionModal {
             cancelTickTimer();
             sequentialState.pause();
             renderAll();
-            coordinator.toast("蓝牙打字机已断开，顺序连打已暂停，重连后可继续");
+            coordinator.toast(UiI18n.pick(lang,
+                    "蓝牙打字机已断开，顺序连打已暂停，重连后可继续",
+                    "Bluetooth typer disconnected; sequential typing paused. Reconnect to continue."));
             return;
         }
         activeSeqBatchId = batchId;
@@ -941,6 +1093,7 @@ public final class HisSectionModal {
     }
 
     private void onStopClicked() {
+        String lang = lang();
         Phase phase = sequentialState.getPhase();
         cancelTickTimer();
         activeSeqBatchId = 0L;
@@ -949,7 +1102,7 @@ public final class HisSectionModal {
         }
         sequentialState.stop();
         renderAll();
-        coordinator.toast("已停止 HIS 顺序连打");
+        coordinator.toast(UiI18n.pick(lang, "已停止 HIS 顺序连打", "HIS sequential typing stopped"));
     }
 
     private void scheduleNextTick() {
@@ -967,7 +1120,9 @@ public final class HisSectionModal {
         if (!coordinator.getBle().isConnected()) {
             dismiss();
             coordinator.switchTab(AppCoordinator.TAB_SETTINGS);
-            coordinator.toast("请先在设置中连接 medpulse～HID 蓝牙打字机");
+            coordinator.toast(UiI18n.pick(lang(),
+                    "请先在设置中连接 medpulse～HID 蓝牙打字机",
+                    "Connect medpulse～HID typer in Settings first"));
             return false;
         }
         return true;

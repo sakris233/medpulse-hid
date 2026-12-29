@@ -34,12 +34,14 @@ import com.bletyper.app.store.ImportMode;
 import com.bletyper.app.store.LocalBackupCodec;
 import com.bletyper.app.ui.AdmissionModal;
 import com.bletyper.app.ui.AppCoordinator;
+import com.bletyper.app.ui.BatchRoundModal;
 import com.bletyper.app.ui.BleHidController;
 import com.bletyper.app.ui.DocTabView;
 import com.bletyper.app.ui.HomeTabView;
 import com.bletyper.app.ui.LibraryTabView;
 import com.bletyper.app.ui.RecorderModal;
 import com.bletyper.app.ui.SettingsTabView;
+import com.bletyper.app.ui.UiI18n;
 import com.bletyper.app.ui.UiIcons;
 import com.bletyper.app.ui.UiTheme;
 
@@ -71,6 +73,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public static final String ICON_STYLE_FORMAL = "formal";
     public static final String ICON_STYLE_MAID = "maid";
     private static final String PREF_APP_ICON_STYLE = "app_icon_style";
+    private static final String PREF_APP_LANGUAGE = "app_language";
     private static final String ALIAS_FORMAL = "com.bletyper.app.MainActivityFormal";
     private static final String ALIAS_MAID = "com.bletyper.app.MainActivityMaid";
 
@@ -121,6 +124,8 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             prefs.edit().putBoolean("v3_mask_initialized", true).apply();
         }
         AiMedicalClient.setMaskPhoneAndIdEnabled(store.getMaskPhoneAndId());
+        ApiConfig initApi = getApiConfig();
+        AppCoordinator.applyBatchChatConfig(initApi);
 
         ThemePalette.Accent savedAccent = ThemePalette.Accent.fromId(store.getThemeAccentId());
         theme = new UiTheme(this, savedAccent);
@@ -169,6 +174,9 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     @Override
     protected void onResume() {
         super.onResume();
+        if (prefs != null) {
+            AppCoordinator.applyBatchChatConfig(getApiConfig());
+        }
         if (store != null) {
             store.refreshDischargeRetention(System.currentTimeMillis());
             refreshAllTabs();
@@ -272,10 +280,18 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     }
 
     private void updateBottomNavStyle() {
+        String lang = getAppLanguage();
+        String[] labels = {
+                UiI18n.t(lang, "tab_home"),
+                UiI18n.pick(lang, "文书", "Notes"),
+                UiI18n.t(lang, "tab_library"),
+                UiI18n.t(lang, "tab_settings")
+        };
         for (int i = 0; i < 4; i++) {
             boolean active = (i == currentTab);
             int color = active ? theme.accentColor() : UiTheme.COLOR_TEXT_MUTED;
             navIcons[i].setImageDrawable(UiIcons.create(this, navGlyphs[i], 20, color));
+            navLabels[i].setText(labels[i]);
             navLabels[i].setTextColor(color);
             navLabels[i].setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
@@ -386,6 +402,7 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
                 .putString("ai_ocr_model", config.ocrModel)
                 .putString("ai_api_key_" + pKey, config.apiKey)
                 .apply();
+        AppCoordinator.applyBatchChatConfig(config);
     }
 
     @Override
@@ -419,7 +436,38 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
 
     @Override
     public void openRecorderModal(String targetLabel, RecorderResultCallback callback) {
-        new RecorderModal(this, this, targetLabel, callback).show();
+        String initialDocType = docTab != null ? docTab.getActiveDocTypeId() : "admission_record";
+        openRecorderModal(targetLabel, initialDocType, callback);
+    }
+
+    @Override
+    public void openRecorderModal(String targetLabel, String initialDocTypeId, RecorderResultCallback callback) {
+        new RecorderModal(this, this, targetLabel, initialDocTypeId, callback).show();
+    }
+
+    @Override
+    public void openBatchRoundModal() {
+        List<PatientStore.Patient> active = store.getByStatus(false);
+        if (active == null || active.isEmpty()) {
+            String lang = getAppLanguage();
+            toast(UiI18n.pick(lang,
+                    "当前暂无在院患者，请先「新入院建档」后再启动统一查房录音",
+                    "No active inpatients yet. Admit a patient before starting batch ward rounds."));
+            return;
+        }
+        new BatchRoundModal(this, this).show();
+    }
+
+    @Override
+    public void navigateToPatientDocType(String patientId, String docTypeId) {
+        if (patientId != null && !patientId.trim().isEmpty()) {
+            setActivePatientById(patientId);
+        }
+        if (docTab != null && docTypeId != null && !docTypeId.trim().isEmpty()) {
+            docTab.selectCourseDocType(docTypeId);
+        }
+        switchTab(TAB_DOC);
+        refreshAllTabs();
     }
 
     @Override
@@ -428,7 +476,8 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         store.savePreferences(accent.id, store.getMaskPhoneAndId());
         updateBottomNavStyle();
         refreshAllTabs();
-        toast("已切换主题色：" + UiTheme.accentDisplayName(accent));
+        String lang = getAppLanguage();
+        toast(UiI18n.pick(lang, "已切换主题色：", "Theme color: ") + UiI18n.accentDisplayName(accent, lang));
     }
 
     @Override
@@ -460,7 +509,28 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             settingsTab.refresh();
         }
         if (!target.equals(current)) {
-            toast("桌面图标已切换，返回桌面数秒后生效");
+            String lang = getAppLanguage();
+            toast(UiI18n.pick(lang,
+                    "桌面图标已切换，返回桌面数秒后生效",
+                    "Launcher icon updated. Return to home screen to apply."));
+        }
+    }
+
+    @Override
+    public String getAppLanguage() {
+        String saved = prefs != null ? prefs.getString(PREF_APP_LANGUAGE, UiI18n.LANG_ZH) : UiI18n.LANG_ZH;
+        return UiI18n.normalizeLang(saved);
+    }
+
+    @Override
+    public void setAppLanguage(String lang) {
+        String target = UiI18n.normalizeLang(lang);
+        String current = getAppLanguage();
+        prefs.edit().putString(PREF_APP_LANGUAGE, target).apply();
+        updateBottomNavStyle();
+        refreshAllTabs();
+        if (!target.equals(current)) {
+            toast(UiI18n.t(target, UiI18n.isEn(target) ? "language_switched_to_en" : "language_switched_to_zh"));
         }
     }
 
@@ -468,7 +538,10 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public void setMaskPhoneAndId(boolean enabled) {
         AiMedicalClient.setMaskPhoneAndIdEnabled(enabled);
         store.savePreferences(store.getThemeAccentId(), enabled);
-        toast(enabled ? "已开启手机号与身份证号自动遮蔽" : "已关闭手机号与身份证号遮蔽");
+        String lang = getAppLanguage();
+        toast(enabled
+                ? UiI18n.pick(lang, "已开启手机号与身份证号自动遮蔽", "Auto-masking enabled for phone & ID numbers")
+                : UiI18n.pick(lang, "已关闭手机号与身份证号遮蔽", "Auto-masking disabled for phone & ID numbers"));
     }
 
     @Override
@@ -500,6 +573,12 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     }
 
     @Override
+    public void reloadCourseDocTypeFromStore(String docType) {
+        if (docTab != null) docTab.reloadCourseDocTypeFromStore(docType);
+        switchTab(TAB_DOC);
+    }
+
+    @Override
     public void refreshAllTabs() {
         if (homeTab != null) homeTab.refresh();
         if (docTab != null) docTab.refresh();
@@ -527,29 +606,36 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
 
     @Override
     public void sendTextWithYellowGuard(String text, boolean isSection, Runnable onConfirmedCleanTextApplied) {
+        String lang = getAppLanguage();
         if (!bleController.isConnected()) {
             switchTab(TAB_SETTINGS);
-            toast("请先在设置中连接 medpulse～HID 蓝牙打字机");
+            toast(UiI18n.pick(lang,
+                    "请先在设置中连接 medpulse～HID 蓝牙打字机",
+                    "Connect your medpulse～HID Bluetooth typer in Settings first"));
             return;
         }
         if (text == null || text.trim().isEmpty()) {
-            toast("待发送内容为空");
+            toast(UiI18n.pick(lang, "待发送内容为空", "Nothing to send"));
             return;
         }
         YellowMarkEngine.TypingGuardResult guard = YellowMarkEngine.checkBeforeTyping(text);
         String sanitizedCleanText = TypingTextSanitizer.sanitizeForTyping(guard.cleanText);
         if (!guard.canSendDirectly) {
             StringBuilder msg = new StringBuilder();
-            msg.append("检测到 ").append(guard.pendingCount).append(" 处未确认标黄待核内容：\n\n");
+            msg.append(UiI18n.pick(lang,
+                    "检测到 " + guard.pendingCount + " 处未确认标黄待核内容：\n\n",
+                    "Found " + guard.pendingCount + " unverified yellow marker(s):\n\n"));
             for (int i = 0; i < guard.pendingSnippets.size(); i++) {
                 msg.append(i + 1).append(". ").append(guard.pendingSnippets.get(i)).append("\n");
             }
-            msg.append("\n建议先核对后再打字，或选择确认去标记后直接发送。");
+            msg.append(UiI18n.pick(lang,
+                    "\n建议先核对后再打字，或选择确认去标记后直接发送。",
+                    "\nReview before typing, or confirm and strip markers to send now."));
             new AlertDialog.Builder(this)
-                    .setTitle("发送前标黄待核拦截")
+                    .setTitle(UiI18n.pick(lang, "发送前标黄待核拦截", "Pre-Typing Verification Guard"))
                     .setMessage(msg.toString())
-                    .setNegativeButton("返回核对", (d, w) -> docTab.switchToReviewMode())
-                    .setPositiveButton("确认并去标记后发送", (d, w) -> {
+                    .setNegativeButton(UiI18n.pick(lang, "返回核对", "Return to Review"), (d, w) -> docTab.switchToReviewMode())
+                    .setPositiveButton(UiI18n.t(lang, "confirm_and_type"), (d, w) -> {
                         if (onConfirmedCleanTextApplied != null) onConfirmedCleanTextApplied.run();
                         dispatchWithOptionalCountdown(sanitizedCleanText);
                     })
@@ -564,14 +650,15 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             bleController.startSendText(cleanText, this);
             return;
         }
+        String lang = getAppLanguage();
         countdownActive = true;
-        docTab.setCountdownLabel("3 秒后开始打字 · 点击取消");
-        toast("3 秒后开始打字，请将光标置于电脑输入框");
+        docTab.setCountdownLabel(UiI18n.pick(lang, "3 秒后开始打字 · 点击取消", "Typing in 3s · Tap to cancel"));
+        toast(UiI18n.pick(lang, "3 秒后开始打字，请将光标置于电脑输入框", "Typing starts in 3s. Place cursor in target PC input box."));
         mainHandler.postDelayed(() -> {
-            if (countdownActive) docTab.setCountdownLabel("2 秒后开始打字 · 点击取消");
+            if (countdownActive) docTab.setCountdownLabel(UiI18n.pick(lang, "2 秒后开始打字 · 点击取消", "Typing in 2s · Tap to cancel"));
         }, 1000);
         mainHandler.postDelayed(() -> {
-            if (countdownActive) docTab.setCountdownLabel("1 秒后开始打字 · 点击取消");
+            if (countdownActive) docTab.setCountdownLabel(UiI18n.pick(lang, "1 秒后开始打字 · 点击取消", "Typing in 1s · Tap to cancel"));
         }, 2000);
         mainHandler.postDelayed(() -> {
             if (!countdownActive) return;
@@ -604,7 +691,8 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         pendingPhotoCallback = callback;
         Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
         pick.setType("image/*");
-        startActivityForResult(Intent.createChooser(pick, "选择报告图片"), REQ_GALLERY_OCR);
+        startActivityForResult(Intent.createChooser(pick,
+                UiI18n.pick(getAppLanguage(), "选择报告图片", "Select Report Image")), REQ_GALLERY_OCR);
     }
 
     @Override
@@ -618,7 +706,8 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         pendingPhotoCallback = callback;
         Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
         pick.setType("image/*");
-        startActivityForResult(Intent.createChooser(pick, "选择模板图片"), REQ_GALLERY_TPL);
+        startActivityForResult(Intent.createChooser(pick,
+                UiI18n.pick(getAppLanguage(), "选择模板图片", "Select Template Image")), REQ_GALLERY_TPL);
     }
 
     private void launchCameraInternal(String ocrType, PhotoOcrCallback callback, int reqCode) {
@@ -630,7 +719,10 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             workSession.addPendingPhotoPath(req.photoFile.getAbsolutePath());
             startActivityForResult(req.intent, reqCode);
         } catch (Exception e) {
-            if (callback != null) callback.onOcrError("无法启动高清拍照：" + e.getMessage());
+            if (callback != null) {
+                callback.onOcrError(UiI18n.pick(getAppLanguage(),
+                        "无法启动高清拍照：", "Unable to launch camera: ") + e.getMessage());
+            }
         }
     }
 
@@ -718,13 +810,19 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             boolean isTemplate = (requestCode == REQ_CAMERA_TPL);
             PhotoOcrCallback cb = pendingPhotoCallback;
             String ocrType = pendingOcrType;
-            toast("正在处理高清图像并识别...");
+            String lang = getAppLanguage();
+            toast(UiI18n.pick(lang, "正在处理高清图像并识别...", "Processing HD photo for OCR..."));
             new Thread(() -> {
                 try {
                     byte[] jpeg = PhotoCaptureHelper.encodePhotoForOcr(photoFile);
                     dispatchOcrBytes(jpeg, ocrType, isTemplate, cb);
                 } catch (Exception e) {
-                    runOnUi(() -> { if (cb != null) cb.onOcrError("图像处理失败：" + e.getMessage()); });
+                    runOnUi(() -> {
+                        if (cb != null) {
+                            cb.onOcrError(UiI18n.pick(getAppLanguage(),
+                                    "图像处理失败：", "Image processing failed: ") + e.getMessage());
+                        }
+                    });
                 } finally {
                     PhotoCaptureHelper.cleanupTempFile(photoFile);
                 }
@@ -735,13 +833,19 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             boolean isTemplate = (requestCode == REQ_GALLERY_TPL);
             PhotoOcrCallback cb = pendingPhotoCallback;
             String ocrType = pendingOcrType;
-            toast("正在处理相册原图并识别...");
+            String lang = getAppLanguage();
+            toast(UiI18n.pick(lang, "正在处理相册原图并识别...", "Processing gallery image for OCR..."));
             new Thread(() -> {
                 try {
                     byte[] jpeg = PhotoCaptureHelper.encodeUriForOcr(this, uri);
                     dispatchOcrBytes(jpeg, ocrType, isTemplate, cb);
                 } catch (Exception e) {
-                    runOnUi(() -> { if (cb != null) cb.onOcrError("相册图片解析失败：" + e.getMessage()); });
+                    runOnUi(() -> {
+                        if (cb != null) {
+                            cb.onOcrError(UiI18n.pick(getAppLanguage(),
+                                    "相册图片解析失败：", "Gallery image failed: ") + e.getMessage());
+                        }
+                    });
                 }
             }, "GalleryOcrEncode").start();
         } else if (requestCode == REQ_EXPORT_BACKUP && data != null && data.getData() != null) {
@@ -794,13 +898,16 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             toast("读取备份文件失败：" + e.getMessage());
             return;
         }
+        String lang = getAppLanguage();
         String json = sb.toString();
         new AlertDialog.Builder(this)
-                .setTitle("选择备份导入方式")
-                .setMessage("合并导入会按记录 ID 去重并保留较新版本；覆盖导入会用备份内容替换当前本地数据。")
-                .setNegativeButton("取消", null)
-                .setNeutralButton("覆盖导入", (d, w) -> performImport(json, ImportMode.REPLACE))
-                .setPositiveButton("合并导入", (d, w) -> performImport(json, ImportMode.MERGE))
+                .setTitle(UiI18n.pick(lang, "选择备份导入方式", "Select Backup Import Mode"))
+                .setMessage(UiI18n.pick(lang,
+                        "合并导入会按记录 ID 去重并保留较新版本；覆盖导入会用备份内容替换当前本地数据。",
+                        "Merge deduplicates by record ID and keeps newer entries; Replace overwrites current local data."))
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                .setNeutralButton(UiI18n.pick(lang, "覆盖导入", "Replace"), (d, w) -> performImport(json, ImportMode.REPLACE))
+                .setPositiveButton(UiI18n.pick(lang, "合并导入", "Merge"), (d, w) -> performImport(json, ImportMode.MERGE))
                 .show();
     }
 
@@ -809,6 +916,8 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             LocalBackupCodec.ImportResult res = store.importBackupJson(json, mode, System.currentTimeMillis());
             theme.setAccent(ThemePalette.Accent.fromId(store.getThemeAccentId()));
             AiMedicalClient.setMaskPhoneAndIdEnabled(store.getMaskPhoneAndId());
+            ApiConfig initApi = getApiConfig();
+            AppCoordinator.applyBatchChatConfig(initApi);
             activePatientId = store.patients.isEmpty() ? "" : store.patients.get(0).id;
             workSession.clearPatientDraft();
             workSession.setActivePatientId(activePatientId);

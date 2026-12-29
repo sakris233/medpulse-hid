@@ -40,10 +40,10 @@ import com.bletyper.app.store.DischargePurgePolicy;
 import java.util.List;
 
 /**
- * Tab 4: Settings & Profile.
- * Covers doctor profile, 5 LLM presets (DeepSeek Official default #0) + one-click testConnection,
- * 4 switchable single accents, privacy redaction toggle, 14-day retention scan, JSON backup export/import,
- * and ESP32 BLE management.
+ * Tab 4: Settings & Profile (v0.7).
+ * Includes bilingual Simplified Chinese / English toggle in Appearance card right next to the 4
+ * switchable accents and dual App Icon switcher (Formal + Tired Maid), minimal single-key API
+ * settings, privacy redaction, 14-day retention scan, JSON backup export/import, and BLE management.
  */
 public final class SettingsTabView {
 
@@ -54,14 +54,25 @@ public final class SettingsTabView {
     private final ScrollView rootView;
 
     // Doctor info
+    private TextView tvDoctorTitle;
     private EditText etDoctorName;
     private EditText etDoctorDept;
+    private Button btnSaveDoctor;
 
-    // Theme accents & App Icon
+    // Appearance: Theme accents, Language switch, Dual App Icon
+    private TextView tvAppearTitle;
+    private TextView tvAppearSub;
     private LinearLayout accentRow;
+    private TextView tvLangTitle;
+    private TextView tvLangSub;
+    private TextView btnLangZh;
+    private TextView btnLangEn;
+    private TextView tvIconTitle;
+    private TextView tvIconSub;
     private LinearLayout iconPickerRow;
 
     // API config (Minimal Single-Key + Collapsible Advanced)
+    private TextView tvApiTitle;
     private TextView tvPasteKey;
     private Spinner spPresets;
     private LinearLayout llCapabilityRow;
@@ -72,10 +83,13 @@ public final class SettingsTabView {
     private Button btnTestConn;
     private TextView tvTestResult;
     private LinearLayout llAdvancedHeader;
+    private TextView tvAdvLabel;
     private TextView tvAdvancedTag;
     private ImageView ivAdvancedChevron;
     private LinearLayout llAdvancedBody;
     private LinearLayout llOverrideSwitchRow;
+    private TextView tvOverrideTitle;
+    private TextView tvOverrideSub;
     private Switch swCustomOverride;
     private TextView tvCustomEndpointNote;
     private EditText etBaseUrl;
@@ -92,19 +106,33 @@ public final class SettingsTabView {
     private boolean syncingApiFields = false;
 
     // Privacy & Backup
+    private TextView tvPrivacyTitle;
+    private TextView tvMaskTitle;
+    private TextView tvMaskSub;
     private Switch swMaskPrivacy;
+    private TextView tvPurgeTitle;
+    private TextView tvPurgeSub;
+    private Button btnScanPurge;
     private TextView tvPurgeResult;
+    private TextView tvBackupTitle;
+    private Button btnExportBackup;
+    private Button btnImportBackup;
 
     // Multi-board BLE
+    private TextView tvBleTitle;
+    private TextView tvBleCompat;
     private Button btnBleConnect;
     private TextView tvBleStatus;
     private LinearLayout llBleDeviceList;
     private TextView tvUsbBadge;
     private TextView tvNumBadge;
+    private TextView tvSpeedLabel;
     private final TextView[] speedPills = new TextView[3];
+    private TextView tvEncLabel;
     private final TextView[] encodingPills = new TextView[2];
     private EditText etLcdName;
     private Button btnUpdateLcdName;
+    private TextView tvVersionFooter;
 
     public SettingsTabView(Context context, AppCoordinator coordinator) {
         this.context = context;
@@ -115,6 +143,10 @@ public final class SettingsTabView {
 
     public View getView() {
         return rootView;
+    }
+
+    private String lang() {
+        return coordinator.getAppLanguage();
     }
 
     private ScrollView buildView() {
@@ -133,17 +165,18 @@ public final class SettingsTabView {
         col.addView(buildPrivacyAndBackupCard());
         col.addView(buildBleCard());
 
-        TextView tvVersion = theme.makeMutedLabel("medpulse～HID v0.6（v0.6.0） · 纯本地离线病历与蓝牙打字助手");
-        tvVersion.setGravity(Gravity.CENTER);
-        tvVersion.setPadding(0, theme.dp(8), 0, theme.dp(8));
-        theme.applyTabularNums(tvVersion);
-        col.addView(tvVersion);
+        tvVersionFooter = theme.makeMutedLabel("medpulse～HID v0.7（v0.7.0） · 纯本地离线病历与蓝牙打字助手");
+        tvVersionFooter.setGravity(Gravity.CENTER);
+        tvVersionFooter.setPadding(0, theme.dp(8), 0, theme.dp(8));
+        theme.applyTabularNums(tvVersionFooter);
+        col.addView(tvVersionFooter);
         return sv;
     }
 
     private LinearLayout buildDoctorProfileCard() {
         LinearLayout card = theme.makeCard();
-        card.addView(theme.makeSectionTitle("医生信息（仅本地保存）"));
+        tvDoctorTitle = theme.makeSectionTitle("医生信息（仅本地保存）");
+        card.addView(tvDoctorTitle);
 
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -164,49 +197,93 @@ public final class SettingsTabView {
         row.addView(etDoctorDept);
         card.addView(row);
 
-        Button btnSaveDoc = theme.makeSecondaryButton("保存医生信息");
+        btnSaveDoctor = theme.makeSecondaryButton("保存医生信息");
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bLp.topMargin = theme.dp(10);
-        btnSaveDoc.setLayoutParams(bLp);
-        btnSaveDoc.setOnClickListener(v -> {
+        btnSaveDoctor.setLayoutParams(bLp);
+        btnSaveDoctor.setOnClickListener(v -> {
             coordinator.getPrefs().edit()
                     .putString("doctor_name", etDoctorName.getText().toString().trim())
                     .putString("doctor_dept", etDoctorDept.getText().toString().trim())
                     .apply();
             coordinator.refreshAllTabs();
-            coordinator.toast("医生信息已保存在本机");
+            coordinator.toast(UiI18n.pick(lang(), "医生信息已保存在本机", "Clinician profile saved locally"));
         });
-        card.addView(btnSaveDoc);
+        card.addView(btnSaveDoctor);
         return card;
     }
 
     private LinearLayout buildThemeAccentCard() {
         LinearLayout card = theme.makeCard();
-        card.addView(theme.makeSectionTitle("外观"));
-        TextView sub = theme.makeMutedLabel("纯中性浅色画布搭配单主色，即时生效并本地持久化");
-        sub.setPadding(0, theme.dp(4), 0, theme.dp(10));
-        card.addView(sub);
+        tvAppearTitle = theme.makeSectionTitle("外观");
+        card.addView(tvAppearTitle);
+        tvAppearSub = theme.makeMutedLabel("纯中性浅色画布搭配单主色，即时生效并本地持久化");
+        tvAppearSub.setPadding(0, theme.dp(4), 0, theme.dp(10));
+        card.addView(tvAppearSub);
 
         accentRow = new LinearLayout(context);
         accentRow.setOrientation(LinearLayout.HORIZONTAL);
         card.addView(accentRow);
 
-        View div = theme.makeDivider();
-        ((LinearLayout.LayoutParams) div.getLayoutParams()).topMargin = theme.dp(14);
-        ((LinearLayout.LayoutParams) div.getLayoutParams()).bottomMargin = theme.dp(12);
-        card.addView(div);
+        // Language Switcher Section (Simplified Chinese / English)
+        View divLang = theme.makeDivider();
+        ((LinearLayout.LayoutParams) divLang.getLayoutParams()).topMargin = theme.dp(14);
+        ((LinearLayout.LayoutParams) divLang.getLayoutParams()).bottomMargin = theme.dp(12);
+        card.addView(divLang);
 
-        TextView iconTitle = new TextView(context);
-        iconTitle.setText("应用图标");
-        iconTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        iconTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        iconTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
-        card.addView(iconTitle);
+        tvLangTitle = new TextView(context);
+        tvLangTitle.setText("界面语言 / Language");
+        tvLangTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvLangTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLangTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        card.addView(tvLangTitle);
 
-        TextView iconSub = theme.makeMutedLabel("切换桌面启动图标，保留全部本地病历草稿");
-        iconSub.setPadding(0, theme.dp(2), 0, theme.dp(10));
-        card.addView(iconSub);
+        tvLangSub = theme.makeMutedLabel("切换中/英文界面、20 套标准文书、时限提醒与 AI 病历输出语言");
+        tvLangSub.setPadding(0, theme.dp(2), 0, theme.dp(10));
+        card.addView(tvLangSub);
+
+        LinearLayout langSeg = new LinearLayout(context);
+        langSeg.setOrientation(LinearLayout.HORIZONTAL);
+        langSeg.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
+        langSeg.setPadding(theme.dp(3), theme.dp(3), theme.dp(3), theme.dp(3));
+
+        btnLangZh = new TextView(context);
+        btnLangZh.setText("简体中文");
+        btnLangZh.setGravity(Gravity.CENTER);
+        btnLangZh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        btnLangZh.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        btnLangZh.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnLangZh.setOnClickListener(v -> coordinator.setAppLanguage(UiI18n.LANG_ZH));
+
+        btnLangEn = new TextView(context);
+        btnLangEn.setText("English");
+        btnLangEn.setGravity(Gravity.CENTER);
+        btnLangEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        btnLangEn.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        btnLangEn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnLangEn.setOnClickListener(v -> coordinator.setAppLanguage(UiI18n.LANG_EN));
+
+        langSeg.addView(btnLangZh);
+        langSeg.addView(btnLangEn);
+        card.addView(langSeg);
+
+        // Dual App Icon Switcher (preserved intact: Formal + Tired Maid)
+        View divIcon = theme.makeDivider();
+        ((LinearLayout.LayoutParams) divIcon.getLayoutParams()).topMargin = theme.dp(14);
+        ((LinearLayout.LayoutParams) divIcon.getLayoutParams()).bottomMargin = theme.dp(12);
+        card.addView(divIcon);
+
+        tvIconTitle = new TextView(context);
+        tvIconTitle.setText("应用图标");
+        tvIconTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvIconTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvIconTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        card.addView(tvIconTitle);
+
+        tvIconSub = theme.makeMutedLabel("切换桌面启动图标，保留全部本地病历草稿");
+        tvIconSub.setPadding(0, theme.dp(2), 0, theme.dp(10));
+        card.addView(tvIconSub);
 
         iconPickerRow = new LinearLayout(context);
         iconPickerRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -214,13 +291,29 @@ public final class SettingsTabView {
         return card;
     }
 
+    private void renderLanguageSegmented() {
+        boolean isEn = UiI18n.isEn(lang());
+        btnLangZh.setBackground(!isEn ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
+        btnLangZh.setTextColor(!isEn ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
+        btnLangZh.setTypeface(!isEn ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+
+        btnLangEn.setBackground(isEn ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
+        btnLangEn.setTextColor(isEn ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
+        btnLangEn.setTypeface(isEn ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+    }
+
     private void renderAppIconPicker() {
         if (iconPickerRow == null) return;
+        String lang = lang();
         iconPickerRow.removeAllViews();
         String activeStyle = coordinator.getAppIconStyle();
         String[][] options = {
-                {MainActivity.ICON_STYLE_FORMAL, "正式临床版", "默认桌面图标"},
-                {MainActivity.ICON_STYLE_MAID, "累趴下的女仆", "硬件同款趣味图标"}
+                {MainActivity.ICON_STYLE_FORMAL,
+                        UiI18n.pick(lang, "正式临床版", "Clinical Formal"),
+                        UiI18n.pick(lang, "默认桌面图标", "Default Launcher Icon")},
+                {MainActivity.ICON_STYLE_MAID,
+                        UiI18n.pick(lang, "累趴下的女仆", "Tired Maid"),
+                        UiI18n.pick(lang, "硬件同款趣味图标", "Matching Hardware Icon")}
         };
         int[] drawables = {
                 R.drawable.ic_icon_preview_formal,
@@ -272,7 +365,9 @@ public final class SettingsTabView {
             tile.addView(tvSub);
 
             if (selected) {
-                TextView badge = theme.makeBadge("当前使用", theme.accentSoftBg(), theme.accentColor());
+                TextView badge = theme.makeBadge(
+                        UiI18n.pick(lang, "当前使用", "Active"),
+                        theme.accentSoftBg(), theme.accentColor());
                 LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 bLp.topMargin = theme.dp(6);
@@ -286,6 +381,7 @@ public final class SettingsTabView {
     }
 
     private void renderAccentSwatches() {
+        String lang = lang();
         accentRow.removeAllViews();
         ThemePalette.Accent current = theme.getAccent();
         ThemePalette.Accent[] accents = ThemePalette.Accent.values();
@@ -312,10 +408,11 @@ public final class SettingsTabView {
             tile.addView(swatch);
 
             TextView lbl = new TextView(context);
-            lbl.setText(UiTheme.accentDisplayName(a));
+            lbl.setText(UiI18n.accentDisplayName(a, lang));
             lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             lbl.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             lbl.setTextColor(selected ? a.argb() : UiTheme.COLOR_TEXT_SECONDARY);
+            lbl.setSingleLine(true);
             tile.addView(lbl);
 
             tile.setOnClickListener(v -> coordinator.applyThemeAccent(a));
@@ -326,13 +423,12 @@ public final class SettingsTabView {
     private LinearLayout buildApiConfigCard() {
         LinearLayout card = theme.makeCard();
 
-        // Card header: Title + subtle Paste Key action
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = theme.makeSectionTitle("大模型 API 配置");
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(title);
+        tvApiTitle = theme.makeSectionTitle("大模型 API 配置");
+        tvApiTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvApiTitle);
 
         tvPasteKey = new TextView(context);
         tvPasteKey.setText("粘贴 Key");
@@ -347,16 +443,15 @@ public final class SettingsTabView {
                 if (txt != null && !txt.toString().trim().isEmpty()) {
                     etApiKey.setText(txt.toString().trim());
                     persistApiConfigSilently();
-                    coordinator.toast("已粘贴 API Key");
+                    coordinator.toast(UiI18n.pick(lang(), "已粘贴 API Key", "API key pasted"));
                     return;
                 }
             }
-            coordinator.toast("剪贴板为空");
+            coordinator.toast(UiI18n.pick(lang(), "剪贴板为空", "Clipboard is empty"));
         });
         head.addView(tvPasteKey);
         card.addView(head);
 
-        // 1. Provider Preset Spinner (DeepSeek Official default #0)
         List<ApiProviderPreset> presets = ApiProviderPreset.presets();
         String[] presetLabels = new String[presets.size()];
         for (int i = 0; i < presets.size(); i++) {
@@ -371,7 +466,6 @@ public final class SettingsTabView {
         spPresets.setLayoutParams(spLp);
         card.addView(spPresets);
 
-        // 2. Single-line Capability Badge (from ApiProviderPreset.getCapabilityBadge())
         llCapabilityRow = new LinearLayout(context);
         llCapabilityRow.setOrientation(LinearLayout.HORIZONTAL);
         llCapabilityRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -396,7 +490,6 @@ public final class SettingsTabView {
         llCapabilityRow.addView(tvCapabilityBadge);
         card.addView(llCapabilityRow);
 
-        // 3. Single-row API Key Input Group (masked input + linear eye toggle + inline Test Connection)
         LinearLayout keyRow = new LinearLayout(context);
         keyRow.setOrientation(LinearLayout.HORIZONTAL);
         keyRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -415,7 +508,6 @@ public final class SettingsTabView {
         keyInputWrap.setLayoutParams(kiwLp);
 
         etApiKey = new EditText(context);
-        etApiKey.setHint("输入 API Key（仅存本机）");
         etApiKey.setHintTextColor(UiTheme.COLOR_TEXT_MUTED);
         etApiKey.setSingleLine(true);
         etApiKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -428,9 +520,7 @@ public final class SettingsTabView {
 
         ivKeyVisibility = UiIcons.makeIconView(context, UiIcons.Icon.EYE, 18, UiTheme.COLOR_TEXT_SECONDARY);
         ivKeyVisibility.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
-        ivKeyVisibility.setContentDescription("切换 API Key 显隐");
-        LinearLayout.LayoutParams eyeLp = new LinearLayout.LayoutParams(theme.dp(34), theme.dp(34));
-        ivKeyVisibility.setLayoutParams(eyeLp);
+        ivKeyVisibility.setLayoutParams(new LinearLayout.LayoutParams(theme.dp(34), theme.dp(34)));
         ivKeyVisibility.setOnClickListener(v -> {
             apiKeyVisible = !apiKeyVisible;
             applyApiKeyMaskStyle();
@@ -446,7 +536,6 @@ public final class SettingsTabView {
         keyRow.addView(btnTestConn);
         card.addView(keyRow);
 
-        // Instant connection status line
         tvTestResult = theme.makeMutedLabel("");
         tvTestResult.setVisibility(View.GONE);
         tvTestResult.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
@@ -457,7 +546,6 @@ public final class SettingsTabView {
         tvTestResult.setLayoutParams(trLp);
         card.addView(tvTestResult);
 
-        // 4. Collapsible Advanced Accordion (default collapsed for unified single-key providers)
         View advDiv = theme.makeDivider();
         ((LinearLayout.LayoutParams) advDiv.getLayoutParams()).topMargin = theme.dp(12);
         card.addView(advDiv);
@@ -468,16 +556,11 @@ public final class SettingsTabView {
         llAdvancedHeader.setPadding(theme.dp(2), theme.dp(10), theme.dp(2), theme.dp(2));
         llAdvancedHeader.setOnClickListener(v -> {
             ApiProviderPreset cur = getSelectedPreset();
-            if (cur.doesRequireCustomEndpoint()) {
-                advancedExpanded = true;
-            } else {
-                advancedExpanded = !advancedExpanded;
-            }
+            advancedExpanded = cur.doesRequireCustomEndpoint() || !advancedExpanded;
             updateAdvancedSectionUi(cur);
         });
 
-        TextView tvAdvLabel = new TextView(context);
-        tvAdvLabel.setText("高级设置（自定义地址与模型覆写）");
+        tvAdvLabel = new TextView(context);
         tvAdvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tvAdvLabel.setTypeface(Typeface.DEFAULT_BOLD);
         tvAdvLabel.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
@@ -495,7 +578,6 @@ public final class SettingsTabView {
         llAdvancedHeader.addView(ivAdvancedChevron, new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16)));
         card.addView(llAdvancedHeader);
 
-        // Collapsible Advanced Body
         llAdvancedBody = new LinearLayout(context);
         llAdvancedBody.setOrientation(LinearLayout.VERTICAL);
         llAdvancedBody.setVisibility(View.GONE);
@@ -504,7 +586,6 @@ public final class SettingsTabView {
         abLp.topMargin = theme.dp(8);
         llAdvancedBody.setLayoutParams(abLp);
 
-        // Override toggle switch (for non-custom presets)
         llOverrideSwitchRow = new LinearLayout(context);
         llOverrideSwitchRow.setOrientation(LinearLayout.HORIZONTAL);
         llOverrideSwitchRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -514,15 +595,14 @@ public final class SettingsTabView {
         LinearLayout swTextCol = new LinearLayout(context);
         swTextCol.setOrientation(LinearLayout.VERTICAL);
         swTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView swTitle = new TextView(context);
-        swTitle.setText("启用自定义覆写");
-        swTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        swTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        swTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
-        swTextCol.addView(swTitle);
-        TextView swSub = theme.makeMutedLabel("关闭时 100% 走当前厂商官方统一默认路由");
-        swSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        swTextCol.addView(swSub);
+        tvOverrideTitle = new TextView(context);
+        tvOverrideTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvOverrideTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvOverrideTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        swTextCol.addView(tvOverrideTitle);
+        tvOverrideSub = theme.makeMutedLabel("");
+        tvOverrideSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        swTextCol.addView(tvOverrideSub);
         llOverrideSwitchRow.addView(swTextCol);
 
         swCustomOverride = new Switch(context);
@@ -537,17 +617,17 @@ public final class SettingsTabView {
         llOverrideSwitchRow.addView(swCustomOverride);
         llAdvancedBody.addView(llOverrideSwitchRow);
 
-        tvCustomEndpointNote = theme.makeMutedLabel("自定义兼容端点需填写 API Base URL 与对应模型名");
+        tvCustomEndpointNote = theme.makeMutedLabel("");
         tvCustomEndpointNote.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, 8));
         tvCustomEndpointNote.setTextColor(UiTheme.COLOR_AMBER_TEXT);
         tvCustomEndpointNote.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
         tvCustomEndpointNote.setVisibility(View.GONE);
         llAdvancedBody.addView(tvCustomEndpointNote);
 
-        etBaseUrl = theme.makeInput("API Base URL（留空使用厂商默认）", "");
-        etChatModel = theme.makeInput("文书生成模型 (Chat)", "");
-        etAsrModel = theme.makeInput("语音转写模型 (ASR)", "");
-        etOcrModel = theme.makeInput("报告识别模型 (OCR)", "");
+        etBaseUrl = theme.makeInput("", "");
+        etChatModel = theme.makeInput("", "");
+        etAsrModel = theme.makeInput("", "");
+        etOcrModel = theme.makeInput("", "");
         llAdvancedBody.addView(etBaseUrl);
         llAdvancedBody.addView(etChatModel);
         llAdvancedBody.addView(etAsrModel);
@@ -585,7 +665,6 @@ public final class SettingsTabView {
         llAdvancedBody.addView(advBtns);
         card.addView(llAdvancedBody);
 
-        // Auto-persist edits silently and keep resolved route summary live
         TextWatcher liveSaver = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -607,7 +686,6 @@ public final class SettingsTabView {
                 if (syncingApiFields) return;
                 ApiProviderPreset nextPreset = presets.get(pos);
                 if (activePresetId != null && !activePresetId.equals(nextPreset.id)) {
-                    // Persist previous vendor's own API Key and overrides before switching
                     persistPresetFieldsForId(activePresetId);
                     lastBoundPresetIndex = pos;
                     bindPresetFields(nextPreset);
@@ -624,8 +702,7 @@ public final class SettingsTabView {
             }
 
             @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
+            public void onNothingSelected(AdapterView<?> parent) {}
         });
 
         return card;
@@ -658,8 +735,13 @@ public final class SettingsTabView {
 
     private void updateCapabilityBadgeUi(ApiProviderPreset preset) {
         if (tvCapabilityBadge == null || preset == null) return;
-        tvCapabilityBadge.setText(preset.getCapabilityBadge());
+        String lang = lang();
         boolean isCustom = preset.doesRequireCustomEndpoint();
+        tvCapabilityBadge.setText(UiI18n.isEn(lang)
+                ? (isCustom
+                        ? "Custom Endpoint: configure Chat, ASR, and OCR manually"
+                        : "Single Key covers: Voice ASR · HD OCR · Clinical Drafting")
+                : preset.getCapabilityBadge());
         int bg = isCustom ? UiTheme.COLOR_AMBER_BG : theme.accentSoftBg();
         int fg = isCustom ? UiTheme.COLOR_AMBER_TEXT : theme.accentColor();
         llCapabilityRow.setBackground(theme.rounded(bg, 8));
@@ -670,10 +752,9 @@ public final class SettingsTabView {
 
     private void updateAdvancedSectionUi(ApiProviderPreset preset) {
         if (llAdvancedBody == null || preset == null) return;
+        String lang = lang();
         boolean isCustom = preset.doesRequireCustomEndpoint();
-        if (isCustom) {
-            advancedExpanded = true;
-        }
+        if (isCustom) advancedExpanded = true;
         boolean effectiveOverride = isCustom || (swCustomOverride != null && swCustomOverride.isChecked());
 
         llAdvancedBody.setVisibility(advancedExpanded ? View.VISIBLE : View.GONE);
@@ -684,15 +765,15 @@ public final class SettingsTabView {
                 UiTheme.COLOR_TEXT_MUTED));
 
         if (isCustom) {
-            tvAdvancedTag.setText("需配置");
+            tvAdvancedTag.setText(UiI18n.pick(lang, "需配置", "Required"));
             tvAdvancedTag.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, UiTheme.RADIUS_BADGE));
             tvAdvancedTag.setTextColor(UiTheme.COLOR_AMBER_TEXT);
         } else if (effectiveOverride) {
-            tvAdvancedTag.setText("已覆写");
+            tvAdvancedTag.setText(UiI18n.pick(lang, "已覆写", "Custom"));
             tvAdvancedTag.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_BADGE));
             tvAdvancedTag.setTextColor(theme.accentColor());
         } else {
-            tvAdvancedTag.setText("默认路由");
+            tvAdvancedTag.setText(UiI18n.pick(lang, "默认路由", "Default"));
             tvAdvancedTag.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, UiTheme.RADIUS_BADGE));
             tvAdvancedTag.setTextColor(UiTheme.COLOR_TEXT_MUTED);
         }
@@ -703,6 +784,7 @@ public final class SettingsTabView {
     }
 
     private void updateAdvancedInputsEnabled(ApiProviderPreset preset, boolean overrideEnabled) {
+        String lang = lang();
         boolean editable = preset.doesRequireCustomEndpoint() || overrideEnabled;
         float alpha = editable ? 1.0f : 0.55f;
         etBaseUrl.setEnabled(editable);
@@ -714,10 +796,13 @@ public final class SettingsTabView {
         etAsrModel.setAlpha(alpha);
         etOcrModel.setAlpha(alpha);
 
-        etBaseUrl.setHint(preset.baseUrl.isEmpty() ? "API Base URL（例如 https://api.example.com）" : ("默认：" + preset.baseUrl));
-        etChatModel.setHint("Chat 默认：" + preset.chatModel);
-        etAsrModel.setHint("ASR 默认：" + preset.asrModel);
-        etOcrModel.setHint("OCR 默认：" + preset.ocrModel);
+        String defLbl = UiI18n.pick(lang, "默认：", "Default: ");
+        etBaseUrl.setHint(preset.baseUrl.isEmpty()
+                ? UiI18n.pick(lang, "API Base URL（例如 https://api.example.com）", "API Base URL (e.g. https://api.example.com)")
+                : (defLbl + preset.baseUrl));
+        etChatModel.setHint("Chat " + defLbl + preset.chatModel);
+        etAsrModel.setHint("ASR " + defLbl + preset.asrModel);
+        etOcrModel.setHint("OCR " + defLbl + preset.ocrModel);
     }
 
     private void bindPresetFields(ApiProviderPreset preset) {
@@ -739,7 +824,6 @@ public final class SettingsTabView {
         etChatModel.setText(savedChat);
         etAsrModel.setText(savedAsr);
         etOcrModel.setText(savedOcr);
-        // Auto-expand for custom endpoint; auto-collapse for standard vendor unless user explicitly enabled override
         advancedExpanded = preset.doesRequireCustomEndpoint() || savedOverride;
         syncingApiFields = false;
 
@@ -784,17 +868,20 @@ public final class SettingsTabView {
         persistApiConfigSilently();
         updateAdvancedSectionUi(preset);
         updateEndpointSummary(readConfigFromFields());
-        coordinator.toast("已恢复 " + preset.displayName + " 官方默认路由");
+        coordinator.toast(UiI18n.pick(lang(),
+                "已恢复 " + preset.displayName + " 官方默认路由",
+                "Restored official defaults for " + preset.displayName));
     }
 
     private void updateEndpointSummary(AppCoordinator.ApiConfig cfg) {
         if (tvEndpointSummary == null || cfg == null) return;
+        String missing = UiI18n.pick(lang(), "未填写地址", "Not set");
         String chatUrl = AiProtocol.resolveChatUrl(cfg.preset, cfg.baseUrl);
         String asrUrl = AiProtocol.resolveAsrUrl(cfg.preset, cfg.baseUrl);
         String ocrUrl = AiProtocol.resolveOcrUrl(cfg.preset, cfg.baseUrl);
-        String summary = "Chat: " + cfg.chatModel + "  (" + (chatUrl.isEmpty() ? "未填写地址" : chatUrl) + ")\n"
-                + "ASR: " + cfg.asrModel + "  (" + (asrUrl.isEmpty() ? "未填写地址" : asrUrl) + ")\n"
-                + "OCR: " + cfg.ocrModel + "  (" + (ocrUrl.isEmpty() ? "未填写地址" : ocrUrl) + ")";
+        String summary = "Chat: " + cfg.chatModel + "  (" + (chatUrl.isEmpty() ? missing : chatUrl) + ")\n"
+                + "ASR: " + cfg.asrModel + "  (" + (asrUrl.isEmpty() ? missing : asrUrl) + ")\n"
+                + "OCR: " + cfg.ocrModel + "  (" + (ocrUrl.isEmpty() ? missing : ocrUrl) + ")";
         tvEndpointSummary.setText(summary);
     }
 
@@ -818,28 +905,33 @@ public final class SettingsTabView {
         updateEndpointSummary(cfg);
         updateAdvancedSectionUi(cfg.preset);
         coordinator.refreshAllTabs();
-        coordinator.toast("接口配置已保存：" + cfg.preset.displayName);
+        coordinator.toast(UiI18n.pick(lang(), "接口配置已保存：", "Saved API config: ") + cfg.preset.displayName);
     }
 
     private void runConnectionTest() {
+        String lang = lang();
         AppCoordinator.ApiConfig cfg = readConfigFromFields();
         coordinator.saveApiConfig(cfg);
         btnTestConn.setEnabled(false);
-        btnTestConn.setText("检测中...");
+        btnTestConn.setText(UiI18n.pick(lang, "检测中...", "Testing..."));
         tvTestResult.setVisibility(View.VISIBLE);
         tvTestResult.setBackground(theme.subtleSurfaceDrawable(8));
         tvTestResult.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
-        tvTestResult.setText("正在探测 " + cfg.preset.displayName + " 连通性...");
+        tvTestResult.setText(UiI18n.pick(lang,
+                "正在探测 " + cfg.preset.displayName + " 连通性...",
+                "Testing " + cfg.preset.displayName + "..."));
 
         AiMedicalClient.testConnection(cfg.preset, cfg.baseUrl, cfg.chatModel, cfg.apiKey, result ->
                 coordinator.runOnUi(() -> {
+                    String curLang = lang();
                     btnTestConn.setEnabled(true);
-                    btnTestConn.setText("测试连接");
+                    btnTestConn.setText(UiI18n.pick(curLang, "测试连接", "Test"));
                     tvTestResult.setVisibility(View.VISIBLE);
                     if (result.success) {
                         tvTestResult.setBackground(theme.rounded(UiTheme.COLOR_GREEN_BG, 8));
                         tvTestResult.setTextColor(UiTheme.COLOR_GREEN_TEXT);
-                        tvTestResult.setText("已连接 · " + result.latencyMs + "ms · " + cfg.preset.displayName);
+                        tvTestResult.setText(UiI18n.pick(curLang, "已连接 · ", "Connected · ")
+                                + result.latencyMs + "ms · " + cfg.preset.displayName);
                     } else {
                         tvTestResult.setBackground(theme.rounded(UiTheme.COLOR_RED_BG, 8));
                         tvTestResult.setTextColor(UiTheme.COLOR_RED_TEXT);
@@ -850,9 +942,9 @@ public final class SettingsTabView {
 
     private LinearLayout buildPrivacyAndBackupCard() {
         LinearLayout card = theme.makeCard();
-        card.addView(theme.makeSectionTitle("隐私与本地数据"));
+        tvPrivacyTitle = theme.makeSectionTitle("隐私与本地数据");
+        card.addView(tvPrivacyTitle);
 
-        // Privacy redaction switch
         LinearLayout maskRow = new LinearLayout(context);
         maskRow.setOrientation(LinearLayout.HORIZONTAL);
         maskRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -865,16 +957,15 @@ public final class SettingsTabView {
         maskText.setOrientation(LinearLayout.VERTICAL);
         maskText.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView mt1 = new TextView(context);
-        mt1.setText("自动遮蔽手机号与身份证号");
-        mt1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        mt1.setTypeface(Typeface.DEFAULT_BOLD);
-        mt1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
-        maskText.addView(mt1);
+        tvMaskTitle = new TextView(context);
+        tvMaskTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvMaskTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvMaskTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        maskText.addView(tvMaskTitle);
 
-        TextView mt2 = theme.makeMutedLabel("患者姓名、住院号、床号保留原文不脱敏；仅自动遮蔽 11 位手机号与 18 位身份证号");
-        mt2.setPadding(0, theme.dp(2), theme.dp(8), 0);
-        maskText.addView(mt2);
+        tvMaskSub = theme.makeMutedLabel("");
+        tvMaskSub.setPadding(0, theme.dp(2), theme.dp(8), 0);
+        maskText.addView(tvMaskSub);
         maskRow.addView(maskText);
 
         swMaskPrivacy = new Switch(context);
@@ -883,13 +974,11 @@ public final class SettingsTabView {
         maskRow.addView(swMaskPrivacy);
         card.addView(maskRow);
 
-        // Divider
         View div1 = theme.makeDivider();
         ((LinearLayout.LayoutParams) div1.getLayoutParams()).topMargin = theme.dp(12);
         ((LinearLayout.LayoutParams) div1.getLayoutParams()).bottomMargin = theme.dp(12);
         card.addView(div1);
 
-        // 14-day retention rule + Scan Now
         LinearLayout purgeRow = new LinearLayout(context);
         purgeRow.setOrientation(LinearLayout.HORIZONTAL);
         purgeRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -898,29 +987,30 @@ public final class SettingsTabView {
         purgeText.setOrientation(LinearLayout.VERTICAL);
         purgeText.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView pt1 = new TextView(context);
-        pt1.setText("出院 14 天自动清理");
-        pt1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        pt1.setTypeface(Typeface.DEFAULT_BOLD);
-        pt1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
-        theme.applyTabularNums(pt1);
-        purgeText.addView(pt1);
+        tvPurgeTitle = new TextView(context);
+        tvPurgeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvPurgeTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvPurgeTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        theme.applyTabularNums(tvPurgeTitle);
+        purgeText.addView(tvPurgeTitle);
 
-        TextView pt2 = theme.makeMutedLabel("已出院患者满 14 天将自动清除全部文书与草稿，召回住院后恢复保留");
-        pt2.setPadding(0, theme.dp(2), theme.dp(8), 0);
-        purgeText.addView(pt2);
+        tvPurgeSub = theme.makeMutedLabel("");
+        tvPurgeSub.setPadding(0, theme.dp(2), theme.dp(8), 0);
+        purgeText.addView(tvPurgeSub);
         purgeRow.addView(purgeText);
 
-        Button btnScan = theme.makeCompactButton("立即扫描清理", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
-        btnScan.setOnClickListener(v -> {
+        btnScanPurge = theme.makeCompactButton("立即扫描清理", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnScanPurge.setOnClickListener(v -> {
             DischargePurgePolicy.PurgeResult res = coordinator.getStore()
                     .refreshDischargeRetention(System.currentTimeMillis());
             coordinator.refreshAllTabs();
             tvPurgeResult.setVisibility(View.VISIBLE);
-            tvPurgeResult.setText("扫描完成：已清理到期出院记录 " + res.deletedCount + " 条");
-            coordinator.toast("扫描完成，清理 " + res.deletedCount + " 条到期出院记录");
+            tvPurgeResult.setText(UiI18n.pick(lang(),
+                    "扫描完成：已清理到期出院记录 " + res.deletedCount + " 条",
+                    "Scan complete: purged " + res.deletedCount + " expired record(s)"));
+            coordinator.toast(tvPurgeResult.getText().toString());
         });
-        purgeRow.addView(btnScan);
+        purgeRow.addView(btnScanPurge);
         card.addView(purgeRow);
 
         tvPurgeResult = theme.makeMutedLabel("");
@@ -929,19 +1019,16 @@ public final class SettingsTabView {
         theme.applyTabularNums(tvPurgeResult);
         card.addView(tvPurgeResult);
 
-        // Divider
         View div2 = theme.makeDivider();
         ((LinearLayout.LayoutParams) div2.getLayoutParams()).topMargin = theme.dp(12);
         ((LinearLayout.LayoutParams) div2.getLayoutParams()).bottomMargin = theme.dp(12);
         card.addView(div2);
 
-        // Local JSON Backup Export / Import
-        TextView bkTitle = new TextView(context);
-        bkTitle.setText("本地 JSON 备份（不含 API Key）");
-        bkTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        bkTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        bkTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
-        card.addView(bkTitle);
+        tvBackupTitle = new TextView(context);
+        tvBackupTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvBackupTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvBackupTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        card.addView(tvBackupTitle);
 
         LinearLayout bkBtns = new LinearLayout(context);
         bkBtns.setOrientation(LinearLayout.HORIZONTAL);
@@ -950,18 +1037,18 @@ public final class SettingsTabView {
         bLp.topMargin = theme.dp(10);
         bkBtns.setLayoutParams(bLp);
 
-        Button btnExport = theme.makeSecondaryButton("导出 JSON 备份");
+        btnExportBackup = theme.makeSecondaryButton("导出 JSON 备份");
         LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         eLp.rightMargin = theme.dp(8);
-        btnExport.setLayoutParams(eLp);
-        btnExport.setOnClickListener(v -> coordinator.launchBackupExport());
+        btnExportBackup.setLayoutParams(eLp);
+        btnExportBackup.setOnClickListener(v -> coordinator.launchBackupExport());
 
-        Button btnImport = theme.makeSecondaryButton("从 JSON 导入");
-        btnImport.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnImport.setOnClickListener(v -> coordinator.launchBackupImport());
+        btnImportBackup = theme.makeSecondaryButton("从 JSON 导入");
+        btnImportBackup.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnImportBackup.setOnClickListener(v -> coordinator.launchBackupImport());
 
-        bkBtns.addView(btnExport);
-        bkBtns.addView(btnImport);
+        bkBtns.addView(btnExportBackup);
+        bkBtns.addView(btnImportBackup);
         card.addView(bkBtns);
         return card;
     }
@@ -972,15 +1059,15 @@ public final class SettingsTabView {
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = theme.makeSectionTitle("medpulse～HID 硬件打字机");
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(title);
+        tvBleTitle = theme.makeSectionTitle("medpulse～HID 硬件打字机");
+        tvBleTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvBleTitle);
 
         btnBleConnect = theme.makeCompactButton("连接设备", theme.accentColor(), Color.WHITE);
         btnBleConnect.setOnClickListener(v -> {
             if (coordinator.getBle().isConnected()) {
                 coordinator.getBle().disconnect();
-                coordinator.toast("已断开蓝牙打字机");
+                coordinator.toast(UiI18n.pick(lang(), "已断开蓝牙打字机", "Disconnected BLE typer"));
             } else {
                 coordinator.getBle().startScanAndConnect(coordinator);
             }
@@ -988,11 +1075,11 @@ public final class SettingsTabView {
         head.addView(btnBleConnect);
         card.addView(head);
 
-        TextView tvCompat = theme.makeMutedLabel("兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机");
-        tvCompat.setPadding(0, theme.dp(4), 0, theme.dp(2));
-        card.addView(tvCompat);
+        tvBleCompat = theme.makeMutedLabel("");
+        tvBleCompat.setPadding(0, theme.dp(4), 0, theme.dp(2));
+        card.addView(tvBleCompat);
 
-        tvBleStatus = theme.makeMutedLabel("未连接 · 点击右上角扫描兼容开发板");
+        tvBleStatus = theme.makeMutedLabel("");
         tvBleStatus.setPadding(0, theme.dp(2), 0, theme.dp(8));
         theme.applyTabularNums(tvBleStatus);
         card.addView(tvBleStatus);
@@ -1009,8 +1096,8 @@ public final class SettingsTabView {
 
         LinearLayout badges = new LinearLayout(context);
         badges.setOrientation(LinearLayout.HORIZONTAL);
-        tvUsbBadge = theme.makeBadge("USB 键盘: 待检测", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
-        tvNumBadge = theme.makeBadge("NumLock: 待检测", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
+        tvUsbBadge = theme.makeBadge("USB: --", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
+        tvNumBadge = theme.makeBadge("NumLock: --", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
         LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nLp.leftMargin = theme.dp(8);
@@ -1019,7 +1106,6 @@ public final class SettingsTabView {
         badges.addView(tvNumBadge);
         card.addView(badges);
 
-        // Speed selector
         LinearLayout spdRow = new LinearLayout(context);
         spdRow.setOrientation(LinearLayout.HORIZONTAL);
         spdRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1028,12 +1114,12 @@ public final class SettingsTabView {
         srLp.topMargin = theme.dp(12);
         spdRow.setLayoutParams(srLp);
 
-        TextView sl = theme.makeSecondaryLabel("打字速度");
+        tvSpeedLabel = theme.makeSecondaryLabel("打字速度");
         LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slLp.rightMargin = theme.dp(10);
-        sl.setLayoutParams(slLp);
-        spdRow.addView(sl);
+        tvSpeedLabel.setLayoutParams(slLp);
+        spdRow.addView(tvSpeedLabel);
 
         String[] spdNames = {"极速", "标准", "稳妥"};
         for (int i = 0; i < 3; i++) {
@@ -1053,18 +1139,16 @@ public final class SettingsTabView {
         }
         card.addView(spdRow);
 
-        // Dual encoding mode selector (GBK for HIS/Win10 vs Unicode for Word/Win11)
-        TextView encLbl = theme.makeSecondaryLabel("输入编码模式");
-        encLbl.setPadding(0, theme.dp(12), 0, theme.dp(6));
-        card.addView(encLbl);
+        tvEncLabel = theme.makeSecondaryLabel("输入编码模式");
+        tvEncLabel.setPadding(0, theme.dp(12), 0, theme.dp(6));
+        card.addView(tvEncLabel);
 
         LinearLayout encRow = new LinearLayout(context);
         encRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] encNames = {"GBK（医院 HIS / Win10）", "Unicode（Word / Win11）"};
         int[] encModes = {BleSessionManager.TYPING_MODE_GBK, BleSessionManager.TYPING_MODE_UNICODE};
         for (int i = 0; i < 2; i++) {
             final int mode = encModes[i];
-            TextView pill = theme.makeFilterPill(encNames[i], mode == coordinator.getBle().getTypingMode());
+            TextView pill = theme.makeFilterPill("", mode == coordinator.getBle().getTypingMode());
             pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             pill.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
             pill.setSingleLine(true);
@@ -1075,15 +1159,16 @@ public final class SettingsTabView {
                 coordinator.getBle().setTypingMode(mode);
                 refreshBleSnapshot(coordinator.getBleSession().getSnapshot());
                 coordinator.refreshAllTabs();
-                coordinator.toast("已切换输入编码：" + (mode == BleSessionManager.TYPING_MODE_UNICODE
-                        ? "Unicode（Word / Win11）" : "GBK（医院 HIS / Win10）"));
+                coordinator.toast(UiI18n.pick(lang(), "已切换输入编码：", "Input encoding: ")
+                        + (mode == BleSessionManager.TYPING_MODE_UNICODE
+                        ? UiI18n.pick(lang(), "Unicode（Word / Win11）", "Unicode (Word / Win11)")
+                        : UiI18n.pick(lang(), "GBK（医院 HIS / Win10）", "GBK (HIS / Win10)")));
             });
             encodingPills[i] = pill;
             encRow.addView(pill);
         }
         card.addView(encRow);
 
-        // Custom LCD Name
         LinearLayout lcdRow = new LinearLayout(context);
         lcdRow.setOrientation(LinearLayout.HORIZONTAL);
         lcdRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1092,7 +1177,7 @@ public final class SettingsTabView {
         lrLp.topMargin = theme.dp(12);
         lcdRow.setLayoutParams(lrLp);
 
-        etLcdName = theme.makeInput("屏幕名称（大写英文/数字，最多 12 位）", coordinator.getBle().getLcdName());
+        etLcdName = theme.makeInput("", coordinator.getBle().getLcdName());
         etLcdName.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(12),
                 (src, st, en, dst, ds, de) -> {
@@ -1122,6 +1207,7 @@ public final class SettingsTabView {
 
     private void renderDiscoveredDevices(List<BleHidController.DiscoveredDevice> devices) {
         if (llBleDeviceList == null) return;
+        String lang = lang();
         llBleDeviceList.removeAllViews();
         if (devices == null || devices.isEmpty() || coordinator.getBle().isConnected()) {
             llBleDeviceList.setVisibility(View.GONE);
@@ -1152,7 +1238,8 @@ public final class SettingsTabView {
             info.addView(tvName);
 
             String meta = (dev.address.isEmpty() ? "" : dev.address + " · ")
-                    + (dev.matchedByUuid ? "UUID 识别" : "名称识别")
+                    + (dev.matchedByUuid ? UiI18n.pick(lang, "UUID 识别", "UUID Match")
+                    : UiI18n.pick(lang, "名称识别", "Name Match"))
                     + " · " + dev.rssi + " dBm";
             TextView tvMeta = theme.makeMutedLabel(meta);
             tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -1160,7 +1247,8 @@ public final class SettingsTabView {
             info.addView(tvMeta);
             row.addView(info);
 
-            Button btnPick = theme.makeCompactButton("连接", theme.accentSoftBg(), theme.accentColor());
+            Button btnPick = theme.makeCompactButton(UiI18n.pick(lang, "连接", "Connect"),
+                    theme.accentSoftBg(), theme.accentColor());
             btnPick.setOnClickListener(v -> coordinator.getBle().connectToDiscoveredDevice(dev));
             row.addView(btnPick);
 
@@ -1169,10 +1257,80 @@ public final class SettingsTabView {
     }
 
     public void refresh() {
+        String lang = lang();
+
+        // Localized headings, labels, hints, buttons
+        tvDoctorTitle.setText(UiI18n.pick(lang, "医生信息（仅本地保存）", "Clinician Profile (Local Only)"));
+        etDoctorName.setHint(UiI18n.pick(lang, "姓名（选填）", "Name (Optional)"));
+        etDoctorDept.setHint(UiI18n.pick(lang, "科室（选填）", "Department (Optional)"));
+        btnSaveDoctor.setText(UiI18n.pick(lang, "保存医生信息", "Save Clinician Profile"));
+
+        tvAppearTitle.setText(UiI18n.t(lang, "settings_theme"));
+        tvAppearSub.setText(UiI18n.pick(lang,
+                "纯中性浅色画布搭配单主色，即时生效并本地持久化",
+                "Neutral clinical surface with single accent, persisted locally"));
+        tvLangTitle.setText(UiI18n.t(lang, "settings_language"));
+        tvLangSub.setText(UiI18n.pick(lang,
+                "切换中/英文界面、20 套标准文书、时限提醒与 AI 病历输出语言",
+                "Switches UI, 20 standard templates, deadlines, and AI record language"));
+        tvIconTitle.setText(UiI18n.pick(lang, "应用图标", "App Launcher Icon"));
+        tvIconSub.setText(UiI18n.pick(lang,
+                "切换桌面启动图标，保留全部本地病历草稿",
+                "Switch launcher icon style while keeping all local clinical drafts"));
+
+        tvApiTitle.setText(UiI18n.t(lang, "settings_api"));
+        tvPasteKey.setText(UiI18n.pick(lang, "粘贴 Key", "Paste Key"));
+        etApiKey.setHint(UiI18n.pick(lang, "输入 API Key（仅存本机）", "Enter API Key (stored locally)"));
+        btnTestConn.setText(UiI18n.pick(lang, "测试连接", "Test"));
+        tvAdvLabel.setText(UiI18n.pick(lang,
+                "高级设置（自定义地址与模型覆写）", "Advanced (Custom URL & Model Overrides)"));
+        tvOverrideTitle.setText(UiI18n.pick(lang, "启用自定义覆写", "Enable Custom Overrides"));
+        tvOverrideSub.setText(UiI18n.pick(lang,
+                "关闭时 100% 走当前厂商官方统一默认路由",
+                "When off, uses official unified routes for the selected provider"));
+        tvCustomEndpointNote.setText(UiI18n.pick(lang,
+                "自定义兼容端点需填写 API Base URL 与对应模型名",
+                "Custom OpenAI-compatible endpoints require Base URL and model names"));
+        btnResetAdvanced.setText(UiI18n.pick(lang, "恢复默认", "Reset Defaults"));
+        btnSaveAi.setText(UiI18n.t(lang, "save_config"));
+
+        tvPrivacyTitle.setText(UiI18n.t(lang, "settings_data"));
+        tvMaskTitle.setText(UiI18n.t(lang, "mask_phone_and_id"));
+        tvMaskSub.setText(UiI18n.pick(lang,
+                "患者姓名、住院号、床号保留原文不脱敏；仅自动遮蔽 11 位手机号与 18 位身份证号",
+                "Preserves patient name, bed, and admission ID; auto-masks phone and ID numbers"));
+        tvPurgeTitle.setText(UiI18n.pick(lang, "出院 14 天自动清理", "14-Day Discharged Auto-Purge"));
+        tvPurgeSub.setText(UiI18n.pick(lang,
+                "已出院患者满 14 天将自动清除全部文书与草稿，召回住院后恢复保留",
+                "Discharged records auto-purge after 14 days; recalling cancels deletion"));
+        btnScanPurge.setText(UiI18n.pick(lang, "立即扫描清理", "Scan Now"));
+        tvBackupTitle.setText(UiI18n.pick(lang,
+                "本地 JSON 备份（不含 API Key）", "Local JSON Backup (Excludes API Keys)"));
+        btnExportBackup.setText(UiI18n.t(lang, "export_backup"));
+        btnImportBackup.setText(UiI18n.t(lang, "import_backup"));
+
+        tvBleTitle.setText(UiI18n.pick(lang, "medpulse～HID 硬件打字机", "medpulse～HID Hardware Typer"));
+        tvBleCompat.setText(UiI18n.pick(lang,
+                "兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机",
+                "Compatible with ESP32-S3 LCD / Headless Mini / XIAO ESP32S3 / OLED medpulse～HID boards"));
+        tvSpeedLabel.setText(UiI18n.pick(lang, "打字速度", "Speed"));
+        speedPills[0].setText(UiI18n.pick(lang, "极速", "Fast"));
+        speedPills[1].setText(UiI18n.pick(lang, "标准", "Normal"));
+        speedPills[2].setText(UiI18n.pick(lang, "稳妥", "Safe"));
+        tvEncLabel.setText(UiI18n.pick(lang, "输入编码模式", "Input Encoding Mode"));
+        encodingPills[0].setText(UiI18n.pick(lang, "GBK（医院 HIS / Win10）", "GBK (HIS / Win10)"));
+        encodingPills[1].setText(UiI18n.pick(lang, "Unicode（Word / Win11）", "Unicode (Word / Win11)"));
+        etLcdName.setHint(UiI18n.pick(lang,
+                "屏幕名称（大写英文/数字，最多 12 位）", "LCD Name (A-Z / 0-9, max 12 chars)"));
+        btnUpdateLcdName.setText(UiI18n.pick(lang, "更新屏幕名", "Update LCD"));
+        tvVersionFooter.setText(UiI18n.pick(lang,
+                "medpulse～HID v0.7（v0.7.0） · 纯本地离线病历与蓝牙打字助手",
+                "medpulse～HID v0.7 (v0.7.0) · Local Clinical Documentation & BLE Typer"));
+
         renderAccentSwatches();
+        renderLanguageSegmented();
         renderAppIconPicker();
 
-        // Sync API config fields
         AppCoordinator.ApiConfig cfg = coordinator.getApiConfig();
         List<ApiProviderPreset> presets = ApiProviderPreset.presets();
         int idx = 0;
@@ -1214,35 +1372,48 @@ public final class SettingsTabView {
 
     public void refreshBleSnapshot(BleSessionManager.SessionSnapshot snapshot) {
         if (btnBleConnect == null) return;
+        String lang = lang();
         boolean connected = snapshot.isConnected();
         boolean connecting = snapshot.state == BleSessionManager.ConnectionState.CONNECTING;
-        btnBleConnect.setText(connected ? "断开连接" : (connecting ? "搜索中..." : "连接设备"));
+        btnBleConnect.setText(connected
+                ? UiI18n.pick(lang, "断开连接", "Disconnect")
+                : (connecting ? UiI18n.pick(lang, "搜索中...", "Scanning...") : UiI18n.pick(lang, "连接设备", "Connect")));
         btnBleConnect.setBackground(theme.rounded(
                 connected ? UiTheme.COLOR_SURFACE : theme.accentColor(), 8));
         btnBleConnect.setTextColor(connected ? UiTheme.COLOR_TEXT_PRIMARY : Color.WHITE);
 
         if (connected) {
             String connectedLabel = BleDeviceMatcher.formatDisplayName(snapshot.deviceName, snapshot.deviceAddress);
-            tvBleStatus.setText("已连接 " + connectedLabel
-                    + " · 单包 " + coordinator.getBle().getChunkPayloadSize() + " B");
+            tvBleStatus.setText(UiI18n.pick(lang, "已连接 ", "Connected: ") + connectedLabel
+                    + " · " + UiI18n.pick(lang, "单包 ", "MTU ") + coordinator.getBle().getChunkPayloadSize() + " B");
         } else if (connecting) {
-            tvBleStatus.setText("正在扫描附近 medpulse～HID 硬件打字机...");
+            tvBleStatus.setText(UiI18n.pick(lang,
+                    "正在扫描附近 medpulse～HID 硬件打字机...",
+                    "Scanning for nearby medpulse～HID devices..."));
         } else {
-            tvBleStatus.setText("未连接 · 点击右上角扫描兼容开发板");
+            tvBleStatus.setText(UiI18n.pick(lang,
+                    "未连接 · 点击右上角扫描兼容开发板",
+                    "Disconnected · Tap Connect to scan compatible boards"));
         }
         renderDiscoveredDevices(coordinator.getBle().getDiscoveredDevices());
 
         int usb = coordinator.getBle().getUsbStatus();
         int num = coordinator.getBle().getNumLockStatus();
         if (usb >= 0) {
-            tvUsbBadge.setText("USB 键盘: " + (usb == 1 ? "就绪" : "未就绪"));
+            tvUsbBadge.setText(UiI18n.pick(lang, "USB 键盘: ", "USB HID: ")
+                    + (usb == 1 ? UiI18n.pick(lang, "就绪", "Ready") : UiI18n.pick(lang, "未就绪", "Not Ready")));
             tvUsbBadge.setBackground(theme.rounded(usb == 1 ? UiTheme.COLOR_GREEN_BG : UiTheme.COLOR_RED_BG, UiTheme.RADIUS_BADGE));
             tvUsbBadge.setTextColor(usb == 1 ? UiTheme.COLOR_GREEN_TEXT : UiTheme.COLOR_RED_TEXT);
+        } else {
+            tvUsbBadge.setText(UiI18n.pick(lang, "USB 键盘: 待检测", "USB HID: Pending"));
         }
         if (num >= 0) {
-            tvNumBadge.setText("NumLock: " + (num == 1 ? "开启" : "未开启"));
+            tvNumBadge.setText("NumLock: "
+                    + (num == 1 ? UiI18n.pick(lang, "开启", "ON") : UiI18n.pick(lang, "未开启", "OFF")));
             tvNumBadge.setBackground(theme.rounded(num == 1 ? UiTheme.COLOR_GREEN_BG : UiTheme.COLOR_RED_BG, UiTheme.RADIUS_BADGE));
             tvNumBadge.setTextColor(num == 1 ? UiTheme.COLOR_GREEN_TEXT : UiTheme.COLOR_RED_TEXT);
+        } else {
+            tvNumBadge.setText(UiI18n.pick(lang, "NumLock: 待检测", "NumLock: Pending"));
         }
 
         int speed = coordinator.getBle().getSpeedLevel();

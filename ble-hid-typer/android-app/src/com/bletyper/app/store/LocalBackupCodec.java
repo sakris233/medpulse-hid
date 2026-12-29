@@ -333,6 +333,15 @@ public final class LocalBackupCodec {
             object.put("status", patient.status);
             object.put("createdAtMs", patient.createdAtMs);
             object.put("dischargedAtMs", patient.dischargedAtMs);
+            object.put("caseType", patient.getCaseType());
+            object.put("severityLevel", patient.getSeverityLevel());
+            object.put("admissionAtMs", Math.max(0L, patient.admissionAtMs));
+            object.put("surgeryAtMs", patient.getSurgeryAtMs());
+            object.put("operationGrade", patient.getOperationGrade());
+            object.put("lastInvasiveOpAtMs", patient.getLastInvasiveOpAtMs());
+            object.put("lastTransfusionAtMs", patient.getLastTransfusionAtMs());
+            object.put("lastRescueAtMs", patient.getLastRescueAtMs());
+            object.put("historyConfirmSigned", patient.historyConfirmSigned);
             object.put("draftText", safe(patient.draftText));
             object.put("docTypeDrafts", encodeDocTypeDrafts(patient.docTypeDrafts, "patients[" + i + "].docTypeDrafts"));
             List<Object> records = new ArrayList<>(patient.records.size());
@@ -415,7 +424,9 @@ public final class LocalBackupCodec {
             StoreJson.requireKeys(object, location,
                     "id", "bedNo", "name", "gender", "age", "admNo", "phone",
                     "diagnosis", "templateId", "status", "createdAtMs", "dischargedAtMs",
-                    "records", "draftText", "docTypeDrafts", "bed", "sex", "diag");
+                    "records", "draftText", "docTypeDrafts", "bed", "sex", "diag",
+                    "caseType", "severityLevel", "admissionAtMs", "surgeryAtMs", "operationGrade",
+                    "lastInvasiveOpAtMs", "lastTransfusionAtMs", "lastRescueAtMs", "historyConfirmSigned");
             PatientRecord patient = new PatientRecord();
             patient.id = StoreJson.requiredString(object, "id", location);
             requireNonEmptyDecoded(patient.id, location + ".id");
@@ -437,6 +448,24 @@ public final class LocalBackupCodec {
             }
             patient.createdAtMs = StoreJson.optionalLong(object, "createdAtMs", 0L);
             patient.dischargedAtMs = StoreJson.requiredLong(object, "dischargedAtMs", location);
+            patient.caseType = PatientRecord.normalizeCaseType(
+                    StoreJson.optionalString(object, "caseType", ""));
+            patient.severityLevel = PatientRecord.normalizeSeverityLevel(
+                    StoreJson.optionalString(object, "severityLevel", PatientRecord.SEVERITY_STABLE));
+            patient.admissionAtMs = Math.max(0L,
+                    StoreJson.optionalLong(object, "admissionAtMs", 0L));
+            patient.surgeryAtMs = Math.max(0L,
+                    StoreJson.optionalLong(object, "surgeryAtMs", 0L));
+            long decodedGrade = StoreJson.optionalLong(object, "operationGrade", 0L);
+            patient.operationGrade = (int) Math.max(0L, Math.min(4L, decodedGrade));
+            patient.lastInvasiveOpAtMs = Math.max(0L,
+                    StoreJson.optionalLong(object, "lastInvasiveOpAtMs", 0L));
+            patient.lastTransfusionAtMs = Math.max(0L,
+                    StoreJson.optionalLong(object, "lastTransfusionAtMs", 0L));
+            patient.lastRescueAtMs = Math.max(0L,
+                    StoreJson.optionalLong(object, "lastRescueAtMs", 0L));
+            patient.historyConfirmSigned = StoreJson.optionalBoolean(
+                    object, "historyConfirmSigned", false);
             patient.draftText = StoreJson.optionalString(object, "draftText", "");
             Object draftsValue = object.get("docTypeDrafts");
             if (draftsValue != null) {
@@ -574,6 +603,15 @@ public final class LocalBackupCodec {
             existing.status = incoming.status;
             existing.createdAtMs = incoming.createdAtMs;
             existing.dischargedAtMs = incoming.dischargedAtMs;
+            existing.caseType = incoming.caseType;
+            existing.severityLevel = incoming.severityLevel;
+            existing.admissionAtMs = incoming.admissionAtMs;
+            existing.surgeryAtMs = incoming.surgeryAtMs;
+            existing.operationGrade = incoming.operationGrade;
+            existing.lastInvasiveOpAtMs = incoming.lastInvasiveOpAtMs;
+            existing.lastTransfusionAtMs = incoming.lastTransfusionAtMs;
+            existing.lastRescueAtMs = incoming.lastRescueAtMs;
+            existing.historyConfirmSigned = incoming.historyConfirmSigned;
             existing.draftText = incoming.draftText;
             existing.docTypeDrafts = new LinkedHashMap<>();
             if (incoming.docTypeDrafts != null) {
@@ -611,6 +649,11 @@ public final class LocalBackupCodec {
         // createdAtMs records admission age, not the last edit. Prefer the lifecycle/doc clocks and
         // fall back to creation time only for a patient with no activity timestamp at all.
         long version = patient.dischargedAtMs;
+        version = Math.max(version, patient.admissionAtMs);
+        version = Math.max(version, patient.surgeryAtMs);
+        version = Math.max(version, patient.lastInvasiveOpAtMs);
+        version = Math.max(version, patient.lastTransfusionAtMs);
+        version = Math.max(version, patient.lastRescueAtMs);
         if (patient.records != null) {
             for (ClinicalDoc doc : patient.records) {
                 if (doc == null) continue;
@@ -635,6 +678,15 @@ public final class LocalBackupCodec {
         copy.status = source.status;
         copy.createdAtMs = source.createdAtMs;
         copy.dischargedAtMs = source.dischargedAtMs;
+        copy.caseType = source.caseType;
+        copy.severityLevel = source.severityLevel;
+        copy.admissionAtMs = source.admissionAtMs;
+        copy.surgeryAtMs = source.surgeryAtMs;
+        copy.operationGrade = source.operationGrade;
+        copy.lastInvasiveOpAtMs = source.lastInvasiveOpAtMs;
+        copy.lastTransfusionAtMs = source.lastTransfusionAtMs;
+        copy.lastRescueAtMs = source.lastRescueAtMs;
+        copy.historyConfirmSigned = source.historyConfirmSigned;
         copy.draftText = source.draftText;
         copy.docTypeDrafts = new LinkedHashMap<>();
         if (source.docTypeDrafts != null) {

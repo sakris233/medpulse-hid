@@ -7,7 +7,8 @@ import java.util.regex.Pattern;
 
 /**
  * Converts model-generated Markdown-like output into plain clinical text suitable for typing into
- * HIS/Word. The implementation is pure Java and protects yellow-mark spans verbatim.
+ * HIS/Word. The implementation is pure Java and protects both Chinese and English pending-mark
+ * spans verbatim, including their original prefix spelling.
  */
 public final class TypingTextSanitizer {
     private static final Pattern HEADING = Pattern.compile("^[ \\t]{0,3}#{1,6}[ \\t]+(.*)$");
@@ -35,7 +36,8 @@ public final class TypingTextSanitizer {
 
     /**
      * Removes rich Markdown decoration while retaining clinical text and every closed
-     * {@code {{待核:...}}} marker byte-for-byte. Null input returns an empty string.
+     * {@code {{待核:...}}} and {@code {{VERIFY:...}}} markers byte-for-byte. Null input returns
+     * an empty string.
      */
     public static String sanitizeForTyping(String rawText) {
         if (rawText == null || rawText.isEmpty()) {
@@ -103,14 +105,19 @@ public final class TypingTextSanitizer {
         StringBuilder out = new StringBuilder(input.length());
         int pos = 0;
         while (pos < input.length()) {
-            int start = input.indexOf(YellowMarkEngine.MARKER_PREFIX, pos);
+            int zhStart = input.indexOf(YellowMarkEngine.MARKER_PREFIX, pos);
+            int enStart = input.indexOf(YellowMarkEngine.MARKER_PREFIX_EN, pos);
+            int start = zhStart < 0 ? enStart
+                    : (enStart < 0 ? zhStart : Math.min(zhStart, enStart));
             if (start < 0) {
                 out.append(input, pos, input.length());
                 break;
             }
             out.append(input, pos, start);
-            int close = input.indexOf(YellowMarkEngine.MARKER_SUFFIX,
-                    start + YellowMarkEngine.MARKER_PREFIX.length());
+            int markerStartEnd = start + (start == zhStart
+                    ? YellowMarkEngine.MARKER_PREFIX.length()
+                    : YellowMarkEngine.MARKER_PREFIX_EN.length());
+            int close = input.indexOf(YellowMarkEngine.MARKER_SUFFIX, markerStartEnd);
             if (close < 0) {
                 out.append(input, start, input.length());
                 break;

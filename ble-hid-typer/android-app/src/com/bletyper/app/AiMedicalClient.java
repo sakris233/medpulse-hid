@@ -2,6 +2,7 @@ package com.bletyper.app;
 
 import com.bletyper.app.ai.AiProtocol;
 import com.bletyper.app.ai.AsrResult;
+import com.bletyper.app.ai.BatchRoundSplitter;
 import com.bletyper.app.ai.ConnectionTestResult;
 import com.bletyper.app.ai.DiarizedSegment;
 import com.bletyper.app.ai.MedicalPromptBuilder;
@@ -10,7 +11,9 @@ import com.bletyper.app.ai.PatientInfoExtractor;
 import com.bletyper.app.ai.PatientInfoExtractor.ExtractedPatientInfo;
 import com.bletyper.app.media.WavSplitter;
 import com.bletyper.app.model.ApiProviderPreset;
+import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.TextRedactor;
+import com.bletyper.app.model.UiStrings;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -43,6 +46,8 @@ public class AiMedicalClient {
     private static final int PROBE_READ_TIMEOUT_MS = 15000;
 
     private static volatile boolean maskPhoneAndIdDefault = true;
+    private static volatile BatchChatConfig batchChatConfig = new BatchChatConfig(
+            ApiProviderPreset.defaultPreset(), "", "", "");
 
     public interface StreamCallback {
         void onDelta(String chunk);
@@ -85,12 +90,57 @@ public class AiMedicalClient {
         void onError(String message);
     }
 
+    /** Callback for the validated, anti-misattributed multi-patient ward-round result. */
+    public interface BatchRoundCallback {
+        void onSuccess(BatchRoundSplitter.BatchResult result);
+        void onError(String message);
+    }
+
+    /**
+     * Snapshot of the unified single-key Chat configuration used by the four-argument batch
+     * method. Frontend settings should call {@link #setBatchChatConfig} when the existing API
+     * configuration changes; the explicit-config overloads bypass this snapshot.
+     */
+    public static final class BatchChatConfig {
+        public final ApiProviderPreset preset;
+        public final String overrideBaseUrl;
+        public final String overrideChatModel;
+        public final String apiKey;
+
+        public BatchChatConfig(ApiProviderPreset preset, String overrideBaseUrl,
+                               String overrideChatModel, String apiKey) {
+            this.preset = preset != null ? preset : ApiProviderPreset.defaultPreset();
+            this.overrideBaseUrl = overrideBaseUrl != null ? overrideBaseUrl.trim() : "";
+            this.overrideChatModel = overrideChatModel != null ? overrideChatModel.trim() : "";
+            this.apiKey = apiKey != null ? apiKey.trim() : "";
+        }
+
+        public ApiProviderPreset getPreset() { return preset; }
+        public String getOverrideBaseUrl() { return overrideBaseUrl; }
+        public String getOverrideChatModel() { return overrideChatModel; }
+        public String getApiKey() { return apiKey; }
+    }
+
     public static boolean isMaskPhoneAndIdEnabled() {
         return maskPhoneAndIdDefault;
     }
 
     public static void setMaskPhoneAndIdEnabled(boolean enabled) {
         maskPhoneAndIdDefault = enabled;
+    }
+
+    /**
+     * Updates the in-memory unified Chat snapshot used by
+     * {@link #generateBatchDailyProgress(String, List, String, BatchRoundCallback)}. The key stays
+     * in memory and is never included in backups or batch results.
+     */
+    public static void setBatchChatConfig(ApiProviderPreset preset, String overrideBaseUrl,
+                                          String overrideChatModel, String apiKey) {
+        batchChatConfig = new BatchChatConfig(preset, overrideBaseUrl, overrideChatModel, apiKey);
+    }
+
+    public static BatchChatConfig getBatchChatConfig() {
+        return batchChatConfig;
     }
 
     /**
@@ -622,6 +672,96 @@ public class AiMedicalClient {
                 null,
                 maskPhoneAndIdDefault,
                 cb);
+    }
+
+    /**
+     * Asynchronously splits one multi-patient ward-round transcript and validates every attribution
+     * before delivering structured daily-progress notes. Uses the unified Chat snapshot configured
+     * through {@link #setBatchChatConfig}; with no snapshot key it reports a clear callback error.
+     */
+    public static void generateBatchDailyProgress(
+            String transcript,
+            List<PatientRecord> activePatients,
+            String lang,
+            BatchRoundCallback cb) {
+        BatchChatConfig config = batchChatConfig;
+        generateBatchDailyProgress(config.preset, config.overrideBaseUrl, config.overrideChatModel,
+                config.apiKey, transcript, activePatients, lang, cb);
+    }
+
+    /** Explicit-config asynchronous overload for callers that already hold the existing Chat config. */
+    public static void generateBatchDailyProgress(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String transcript,
+            List<PatientRecord> activePatients,
+            String lang,
+            BatchRoundCallback cb) {
+        new Thread(() -> {
+            try {
+                BatchRoundSplitter.BatchResult result = generateBatchDailyProgressSync(
+                        preset, overrideBaseUrl, overrideChatModel, apiKey,
+                        transcript, activePatients, lang);
+                if (cb != null) cb.onSuccess(result);
+            } catch (Exception e) {
+                if (cb != null) cb.onError(batchErrorMessage(e, lang));
+            }
+        }, "AiBatchRound").start();
+    }
+
+    /**
+     * Synchronous unified-Chat implementation behind the async callback API. The transcript is
+     * redacted with the same global phone/identity toggle as other clinical generation calls; the
+     * active roster is included so patient names and bed numbers remain available for attribution.
+     */
+    public static BatchRoundSplitter.BatchResult generateBatchDailyProgressSync(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String transcript,
+            List<PatientRecord> activePatients,
+            String lang) throws IOException {
+        String emptyMessage = UiStrings.t(lang, "error_empty_transcript");
+        if (transcript == null || transcript.trim().isEmpty()) {
+            throw new IllegalArgumentException(emptyMessage);
+        }
+        ApiProviderPreset p = preset != null ? preset : ApiProviderPreset.defaultPreset();
+        String trimmedKey = requireApiKey(apiKey);
+        requireChatUrl(p, overrideBaseUrl);
+        String model = ApiProviderPreset.resolveEffectiveChatModel(p, overrideChatModel);
+        if (model == null || model.trim().isEmpty()) {
+            throw new IOException(UiStrings.t(lang, "error_model"));
+        }
+
+        String safeTranscript = TextRedactor.redact(transcript.trim(), maskPhoneAndIdDefault);
+        BatchRoundSplitter.BatchPrompt prompt = BatchRoundSplitter.buildPrompt(
+                safeTranscript, activePatients, lang);
+        AiProtocol.HttpRequestSpec request = AiProtocol.buildChatRequest(
+                p, overrideBaseUrl, overrideChatModel, prompt.systemPrompt, prompt.userPrompt,
+                false, 0.1, null);
+        HttpResponse response = executeHttp(request, trimmedKey, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+        if (response.code < 200 || response.code >= 300) {
+            throw new IOException(AiProtocol.formatHttpError(response.code, response.body));
+        }
+        String rawModelOutput = AiProtocol.parseChatCompletionContent(response.body);
+        return BatchRoundSplitter.parseAndValidate(rawModelOutput, activePatients, lang);
+    }
+
+    private static String batchErrorMessage(Exception error, String lang) {
+        if (error instanceof BatchRoundSplitter.BatchRoundParseException) {
+            return UiStrings.t(lang, "error_batch_malformed") + "：" + error.getMessage();
+        }
+        if (error instanceof IllegalArgumentException) {
+            String message = error.getMessage();
+            return message != null && !message.trim().isEmpty()
+                    ? message : UiStrings.t(lang, "error_batch_malformed");
+        }
+        String formatted = AiProtocol.formatNetworkError(error);
+        return formatted != null && !formatted.trim().isEmpty()
+                ? formatted : UiStrings.t(lang, "error_network");
     }
 
     // ==================== OCR (DeepSeek /v1/tools/ocr & OpenAI Vision Chat) ====================

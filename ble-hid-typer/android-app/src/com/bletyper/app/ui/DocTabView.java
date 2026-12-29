@@ -23,13 +23,16 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.bletyper.app.AiMedicalClient;
@@ -38,18 +41,24 @@ import com.bletyper.app.ai.DiarizedSegment;
 import com.bletyper.app.ai.MedicalPromptBuilder;
 import com.bletyper.app.ble.BleSessionManager;
 import com.bletyper.app.ble.WorkSessionState;
+import com.bletyper.app.model.ClinicalDocCatalog;
+import com.bletyper.app.model.ClinicalDocCatalog.ClinicalDocumentSpec;
 import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.YellowMarkEngine;
 import com.bletyper.app.store.DischargePurgePolicy;
 
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Tab 2: Clinical Document Workspace.
- * Covers patient switcher + timeline + course continuation, diarized ASR + HD OCR materials,
- * YellowMarkEngine interactive review / source edit, and guarded ESP32 HID typing.
+ * Tab 2: Clinical Document Workspace (v0.7).
+ * Integrates 20 bilingual standard templates across 5 clinical categories, collapsible QC redline
+ * checklist, skeleton loader, batch ward rounds entry, catalog-driven bilingual generation,
+ * mixed zh/en YellowMarkEngine in-place confirm/edit, and guarded HIS/ESP32 typing.
  */
 public final class DocTabView {
 
@@ -60,20 +69,43 @@ public final class DocTabView {
     private final LinearLayout rootView;
     private TextView tvPatientTitle;
     private TextView tvPatientSub;
+    private Button btnSwitch;
+    private Button btnEdit;
     private Button btnDischarge;
+    private TextView tvCourseHint;
     private LinearLayout courseChipRow;
     private TextView tvConfirmedEntryLabel;
     private TextView tvConfirmedEntryMeta;
 
+    // Materials & Generate Card
+    private TextView tvMaterialsTitle;
+    private TextView tvActiveTemplate;
+    private TextView tvRecTileTitle;
+    private TextView tvRecTileSub;
+    private TextView tvOcrTileTitle;
+    private TextView tvOcrTileSub;
+    private Button btnBatchRoundsEntry;
     private LinearLayout diarizedListBox;
     private LinearLayout ocrListBox;
     private LinearLayout ocrTypeRow;
     private LinearLayout genModeRow;
-    private TextView tvActiveTemplate;
     private EditText etNotes;
     private Button btnGenerate;
+    private TextView tvManualWrite;
 
+    // Collapsible QC Redline Checklist Card
+    private LinearLayout qcCard;
+    private TextView tvQcTitle;
+    private TextView tvQcBadge;
+    private TextView tvQcSummary;
+    private ImageView ivQcChevron;
+    private LinearLayout qcBodyBox;
+    private Button btnLoadSkeleton;
+    private boolean qcExpanded = false;
+
+    // Yellow Proofread & Editor Card
     private LinearLayout yellowReviewCard;
+    private TextView tvReviewCardTitle;
     private TextView tvPendingCountBadge;
     private Button btnFullscreenProofread;
     private Button btnConfirmAll;
@@ -82,6 +114,7 @@ public final class DocTabView {
     private MaxHeightScrollView reviewScrollBox;
     private TextView tvReviewBody;
     private EditText etSourceBody;
+    private LinearLayout toolsRow;
 
     // Sticky bottom ESP32 send bar
     private TextView tvSendMeta;
@@ -92,7 +125,8 @@ public final class DocTabView {
     private Button btnSendEsp32;
     private HisSectionModal activeHisModal;
 
-    private String activeDocType = "入院记录";
+    /** Canonical catalog ID (e.g. "admission_record") or custom template name. */
+    private String activeDocType = "admission_record";
     private String activeOcrType = "数值检验单";
     private String activeGenMode = "要点成文";
     private boolean reviewMode = true;
@@ -112,6 +146,11 @@ public final class DocTabView {
 
     public View getView() {
         return rootView;
+    }
+
+    public String getActiveDocTypeId() {
+        ClinicalDocumentSpec spec = ClinicalDocCatalog.resolve(activeDocType);
+        return spec != null ? spec.id : activeDocType;
     }
 
     public boolean isDelay3sEnabled() {
@@ -139,37 +178,40 @@ public final class DocTabView {
     }
 
     private void migrateLegacyDraftIfNeeded(PatientStore.Patient p, boolean persist) {
-        if (p == null || p.draftText == null || p.draftText.trim().isEmpty()) return;
-        String existingAdm = p.getDraftForDocType("入院记录");
-        if (existingAdm.trim().isEmpty()) {
-            p.setDraftForDocType("入院记录", p.draftText);
-            p.draftText = "";
-            if (persist) {
-                coordinator.getStore().save();
-            }
+        if (p == null) return;
+        boolean changed = AppCoordinator.consolidateCatalogDraftAliases(p);
+        if (changed && persist) {
+            coordinator.getStore().save();
         }
+    }
+
+    private String readDraftForDocType(PatientStore.Patient p, String docTypeIdOrName) {
+        return AppCoordinator.readCanonicalDraft(p, docTypeIdOrName);
+    }
+
+    private void clearDraftKeysForDocType(PatientStore.Patient p, String docTypeIdOrName) {
+        AppCoordinator.clearCanonicalDraftKeys(p, docTypeIdOrName);
     }
 
     private void loadActiveCourseContent(PatientStore.Patient p) {
         editingDocId = null;
         editorForceExpanded = false;
-        String normType = PatientRecord.normalizeDocType(activeDocType);
-        if (normType.isEmpty()) {
-            normType = "入院记录";
-            activeDocType = normType;
+        String canonical = ClinicalDocCatalog.resolveDocTypeId(activeDocType);
+        if (canonical.isEmpty()) {
+            canonical = "admission_record";
         }
+        activeDocType = canonical;
 
-        // Always migrate v0.3 legacy draftText into 入院记录 regardless of active course
         migrateLegacyDraftIfNeeded(p, true);
 
         String nextText = "";
         if (p != null) {
-            String typeDraft = p.getDraftForDocType(normType);
+            String typeDraft = readDraftForDocType(p, canonical);
             if (!typeDraft.trim().isEmpty()) {
                 nextText = typeDraft;
             } else if (p.docs != null) {
                 for (PatientStore.DocRecord doc : p.docs) {
-                    if (doc != null && docMatchesType(doc.type, normType)
+                    if (doc != null && docMatchesType(doc.type, canonical)
                             && YellowMarkEngine.hasPending(doc.text)) {
                         editingDocId = doc.id;
                         nextText = doc.text != null ? doc.text : "";
@@ -195,7 +237,7 @@ public final class DocTabView {
     public void flushActiveBodyToPatient(PatientStore.Patient p) {
         if (p == null || etSourceBody == null) return;
         migrateLegacyDraftIfNeeded(p, false);
-        String normType = PatientRecord.normalizeDocType(activeDocType);
+        String canonical = ClinicalDocCatalog.resolveDocTypeId(activeDocType);
         String cur = etSourceBody.getText().toString();
         if (editingDocId != null) {
             for (PatientStore.DocRecord d : p.docs) {
@@ -203,21 +245,18 @@ public final class DocTabView {
                     d.text = cur;
                     d.updatedAtMs = System.currentTimeMillis();
                     d.pendingYellowCount = YellowMarkEngine.countPending(cur);
-                    p.clearDraftForDocType(normType);
-                    if ("入院记录".equals(normType)) {
-                        p.draftText = "";
-                    }
+                    clearDraftKeysForRecordType(p, d.type, canonical);
                     return;
                 }
             }
         }
-        if (cur.trim().isEmpty()) {
-            p.clearDraftForDocType(normType);
-        } else {
-            p.setDraftForDocType(normType, cur);
-        }
-        if ("入院记录".equals(normType)) {
-            p.draftText = "";
+        AppCoordinator.setCanonicalDraft(p, canonical, cur);
+    }
+
+    private void clearDraftKeysForRecordType(PatientStore.Patient p, String recordType, String activeType) {
+        clearDraftKeysForDocType(p, activeType);
+        for (String resolvedId : ClinicalDocCatalog.resolveAllDocTypeIds(recordType)) {
+            clearDraftKeysForDocType(p, resolvedId);
         }
     }
 
@@ -252,8 +291,11 @@ public final class DocTabView {
 
     public void loadArchivedDoc(PatientStore.DocRecord doc) {
         if (doc == null) return;
+        String lang = coordinator.getAppLanguage();
         if (aiBusy) {
-            coordinator.toast("文书正在流式生成，请等待完成后再载入其他文书");
+            coordinator.toast(UiI18n.pick(lang,
+                    "文书正在流式生成，请等待完成后再载入其他文书",
+                    "Wait for streaming generation to finish before loading another document"));
             return;
         }
         PatientStore.Patient p = coordinator.getActivePatient();
@@ -290,12 +332,15 @@ public final class DocTabView {
     }
 
     public void selectCourseDocType(String docType) {
+        String lang = coordinator.getAppLanguage();
         if (aiBusy) {
-            coordinator.toast("文书正在流式生成，请等待完成后再切换病程");
+            coordinator.toast(UiI18n.pick(lang,
+                    "文书正在流式生成，请等待完成后再切换文书类型",
+                    "Wait for streaming generation to finish before switching template"));
             return;
         }
-        String nextType = PatientRecord.normalizeDocType(docType);
-        if (nextType.isEmpty()) return;
+        String canonical = ClinicalDocCatalog.resolveDocTypeId(docType);
+        if (canonical.isEmpty()) return;
 
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
@@ -305,16 +350,54 @@ public final class DocTabView {
 
         editingDocId = null;
         editorForceExpanded = false;
-        activeDocType = nextType;
-        syncTemplateForDocType(nextType);
+        activeDocType = canonical;
+        syncTemplateForDocType(canonical);
         coordinator.getSession().setGenerationMode(
-                "入院记录".equals(nextType)
+                "admission_record".equals(canonical)
                         ? MedicalPromptBuilder.GenerationMode.ADMISSION_RECORD
                         : MedicalPromptBuilder.GenerationMode.COURSE_CONTINUATION);
 
         loadActiveCourseContent(p);
         refresh();
-        coordinator.toast("已切换至「" + nextType + "」");
+        coordinator.toast(UiI18n.pick(lang, "已切换至「", "Switched to: ")
+                + UiI18n.docTitleById(canonical, lang)
+                + UiI18n.pick(lang, "」", ""));
+    }
+
+    /**
+     * Reloads a document type that was just written to PatientStore (for example by batch ward
+     * rounds). When the target is already active, the stale editor is replaced directly from the
+     * store without flushing it over the fresh draft. Switching from a different document type
+     * flushes that old type once before loading the new one.
+     */
+    public void reloadCourseDocTypeFromStore(String docType) {
+        String lang = coordinator.getAppLanguage();
+        if (aiBusy) {
+            coordinator.toast(UiI18n.pick(lang,
+                    "文书正在流式生成，请等待完成后再刷新文书",
+                    "Wait for streaming generation to finish before reloading the note"));
+            return;
+        }
+        String canonical = ClinicalDocCatalog.resolveDocTypeId(docType);
+        if (canonical.isEmpty()) return;
+        PatientStore.Patient p = coordinator.getActivePatient();
+        if (p != null) {
+            String current = ClinicalDocCatalog.resolveDocTypeId(activeDocType);
+            if (!canonical.equals(current)) {
+                flushActiveBodyToPatient(p);
+                coordinator.getStore().save();
+            }
+        }
+        editingDocId = null;
+        editorForceExpanded = false;
+        activeDocType = canonical;
+        syncTemplateForDocType(canonical);
+        coordinator.getSession().setGenerationMode(
+                "admission_record".equals(canonical)
+                        ? MedicalPromptBuilder.GenerationMode.ADMISSION_RECORD
+                        : MedicalPromptBuilder.GenerationMode.COURSE_CONTINUATION);
+        loadActiveCourseContent(p);
+        refresh();
     }
 
     private void syncTemplateForDocType(String docType) {
@@ -327,26 +410,40 @@ public final class DocTabView {
     }
 
     private static String resolveDocTypeForDoc(String rawType) {
-        String norm = PatientRecord.normalizeDocType(rawType);
-        if (norm.isEmpty()) return "入院记录";
-        if (norm.startsWith("入院")) return "入院记录";
-        if (norm.contains("首次病程")) return "首次病程记录";
-        if (norm.contains("日常病程")) return "日常病程记录";
-        if (norm.contains("查房")) return "主任医师查房记录";
-        if (norm.contains("出院")) return "出院记录";
-        return norm;
+        List<String> resolved = ClinicalDocCatalog.resolveAllDocTypeIds(rawType);
+        if (!resolved.isEmpty()) return resolved.get(0);
+        String direct = ClinicalDocCatalog.resolveDocTypeId(rawType);
+        if (!direct.isEmpty()) return direct;
+        return "admission_record";
+    }
+
+    private static String formatDocRecordTitle(String rawType, String lang) {
+        List<String> ids = ClinicalDocCatalog.resolveAllDocTypeIds(rawType);
+        if (ids.size() > 1) {
+            List<String> titles = new ArrayList<>(ids.size());
+            for (String id : ids) {
+                titles.add(UiI18n.docTitleById(id, lang));
+            }
+            return String.join(" + ", titles);
+        }
+        return UiI18n.docTitleById(rawType, lang);
     }
 
     private static boolean docMatchesType(String recordType, String targetDocType) {
-        String normRecord = PatientRecord.normalizeDocType(recordType);
-        String normTarget = PatientRecord.normalizeDocType(targetDocType);
-        if (normRecord.isEmpty() || normTarget.isEmpty()) return false;
-        if (normRecord.equals(normTarget)) return true;
-        if ("入院记录".equals(normTarget)) return normRecord.startsWith("入院");
-        if ("首次病程记录".equals(normTarget)) return normRecord.contains("首次病程");
-        if ("日常病程记录".equals(normTarget)) return normRecord.contains("日常病程");
-        if ("主任医师查房记录".equals(normTarget)) return normRecord.contains("查房");
-        if ("出院记录".equals(normTarget)) return normRecord.contains("出院");
+        String t = ClinicalDocCatalog.resolveDocTypeId(targetDocType);
+        if (t.isEmpty()) return false;
+        List<String> resolvedRecordTypes = ClinicalDocCatalog.resolveAllDocTypeIds(recordType);
+        for (String r : resolvedRecordTypes) {
+            if (r.equalsIgnoreCase(t)) return true;
+        }
+        String nr = PatientRecord.normalizeDocType(recordType);
+        String nt = PatientRecord.normalizeDocType(targetDocType);
+        if (nr.equals(nt)) return true;
+        if ("admission_record".equals(t)) return nr.startsWith("入院");
+        if ("first_course".equals(t)) return nr.contains("首次病程");
+        if ("daily_progress".equals(t)) return nr.contains("日常病程");
+        if ("senior_rounds".equals(t)) return nr.contains("查房");
+        if ("discharge_record".equals(t)) return nr.contains("出院");
         return false;
     }
 
@@ -364,20 +461,24 @@ public final class DocTabView {
         col.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(16));
         sv.addView(col);
 
-        // 1. Current Patient Switcher + Timeline Card
+        // 1. Current Patient Switcher + 20-Template Quick Strip + Confirmed Archive Menu
         col.addView(buildPatientHeaderCard());
 
-        // 2. Clinical Materials + Generation Card
+        // 2. Clinical Materials + Batch Rounds + Generation Card
         col.addView(buildMaterialsAndGenerateCard());
 
-        // 3. Yellow Pending Verification & Document Body Card (compact & auto-hidden when empty)
+        // 3. Collapsible QC Redlines & Time Rule Strip (2025 Clinical Documentation Standard)
+        qcCard = buildQcChecklistCard();
+        col.addView(qcCard);
+
+        // 4. Yellow Pending Verification & Document Body Card
         yellowReviewCard = buildYellowReviewCard();
         yellowReviewCard.setVisibility(View.GONE);
         col.addView(yellowReviewCard);
 
         outer.addView(sv);
 
-        // 4. Sticky ESP32 Send Bar
+        // 5. Sticky ESP32 Send Bar
         outer.addView(buildStickySendBar());
         return outer;
     }
@@ -393,22 +494,22 @@ public final class DocTabView {
         infoCol.setOrientation(LinearLayout.VERTICAL);
         infoCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        tvPatientTitle = theme.makeSectionTitle("患者");
+        tvPatientTitle = theme.makeSectionTitle("");
         tvPatientTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         theme.applyTabularNums(tvPatientTitle);
         infoCol.addView(tvPatientTitle);
 
-        tvPatientSub = theme.makeMutedLabel("诊断与住院号");
+        tvPatientSub = theme.makeMutedLabel("");
         tvPatientSub.setPadding(0, theme.dp(2), 0, 0);
         theme.applyTabularNums(tvPatientSub);
         infoCol.addView(tvPatientSub);
         topRow.addView(infoCol);
 
-        Button btnSwitch = theme.makeCompactButton("切换", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnSwitch = theme.makeCompactButton("切换", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
         btnSwitch.setOnClickListener(v -> showPatientSwitcherDialog());
         topRow.addView(btnSwitch);
 
-        Button btnEdit = theme.makeCompactButton("编辑", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnEdit = theme.makeCompactButton("编辑", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
         LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         eLp.leftMargin = theme.dp(6);
@@ -425,32 +526,19 @@ public final class DocTabView {
         topRow.addView(btnDischarge);
         card.addView(topRow);
 
-        // One-click course continuation chips
-        TextView lblCourse = theme.makeMutedLabel("按病程一键续写（自动带入已归档历史上下文）");
-        lblCourse.setPadding(0, theme.dp(12), 0, theme.dp(6));
-        card.addView(lblCourse);
+        // High-frequency 6 pinned clinical documents + All 20 Templates picker button
+        tvCourseHint = theme.makeMutedLabel("");
+        tvCourseHint.setPadding(0, theme.dp(12), 0, theme.dp(6));
+        card.addView(tvCourseHint);
 
         HorizontalScrollView hsv = new HorizontalScrollView(context);
         hsv.setHorizontalScrollBarEnabled(false);
         courseChipRow = new LinearLayout(context);
         courseChipRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] courseTypes = {"入院记录", "首次病程记录", "日常病程记录", "主任医师查房记录", "出院记录"};
-        String[] shortLabels = {"入院记录", "首次病程", "日常病程", "主任查房", "出院记录"};
-        for (int i = 0; i < courseTypes.length; i++) {
-            final String fullType = courseTypes[i];
-            TextView chip = theme.makeFilterPill(shortLabels[i], false);
-            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) cLp.leftMargin = theme.dp(6);
-            chip.setLayoutParams(cLp);
-            chip.setTag(fullType);
-            chip.setOnClickListener(v -> selectCourseDocType(fullType));
-            courseChipRow.addView(chip);
-        }
         hsv.addView(courseChipRow);
         card.addView(hsv);
 
-        // Secondary menu entry for confirmed & archived documents (replaces flattened timeline)
+        // Secondary menu entry for confirmed & archived documents
         LinearLayout archiveEntry = new LinearLayout(context);
         archiveEntry.setOrientation(LinearLayout.HORIZONTAL);
         archiveEntry.setGravity(Gravity.CENTER_VERTICAL);
@@ -468,7 +556,6 @@ public final class DocTabView {
         archiveEntry.addView(ivArch);
 
         tvConfirmedEntryLabel = new TextView(context);
-        tvConfirmedEntryLabel.setText("已确认病历 (0)");
         tvConfirmedEntryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tvConfirmedEntryLabel.setTypeface(Typeface.DEFAULT_BOLD);
         tvConfirmedEntryLabel.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
@@ -476,7 +563,7 @@ public final class DocTabView {
         tvConfirmedEntryLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         archiveEntry.addView(tvConfirmedEntryLabel);
 
-        tvConfirmedEntryMeta = theme.makeMutedLabel("查看 / 发送");
+        tvConfirmedEntryMeta = theme.makeMutedLabel("");
         tvConfirmedEntryMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         theme.applyTabularNums(tvConfirmedEntryMeta);
         LinearLayout.LayoutParams amLp = new LinearLayout.LayoutParams(
@@ -493,18 +580,172 @@ public final class DocTabView {
         return card;
     }
 
+    private LinearLayout buildQcChecklistCard() {
+        LinearLayout card = theme.makeCard();
+        card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView ivShield = UiIcons.makeIconView(context, UiIcons.Icon.SHIELD, 15, UiTheme.COLOR_AMBER_TEXT);
+        LinearLayout.LayoutParams isLp = new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15));
+        isLp.rightMargin = theme.dp(6);
+        ivShield.setLayoutParams(isLp);
+        header.addView(ivShield);
+
+        tvQcTitle = new TextView(context);
+        tvQcTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvQcTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvQcTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        tvQcTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(tvQcTitle);
+
+        tvQcBadge = theme.makeBadge("4", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
+        LinearLayout.LayoutParams qbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qbLp.rightMargin = theme.dp(6);
+        tvQcBadge.setLayoutParams(qbLp);
+        header.addView(tvQcBadge);
+
+        ivQcChevron = UiIcons.makeIconView(context, UiIcons.Icon.CHEVRON_RIGHT, 15, UiTheme.COLOR_TEXT_MUTED);
+        header.addView(ivQcChevron, new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15)));
+
+        header.setOnClickListener(v -> {
+            qcExpanded = !qcExpanded;
+            refreshQcChecklist();
+        });
+        card.addView(header);
+
+        tvQcSummary = theme.makeMutedLabel("");
+        tvQcSummary.setSingleLine(true);
+        tvQcSummary.setEllipsize(TextUtils.TruncateAt.END);
+        tvQcSummary.setPadding(0, theme.dp(5), 0, 0);
+        tvQcSummary.setOnClickListener(v -> {
+            qcExpanded = !qcExpanded;
+            refreshQcChecklist();
+        });
+        card.addView(tvQcSummary);
+
+        qcBodyBox = new LinearLayout(context);
+        qcBodyBox.setOrientation(LinearLayout.VERTICAL);
+        qcBodyBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bodyLp.topMargin = theme.dp(8);
+        qcBodyBox.setLayoutParams(bodyLp);
+        card.addView(qcBodyBox);
+
+        return card;
+    }
+
+    private void refreshQcChecklist() {
+        String lang = coordinator.getAppLanguage();
+        ClinicalDocumentSpec spec = ClinicalDocCatalog.resolve(activeDocType);
+        if (spec == null) {
+            qcCard.setVisibility(View.GONE);
+            return;
+        }
+        qcCard.setVisibility(View.VISIBLE);
+        List<String> redlines = UiI18n.qcRedlines(spec, lang);
+        String timeRule = UiI18n.timeRule(spec, lang);
+
+        tvQcTitle.setText(UiI18n.pick(lang, "质控防扣分核对", "QC Checklist"));
+        tvQcBadge.setText(UiI18n.pick(lang, redlines.size() + " 条红线", redlines.size() + " Redlines"));
+        tvQcSummary.setText(timeRule);
+        ivQcChevron.setImageDrawable(UiIcons.create(
+                context,
+                qcExpanded ? UiIcons.Icon.CHEVRON_DOWN : UiIcons.Icon.CHEVRON_RIGHT,
+                15,
+                UiTheme.COLOR_TEXT_MUTED));
+
+        qcBodyBox.setVisibility(qcExpanded ? View.VISIBLE : View.GONE);
+        if (!qcExpanded) return;
+
+        qcBodyBox.removeAllViews();
+        LinearLayout ruleBox = new LinearLayout(context);
+        ruleBox.setOrientation(LinearLayout.VERTICAL);
+        ruleBox.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, 8, UiTheme.COLOR_AMBER_BORDER, 1));
+        ruleBox.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+
+        TextView tvTimeLbl = new TextView(context);
+        tvTimeLbl.setText(UiI18n.pick(lang, "时限要求：", "Time Rule: ") + timeRule);
+        tvTimeLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvTimeLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTimeLbl.setTextColor(UiTheme.COLOR_AMBER_TEXT);
+        ruleBox.addView(tvTimeLbl);
+
+        for (int i = 0; i < redlines.size(); i++) {
+            TextView tvItem = new TextView(context);
+            tvItem.setText((i + 1) + ". " + redlines.get(i));
+            tvItem.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            tvItem.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+            tvItem.setLineSpacing(theme.dp(2), 1.0f);
+            tvItem.setPadding(0, theme.dp(5), 0, 0);
+            ruleBox.addView(tvItem);
+        }
+        qcBodyBox.addView(ruleBox);
+
+        btnLoadSkeleton = theme.makeCompactButton(
+                UiI18n.pick(lang, "载入本类标准文书骨架", "Load Standard Skeleton"),
+                theme.accentSoftBg(),
+                theme.accentColor());
+        LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        skLp.topMargin = theme.dp(8);
+        btnLoadSkeleton.setLayoutParams(skLp);
+        btnLoadSkeleton.setOnClickListener(v -> loadSkeletonForActiveDoc());
+        qcBodyBox.addView(btnLoadSkeleton);
+    }
+
+    private void loadSkeletonForActiveDoc() {
+        String lang = coordinator.getAppLanguage();
+        ClinicalDocumentSpec spec = ClinicalDocCatalog.resolve(activeDocType);
+        if (spec == null) return;
+        String sk = UiI18n.skeleton(spec, lang);
+        String cur = getCurrentBodyText().trim();
+        if (!cur.isEmpty()) {
+            new AlertDialog.Builder(context)
+                    .setTitle(UiI18n.pick(lang, "载入标准骨架", "Load Standard Skeleton"))
+                    .setMessage(UiI18n.pick(lang,
+                            "当前正文已有内容，请选择覆盖或追加标准骨架。",
+                            "The editor already contains text. Replace or append the standard skeleton?"))
+                    .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                    .setNeutralButton(UiI18n.pick(lang, "追加到末尾", "Append"), (d, w) -> {
+                        appendBodyText("\n" + sk);
+                        reviewMode = false;
+                        updateEditorModeUi();
+                        coordinator.toast(UiI18n.pick(lang, "已追加标准骨架", "Skeleton appended"));
+                    })
+                    .setPositiveButton(UiI18n.pick(lang, "覆盖正文", "Replace"), (d, w) -> {
+                        editingDocId = null;
+                        setBodyText(sk, true);
+                        reviewMode = false;
+                        updateEditorModeUi();
+                        coordinator.toast(UiI18n.pick(lang, "已载入标准骨架", "Standard skeleton loaded"));
+                    })
+                    .show();
+        } else {
+            editingDocId = null;
+            setBodyText(sk, true);
+            reviewMode = false;
+            updateEditorModeUi();
+            coordinator.toast(UiI18n.pick(lang, "已载入标准骨架", "Standard skeleton loaded"));
+        }
+    }
+
     private LinearLayout buildMaterialsAndGenerateCard() {
         LinearLayout card = theme.makeCard();
 
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = theme.makeSectionTitle("临床素材采集");
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(title);
+        tvMaterialsTitle = theme.makeSectionTitle("临床素材采集");
+        tvMaterialsTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvMaterialsTitle);
 
         tvActiveTemplate = theme.makeBadge("入院记录", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
-        tvActiveTemplate.setOnClickListener(v -> showTemplatePickerDialog());
+        tvActiveTemplate.setOnClickListener(v -> openAllDocTypesPicker());
         head.addView(tvActiveTemplate);
         card.addView(head);
 
@@ -519,18 +760,23 @@ public final class DocTabView {
         LinearLayout recBtn = makeMaterialActionTile(
                 UiIcons.Icon.MIC, "问诊录音", "16kHz 本机转写",
                 UiTheme.COLOR_VOICE_BG, UiTheme.COLOR_VOICE_BORDER,
-                UiTheme.COLOR_VOICE_ICON, UiTheme.COLOR_VOICE_TITLE, UiTheme.COLOR_VOICE_SUB);
+                UiTheme.COLOR_VOICE_ICON, UiTheme.COLOR_VOICE_TITLE, UiTheme.COLOR_VOICE_SUB, true);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         rLp.rightMargin = theme.dp(8);
         recBtn.setLayoutParams(rLp);
         recBtn.setOnClickListener(v -> {
+            String lang = coordinator.getAppLanguage();
             PatientStore.Patient p = coordinator.getActivePatient();
-            String label = p != null ? (p.bed + " " + p.name + " · 问诊录音") : "问诊录音";
-            coordinator.openRecorderModal(label, (segments, formattedText) -> {
+            String label = p != null
+                    ? (p.bed + " " + p.name + " · " + UiI18n.docTitleById(activeDocType, lang))
+                    : UiI18n.pick(lang, "问诊录音", "Voice Recording");
+            coordinator.openRecorderModal(label, getActiveDocTypeId(), (segments, formattedText) -> {
                 coordinator.getSession().addPendingTranscriptSegments(segments);
                 coordinator.getSession().appendTranscriptText(formattedText);
                 refreshMaterials();
-                coordinator.toast("已写入医患角色转写素材");
+                coordinator.toast(UiI18n.pick(lang,
+                        "已写入医患角色转写素材",
+                        "Diarized transcript added to materials"));
             });
         });
         actionRow.addView(recBtn);
@@ -538,11 +784,22 @@ public final class DocTabView {
         LinearLayout ocrBtn = makeMaterialActionTile(
                 UiIcons.Icon.CAMERA, "高清拍报告", "原图 EXIF OCR",
                 UiTheme.COLOR_OCR_BG, UiTheme.COLOR_OCR_BORDER,
-                UiTheme.COLOR_OCR_ICON, UiTheme.COLOR_OCR_TITLE, UiTheme.COLOR_OCR_SUB);
+                UiTheme.COLOR_OCR_ICON, UiTheme.COLOR_OCR_TITLE, UiTheme.COLOR_OCR_SUB, false);
         ocrBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ocrBtn.setOnClickListener(v -> showOcrPickerDialog());
         actionRow.addView(ocrBtn);
         card.addView(actionRow);
+
+        // Batch Ward Rounds direct entry button (daily progress multi-patient recording)
+        btnBatchRoundsEntry = theme.makeCompactButton(
+                "统一查房录音（批量病程）", theme.accentSoftBg(), theme.accentColor());
+        btnBatchRoundsEntry.setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9));
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brLp.topMargin = theme.dp(8);
+        btnBatchRoundsEntry.setLayoutParams(brLp);
+        btnBatchRoundsEntry.setOnClickListener(v -> coordinator.openBatchRoundModal());
+        card.addView(btnBatchRoundsEntry);
 
         // OCR Type chips
         ocrTypeRow = new LinearLayout(context);
@@ -574,7 +831,7 @@ public final class DocTabView {
         genModeRow.setLayoutParams(gmLp);
         card.addView(genModeRow);
 
-        etNotes = theme.makeMultilineInput("补充要点、查体所见或诊疗意见", "", 3);
+        etNotes = theme.makeMultilineInput("", "", 3);
         etNotes.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -593,7 +850,7 @@ public final class DocTabView {
         btnGenerate.setOnClickListener(v -> triggerAiGeneration());
         card.addView(btnGenerate);
 
-        TextView tvManualWrite = theme.makeMutedLabel("或点此手动书写当前病程正文");
+        tvManualWrite = theme.makeMutedLabel("");
         tvManualWrite.setGravity(Gravity.CENTER);
         tvManualWrite.setPadding(0, theme.dp(8), 0, theme.dp(2));
         tvManualWrite.setOnClickListener(v -> {
@@ -610,7 +867,7 @@ public final class DocTabView {
 
     private LinearLayout makeMaterialActionTile(
             UiIcons.Icon icon, String title, String sub,
-            int bgColor, int borderColor, int iconColor, int titleColor, int subColor) {
+            int bgColor, int borderColor, int iconColor, int titleColor, int subColor, boolean isRec) {
         LinearLayout tile = new LinearLayout(context);
         tile.setOrientation(LinearLayout.HORIZONTAL);
         tile.setGravity(Gravity.CENTER_VERTICAL);
@@ -646,25 +903,32 @@ public final class DocTabView {
         t2.setSingleLine(true);
         col.addView(t2);
         tile.addView(col);
+
+        if (isRec) {
+            tvRecTileTitle = t1;
+            tvRecTileSub = t2;
+        } else {
+            tvOcrTileTitle = t1;
+            tvOcrTileSub = t2;
+        }
         return tile;
     }
 
     private LinearLayout buildYellowReviewCard() {
         LinearLayout card = theme.makeCard();
 
-        // Top row: Title + Pending Count + Fullscreen Proofread + Confirm All button
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView title = theme.makeSectionTitle("文书校对与编辑");
+        tvReviewCardTitle = theme.makeSectionTitle("文书校对与编辑");
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tLp.rightMargin = theme.dp(6);
-        title.setLayoutParams(tLp);
-        head.addView(title);
+        tvReviewCardTitle.setLayoutParams(tLp);
+        head.addView(tvReviewCardTitle);
 
-        tvPendingCountBadge = theme.makeBadge("0 处待核", UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT);
+        tvPendingCountBadge = theme.makeBadge("0", UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT);
         head.addView(tvPendingCountBadge);
 
         View spacer = new View(context);
@@ -686,7 +950,6 @@ public final class DocTabView {
         head.addView(btnConfirmAll);
         card.addView(head);
 
-        // Mode Toggle: 校对视图 / 源码编辑
         LinearLayout seg = new LinearLayout(context);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
@@ -697,7 +960,6 @@ public final class DocTabView {
         seg.setLayoutParams(sLp);
 
         tabReviewMode = new TextView(context);
-        tabReviewMode.setText("校对视图（点黄字即确认）");
         tabReviewMode.setGravity(Gravity.CENTER);
         tabReviewMode.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tabReviewMode.setPadding(theme.dp(8), theme.dp(7), theme.dp(8), theme.dp(7));
@@ -708,7 +970,6 @@ public final class DocTabView {
         });
 
         tabSourceMode = new TextView(context);
-        tabSourceMode.setText("源码编辑");
         tabSourceMode.setGravity(Gravity.CENTER);
         tabSourceMode.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tabSourceMode.setPadding(theme.dp(8), theme.dp(7), theme.dp(8), theme.dp(7));
@@ -721,7 +982,6 @@ public final class DocTabView {
         seg.addView(tabSourceMode);
         card.addView(seg);
 
-        // Compact scrollable Review TextView (Spannable + ClickableSpan)
         reviewScrollBox = new MaxHeightScrollView(context, theme.dp(200));
         reviewScrollBox.setBackground(theme.subtleSurfaceDrawable(UiTheme.RADIUS_CONTROL));
         reviewScrollBox.setVerticalScrollBarEnabled(true);
@@ -748,8 +1008,7 @@ public final class DocTabView {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(reviewScrollBox);
 
-        // Compact scrollable Source EditText
-        etSourceBody = theme.makeMultilineInput("在此编辑病历正文，或点击上方生成文书", "", 5);
+        etSourceBody = theme.makeMultilineInput("", "", 5);
         etSourceBody.setMaxLines(9);
         etSourceBody.setVerticalScrollBarEnabled(true);
         etSourceBody.setOnTouchListener((v, event) -> {
@@ -772,33 +1031,32 @@ public final class DocTabView {
         });
         card.addView(etSourceBody);
 
-        // Quick Action Row: 常规查体 / 分段发送 / 归档 / 粘贴 / 清空
-        LinearLayout toolsRow = new LinearLayout(context);
+        toolsRow = new LinearLayout(context);
         toolsRow.setOrientation(LinearLayout.HORIZONTAL);
         toolsRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         trLp.topMargin = theme.dp(10);
         toolsRow.setLayoutParams(trLp);
+        card.addView(toolsRow);
 
-        addToolLink(toolsRow, "常规查体", UiTheme.COLOR_TEXT_SECONDARY, () -> {
-            String exam = "【体格检查】T 36.5℃，P 76次/分，R 18次/分，BP 122/76mmHg。神志清楚，双肺呼吸音清，未闻及干湿性啰音。心率76次/分，律齐，各瓣膜听诊区未闻及病理性杂音。腹软，无压痛及反跳痛，双下肢无水肿。";
-            appendBodyText(exam);
-            coordinator.toast("已插入常规查体");
-        });
-        addToolLink(toolsRow, "HIS 分段", UiTheme.COLOR_TEXT_PRIMARY, this::openHisSectionModalForCurrentDoc);
-        addToolLink(toolsRow, "归档文书", theme.accentColor(), this::archiveCurrentDocument);
-        addToolLink(toolsRow, "粘贴", UiTheme.COLOR_TEXT_SECONDARY, this::pasteFromClipboard);
-        addToolLink(toolsRow, "清空", UiTheme.COLOR_RED_TEXT, () -> {
+        return card;
+    }
+
+    private void rebuildToolLinks() {
+        String lang = coordinator.getAppLanguage();
+        toolsRow.removeAllViews();
+        addToolLink(toolsRow, UiI18n.pick(lang, "载入骨架", "Skeleton"), UiTheme.COLOR_TEXT_SECONDARY, this::loadSkeletonForActiveDoc);
+        addToolLink(toolsRow, UiI18n.pick(lang, "HIS 分段", "HIS Split"), UiTheme.COLOR_TEXT_PRIMARY, this::openHisSectionModalForCurrentDoc);
+        addToolLink(toolsRow, UiI18n.pick(lang, "归档文书", "Archive"), theme.accentColor(), this::archiveCurrentDocument);
+        addToolLink(toolsRow, UiI18n.pick(lang, "粘贴", "Paste"), UiTheme.COLOR_TEXT_SECONDARY, this::pasteFromClipboard);
+        addToolLink(toolsRow, UiI18n.pick(lang, "清空", "Clear"), UiTheme.COLOR_RED_TEXT, () -> {
             editingDocId = null;
             editorForceExpanded = false;
             setBodyText("", true);
             updateEditorCardVisibility();
             refresh();
         });
-        card.addView(toolsRow);
-
-        return card;
     }
 
     private void addToolLink(LinearLayout parent, String label, int color, Runnable action) {
@@ -829,7 +1087,6 @@ public final class DocTabView {
         metaRow.setGravity(Gravity.CENTER_VERTICAL);
 
         tvSendMeta = new TextView(context);
-        tvSendMeta.setText("GBK(HIS) · 标准 ▾");
         tvSendMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         tvSendMeta.setTypeface(Typeface.DEFAULT_BOLD);
         tvSendMeta.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
@@ -841,7 +1098,6 @@ public final class DocTabView {
         metaRow.addView(tvSendMeta);
 
         tvDelayToggle = new TextView(context);
-        tvDelayToggle.setText("3秒倒计时:开");
         tvDelayToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         tvDelayToggle.setTypeface(Typeface.DEFAULT_BOLD);
         tvDelayToggle.setSingleLine(true);
@@ -893,46 +1149,101 @@ public final class DocTabView {
         actionRow.addView(btnSendEsp32);
 
         inner.addView(actionRow);
-
         bar.addView(inner);
         return bar;
     }
 
+    private void openAllDocTypesPicker() {
+        new DocTypePickerDialog(context, coordinator, activeDocType, spec -> {
+            if (spec != null) {
+                selectCourseDocType(spec.id);
+            }
+        }).show();
+    }
+
     public void refresh() {
+        String lang = coordinator.getAppLanguage();
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
-            tvPatientTitle.setText(p.displayLabel() + (p.discharged ? " · 已出院" : ""));
-            String adm = p.admNo.isEmpty() ? "未填住院号" : ("住院号 " + p.admNo);
-            String diag = p.diag.isEmpty() ? "待诊" : p.diag;
-            tvPatientSub.setText(adm + " · " + diag);
+            tvPatientTitle.setText(p.displayLabel()
+                    + (p.discharged ? UiI18n.pick(lang, " · 已出院", " · Discharged") : ""));
+            String adm = p.admNo.isEmpty()
+                    ? UiI18n.pick(lang, "未填住院号", "No Admission ID")
+                    : (UiI18n.pick(lang, "住院号 ", "ID ") + p.admNo);
+            String diag = p.diag.isEmpty() ? UiI18n.pick(lang, "待诊", "Pending Dx") : p.diag;
+            StringBuilder sub = new StringBuilder(adm).append(" · ").append(diag);
+            String ct = PatientRecord.normalizeCaseType(p.caseType);
+            if (!ct.isEmpty()) sub.append(" · ").append(UiI18n.pick(lang, ct + "型", "Type " + ct));
+            String sev = PatientRecord.normalizeSeverityLevel(p.severityLevel);
+            if (!PatientRecord.SEVERITY_STABLE.equals(sev)) {
+                sub.append(" · ").append(UiI18n.severityLabel(sev, lang));
+            }
+            tvPatientSub.setText(sub.toString());
 
+            btnSwitch.setText(UiI18n.pick(lang, "切换", "Switch"));
+            btnEdit.setText(UiI18n.t(lang, "edit"));
             if (p.discharged) {
-                btnDischarge.setText("召回");
+                btnDischarge.setText(UiI18n.pick(lang, "召回", "Recall"));
                 btnDischarge.setBackground(theme.rounded(theme.accentSoftBg(), 8));
                 btnDischarge.setTextColor(theme.accentColor());
             } else {
-                btnDischarge.setText("出院");
+                btnDischarge.setText(UiI18n.pick(lang, "出院", "Discharge"));
                 btnDischarge.setBackground(theme.rounded(UiTheme.COLOR_RED_BG, 8));
                 btnDischarge.setTextColor(UiTheme.COLOR_RED_TEXT);
             }
         }
 
-        String activeLabel = activeDocType;
-        PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
-        if (tpl != null && docMatchesType(tpl.name, activeDocType)) {
-            activeLabel = tpl.name;
-        }
+        tvCourseHint.setText(UiI18n.pick(lang,
+                "高频置顶 6 类 + 全部 20 类标准病历文书（2025 通用临床病历规范）",
+                "6 Pinned + All 20 Standard Templates (2025 Clinical Documentation Standard)"));
+
+        tvMaterialsTitle.setText(UiI18n.pick(lang, "临床素材采集", "Clinical Inputs"));
+        tvRecTileTitle.setText(UiI18n.pick(lang, "问诊录音", "Voice Note"));
+        tvRecTileSub.setText(UiI18n.pick(lang, "16kHz 提词转写", "16kHz Prompted ASR"));
+        tvOcrTileTitle.setText(UiI18n.pick(lang, "高清拍报告", "Report OCR"));
+        tvOcrTileSub.setText(UiI18n.pick(lang, "原图 EXIF 识别", "HD Photo OCR"));
+
+        btnBatchRoundsEntry.setText(UiI18n.pick(lang,
+                "统一查房录音（批量病程）",
+                "Batch Ward Rounds (Multi-Bed Daily Notes)"));
+        btnBatchRoundsEntry.setBackground(theme.rounded(theme.accentSoftBg(), 8));
+        btnBatchRoundsEntry.setTextColor(theme.accentColor());
+
+        etNotes.setHint(UiI18n.pick(lang,
+                "补充要点、查体所见或诊疗意见",
+                "Additional notes, exam findings, or clinical plan"));
+        tvManualWrite.setText(UiI18n.pick(lang,
+                "或点此手动书写当前文书正文",
+                "Or tap here to draft manually"));
+
+        tvReviewCardTitle.setText(UiI18n.pick(lang, "文书校对与编辑", "Proofread & Edit"));
+        btnFullscreenProofread.setText(UiI18n.pick(lang, "全屏精校", "Fullscreen"));
+        btnConfirmAll.setText(UiI18n.pick(lang, "一键确认全部", "Confirm All"));
+        tabReviewMode.setText(UiI18n.pick(lang,
+                "校对视图（点黄字确认/修改）",
+                "Review (Tap Highlight to Confirm/Edit)"));
+        tabSourceMode.setText(UiI18n.pick(lang, "源码编辑", "Source Edit"));
+        etSourceBody.setHint(UiI18n.pick(lang,
+                "在此编辑病历正文，或点击上方生成文书",
+                "Edit clinical note here or generate above"));
+        btnHisSection.setText(UiI18n.pick(lang, "HIS 分段录入", "HIS Section Type"));
+
+        String activeLabel = UiI18n.docTitleById(activeDocType, lang);
         tvActiveTemplate.setText(activeLabel + " ▾");
         if (!aiBusy) {
-            btnGenerate.setText("生成《" + activeLabel + "》");
+            btnGenerate.setText(UiI18n.pick(lang,
+                    "生成《" + activeLabel + "》",
+                    "Generate: " + activeLabel));
         }
         btnGenerate.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
 
         refreshCourseChips();
+        refreshQcChecklist();
         refreshConfirmedMenuEntry();
         refreshOcrTypes();
         refreshGenModes();
         refreshMaterials();
+        rebuildToolLinks();
         renderYellowReview();
         updateEditorCardVisibility();
         updateEditorModeUi();
@@ -942,15 +1253,77 @@ public final class DocTabView {
     }
 
     private void refreshCourseChips() {
-        String normActive = PatientRecord.normalizeDocType(activeDocType);
-        for (int i = 0; i < courseChipRow.getChildCount(); i++) {
-            TextView chip = (TextView) courseChipRow.getChildAt(i);
-            String tag = PatientRecord.normalizeDocType(String.valueOf(chip.getTag()));
-            theme.styleFilterPill(chip, tag.equals(normActive));
+        String lang = coordinator.getAppLanguage();
+        String normActive = ClinicalDocCatalog.resolveDocTypeId(activeDocType);
+        courseChipRow.removeAllViews();
+
+        List<ClinicalDocumentSpec> pinned = ClinicalDocCatalog.pinned();
+        boolean activeIsPinned = false;
+        for (int i = 0; i < pinned.size(); i++) {
+            final ClinicalDocumentSpec spec = pinned.get(i);
+            boolean active = spec.id.equals(normActive);
+            if (active) activeIsPinned = true;
+            TextView chip = theme.makeFilterPill(shortPinnedLabel(spec, lang), active);
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) cLp.leftMargin = theme.dp(6);
+            chip.setLayoutParams(cLp);
+            chip.setOnClickListener(v -> selectCourseDocType(spec.id));
+            courseChipRow.addView(chip);
+        }
+
+        // If current doc is one of the other 14 non-pinned templates, show its active pill too
+        ClinicalDocumentSpec activeSpec = ClinicalDocCatalog.resolve(normActive);
+        if (activeSpec != null && !activeIsPinned) {
+            TextView curPill = theme.makeFilterPill(UiI18n.docTitle(activeSpec, lang), true);
+            LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cpLp.leftMargin = theme.dp(6);
+            curPill.setLayoutParams(cpLp);
+            curPill.setOnClickListener(v -> openAllDocTypesPicker());
+            courseChipRow.addView(curPill);
+        }
+
+        // "All 20 Templates" picker button
+        TextView allBtn = theme.makeFilterPill(
+                UiI18n.pick(lang, "全部 20 类文书 ▾", "All 20 Templates ▾"),
+                false);
+        allBtn.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_PILL, theme.accentBorderColor(), 1));
+        allBtn.setTextColor(theme.accentColor());
+        allBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aLp.leftMargin = theme.dp(6);
+        allBtn.setLayoutParams(aLp);
+        allBtn.setOnClickListener(v -> openAllDocTypesPicker());
+        courseChipRow.addView(allBtn);
+    }
+
+    private static String shortPinnedLabel(ClinicalDocumentSpec spec, String lang) {
+        if (UiI18n.isEn(lang)) {
+            switch (spec.id) {
+                case "admission_record": return "Admission";
+                case "first_course": return "Initial Note";
+                case "daily_progress": return "Daily Note";
+                case "senior_rounds": return "Senior Rounds";
+                case "operation_note": return "Operative";
+                case "discharge_record": return "Discharge";
+                default: return spec.titleEn;
+            }
+        }
+        switch (spec.id) {
+            case "admission_record": return "入院记录";
+            case "first_course": return "首次病程";
+            case "daily_progress": return "日常病程";
+            case "senior_rounds": return "上级查房";
+            case "operation_note": return "手术/介入";
+            case "discharge_record": return "出院记录";
+            default: return spec.titleZh;
         }
     }
 
     private void refreshConfirmedMenuEntry() {
+        String lang = coordinator.getAppLanguage();
         PatientStore.Patient p = coordinator.getActivePatient();
         int confirmed = 0;
         int total = 0;
@@ -963,20 +1336,25 @@ public final class DocTabView {
             }
         }
         if (tvConfirmedEntryLabel != null) {
-            tvConfirmedEntryLabel.setText("已确认病历 (" + confirmed + ")");
+            tvConfirmedEntryLabel.setText(UiI18n.pick(lang,
+                    "已确认病历 (" + confirmed + ")",
+                    "Confirmed Records (" + confirmed + ")"));
         }
         if (tvConfirmedEntryMeta != null) {
             if (total == 0) {
-                tvConfirmedEntryMeta.setText("暂无归档");
+                tvConfirmedEntryMeta.setText(UiI18n.pick(lang, "暂无归档", "No archive"));
             } else if (total > confirmed) {
-                tvConfirmedEntryMeta.setText("全部归档 " + total + " 份 · 查看/发送");
+                tvConfirmedEntryMeta.setText(UiI18n.pick(lang,
+                        "全部归档 " + total + " 份 · 查看/发送",
+                        total + " archived · View/Send"));
             } else {
-                tvConfirmedEntryMeta.setText("查看 / 载入 / 发送");
+                tvConfirmedEntryMeta.setText(UiI18n.pick(lang, "查看 / 载入 / 发送", "View / Load / Send"));
             }
         }
     }
 
     private void showArchivedDocsMenuDialog() {
+        String lang = coordinator.getAppLanguage();
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p == null) return;
         ScrollView sv = new ScrollView(context);
@@ -988,7 +1366,9 @@ public final class DocTabView {
         final AlertDialog[] menuRef = new AlertDialog[1];
 
         if (p.docs == null || p.docs.isEmpty()) {
-            TextView empty = theme.makeMutedLabel("该患者暂无已归档病历，核对并归档后将自动收纳至此。");
+            TextView empty = theme.makeMutedLabel(UiI18n.pick(lang,
+                    "该患者暂无已归档病历，核对并归档后将自动收纳至此。",
+                    "No archived records yet. Confirmed documents will appear here."));
             empty.setPadding(0, theme.dp(12), 0, theme.dp(12));
             listCol.addView(empty);
         } else {
@@ -1010,7 +1390,7 @@ public final class DocTabView {
                 top.setGravity(Gravity.CENTER_VERTICAL);
 
                 TextView t1 = new TextView(context);
-                t1.setText(doc.type + " · " + doc.date + " " + doc.time);
+                t1.setText(formatDocRecordTitle(doc.type, lang) + " · " + doc.date + " " + doc.time);
                 t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                 t1.setTypeface(Typeface.DEFAULT_BOLD);
                 t1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
@@ -1019,9 +1399,13 @@ public final class DocTabView {
                 top.addView(t1);
 
                 if (pending > 0) {
-                    top.addView(theme.makeBadge(pending + " 处待核", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT));
+                    top.addView(theme.makeBadge(
+                            UiI18n.pick(lang, pending + " 处待核", pending + " to verify"),
+                            UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT));
                 } else {
-                    top.addView(theme.makeBadge("已核对", UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT));
+                    top.addView(theme.makeBadge(
+                            UiI18n.pick(lang, "已核对", "Verified"),
+                            UiTheme.COLOR_GREEN_BG, UiTheme.COLOR_GREEN_TEXT));
                 }
                 row.addView(top);
 
@@ -1035,13 +1419,13 @@ public final class DocTabView {
                 btnRow.setOrientation(LinearLayout.HORIZONTAL);
                 btnRow.setGravity(Gravity.END);
 
-                Button btnView = theme.makeCompactButton("查看", UiTheme.COLOR_CARD, UiTheme.COLOR_TEXT_PRIMARY);
+                Button btnView = theme.makeCompactButton(UiI18n.pick(lang, "查看", "View"), UiTheme.COLOR_CARD, UiTheme.COLOR_TEXT_PRIMARY);
                 btnView.setOnClickListener(v -> {
                     if (menuRef[0] != null) menuRef[0].dismiss();
                     showDocDetailDialog(doc);
                 });
 
-                Button btnLoad = theme.makeCompactButton("载入编辑", UiTheme.COLOR_CARD, theme.accentColor());
+                Button btnLoad = theme.makeCompactButton(UiI18n.pick(lang, "载入", "Load"), UiTheme.COLOR_CARD, theme.accentColor());
                 LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lLp.leftMargin = theme.dp(6);
@@ -1049,10 +1433,11 @@ public final class DocTabView {
                 btnLoad.setOnClickListener(v -> {
                     if (menuRef[0] != null) menuRef[0].dismiss();
                     loadArchivedDoc(doc);
-                    coordinator.toast("已载入《" + doc.type + "》");
+                    coordinator.toast(UiI18n.pick(lang, "已载入《", "Loaded: ")
+                            + formatDocRecordTitle(doc.type, lang) + UiI18n.pick(lang, "》", ""));
                 });
 
-                Button btnHis = theme.makeCompactButton("HIS 分段", theme.accentSoftBg(), theme.accentColor());
+                Button btnHis = theme.makeCompactButton(UiI18n.pick(lang, "HIS分段", "HIS"), theme.accentSoftBg(), theme.accentColor());
                 LinearLayout.LayoutParams hisLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 hisLp.leftMargin = theme.dp(6);
@@ -1062,7 +1447,7 @@ public final class DocTabView {
                     openHisSectionModalForArchivedDoc(doc);
                 });
 
-                Button btnType = theme.makeCompactButton("发送打字", theme.accentColor(), Color.WHITE);
+                Button btnType = theme.makeCompactButton(UiI18n.pick(lang, "发送打字", "Type"), theme.accentColor(), Color.WHITE);
                 LinearLayout.LayoutParams tyLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 tyLp.leftMargin = theme.dp(6);
@@ -1087,9 +1472,10 @@ public final class DocTabView {
         }
 
         menuRef[0] = new AlertDialog.Builder(context)
-                .setTitle("已确认病历与归档文书（" + p.bed + " " + p.name + "）")
+                .setTitle(UiI18n.pick(lang, "已确认病历与归档文书（", "Archived Records (")
+                        + p.bed + " " + p.name + UiI18n.pick(lang, "）", ")"))
                 .setView(sv)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(UiI18n.t(lang, "close"), null)
                 .show();
     }
 
@@ -1105,13 +1491,12 @@ public final class DocTabView {
     }
 
     private void showDocDetailDialog(PatientStore.DocRecord doc) {
+        String lang = coordinator.getAppLanguage();
         LinearLayout box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
 
         ScrollView sv = new ScrollView(context);
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        sv.setLayoutParams(svLp);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         TextView tv = new TextView(context);
         tv.setText(doc.text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -1123,16 +1508,16 @@ public final class DocTabView {
 
         LinearLayout hisWrap = new LinearLayout(context);
         hisWrap.setPadding(theme.dp(18), theme.dp(8), theme.dp(18), theme.dp(4));
-        Button btnDetailHis = theme.makePrimaryButton("HIS 分段录入");
+        Button btnDetailHis = theme.makePrimaryButton(UiI18n.pick(lang, "HIS 分段录入", "HIS Section Typing"));
         btnDetailHis.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         hisWrap.addView(btnDetailHis);
         box.addView(hisWrap);
 
         AlertDialog detailDlg = new AlertDialog.Builder(context)
-                .setTitle(doc.type + " · " + doc.date + " " + doc.time)
+                .setTitle(formatDocRecordTitle(doc.type, lang) + " · " + doc.date + " " + doc.time)
                 .setView(box)
-                .setNeutralButton("删除", (d, w) -> {
+                .setNeutralButton(UiI18n.t(lang, "delete"), (d, w) -> {
                     PatientStore.Patient p = coordinator.getActivePatient();
                     if (p != null) {
                         p.docs.remove(doc);
@@ -1143,14 +1528,14 @@ public final class DocTabView {
                         }
                         coordinator.getStore().save();
                         coordinator.refreshAllTabs();
-                        coordinator.toast("已删除文书");
+                        coordinator.toast(UiI18n.pick(lang, "已删除文书", "Document deleted"));
                     }
                 })
-                .setNegativeButton("重新载入编辑", (d, w) -> {
+                .setNegativeButton(UiI18n.pick(lang, "重新载入编辑", "Load & Edit"), (d, w) -> {
                     loadArchivedDoc(doc);
-                    coordinator.toast("已载入原记录，修改后归档可覆盖或另存");
+                    coordinator.toast(UiI18n.pick(lang, "已载入原记录", "Loaded archived document"));
                 })
-                .setPositiveButton("整篇发送打字", (d, w) -> sendArchivedDocDirectly(doc))
+                .setPositiveButton(UiI18n.pick(lang, "整篇发送打字", "Type Full Note"), (d, w) -> sendArchivedDocDirectly(doc))
                 .show();
 
         btnDetailHis.setOnClickListener(v -> {
@@ -1160,13 +1545,18 @@ public final class DocTabView {
     }
 
     private void refreshOcrTypes() {
+        String lang = coordinator.getAppLanguage();
         ocrTypeRow.removeAllViews();
-        String[] types = {"数值检验单", "图文检查报告", "外院病历/带药"};
+        String[][] types = {
+                {"数值检验单", UiI18n.pick(lang, "数值检验单", "Lab Panel")},
+                {"图文检查报告", UiI18n.pick(lang, "图文检查报告", "Imaging/ECG")},
+                {"外院病历/带药", UiI18n.pick(lang, "外院病历/带药", "External/Meds")}
+        };
         for (int i = 0; i < types.length; i++) {
-            final String type = types[i];
-            boolean active = type.equals(activeOcrType);
+            final String typeKey = types[i][0];
+            boolean active = typeKey.equals(activeOcrType);
             TextView tv = new TextView(context);
-            tv.setText(type);
+            tv.setText(types[i][1]);
             tv.setGravity(Gravity.CENTER);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -1177,7 +1567,7 @@ public final class DocTabView {
             if (i > 0) lp.leftMargin = theme.dp(6);
             tv.setLayoutParams(lp);
             tv.setOnClickListener(v -> {
-                activeOcrType = type;
+                activeOcrType = typeKey;
                 refreshOcrTypes();
             });
             ocrTypeRow.addView(tv);
@@ -1185,12 +1575,18 @@ public final class DocTabView {
     }
 
     private void refreshGenModes() {
+        String lang = coordinator.getAppLanguage();
         genModeRow.removeAllViews();
-        String[] modes = {"要点成文", "润色纠错", "模板填空"};
-        for (String mode : modes) {
-            boolean active = mode.equals(activeGenMode);
+        String[][] modes = {
+                {"要点成文", UiI18n.pick(lang, "要点成文", "Draft Note")},
+                {"润色纠错", UiI18n.pick(lang, "润色纠错", "Polish & Fix")},
+                {"模板填空", UiI18n.pick(lang, "模板填空", "Template Fill")}
+        };
+        for (String[] m : modes) {
+            final String modeKey = m[0];
+            boolean active = modeKey.equals(activeGenMode);
             TextView tv = new TextView(context);
-            tv.setText(mode);
+            tv.setText(m[1]);
             tv.setGravity(Gravity.CENTER);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -1199,7 +1595,7 @@ public final class DocTabView {
             tv.setPadding(theme.dp(6), theme.dp(7), theme.dp(6), theme.dp(7));
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             tv.setOnClickListener(v -> {
-                activeGenMode = mode;
+                activeGenMode = modeKey;
                 refreshGenModes();
             });
             genModeRow.addView(tv);
@@ -1207,9 +1603,9 @@ public final class DocTabView {
     }
 
     public void refreshMaterials() {
+        String lang = coordinator.getAppLanguage();
         WorkSessionState session = coordinator.getSession();
 
-        // 1. Diarized segments with clickable role labels
         diarizedListBox.removeAllViews();
         List<DiarizedSegment> segments = session.getPendingTranscriptSegments();
         if (!segments.isEmpty()) {
@@ -1221,13 +1617,15 @@ public final class DocTabView {
             hLp.topMargin = theme.dp(10);
             head.setLayoutParams(hLp);
 
-            TextView lbl = theme.makeMutedLabel("录音转写（" + segments.size() + " 段，点角色标签可修正）");
+            TextView lbl = theme.makeMutedLabel(UiI18n.pick(lang,
+                    "录音转写（" + segments.size() + " 段，点角色标签可修正）",
+                    "Transcript (" + segments.size() + " segs · tap role to edit)"));
             theme.applyTabularNums(lbl);
             lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             head.addView(lbl);
 
             TextView clr = new TextView(context);
-            clr.setText("清空");
+            clr.setText(UiI18n.pick(lang, "清空", "Clear"));
             clr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             clr.setTextColor(UiTheme.COLOR_RED_TEXT);
             clr.setOnClickListener(v -> {
@@ -1257,15 +1655,15 @@ public final class DocTabView {
                 if (seg.role == DiarizedSegment.Role.DOCTOR) {
                     badgeBg = theme.accentSoftBg();
                     badgeFg = theme.accentColor();
-                    roleText = "医生";
+                    roleText = UiI18n.pick(lang, "医生", "Clinician");
                 } else if (seg.role == DiarizedSegment.Role.PATIENT_OR_OTHER) {
                     badgeBg = UiTheme.COLOR_GREEN_BG;
                     badgeFg = UiTheme.COLOR_GREEN_TEXT;
-                    roleText = "患者或其他人";
+                    roleText = UiI18n.pick(lang, "患者或其他人", "Patient/Other");
                 } else {
                     badgeBg = UiTheme.COLOR_AMBER_BG;
                     badgeFg = UiTheme.COLOR_AMBER_TEXT;
-                    roleText = "不确定";
+                    roleText = UiI18n.pick(lang, "不确定", "Uncertain");
                 }
 
                 TextView roleTag = theme.makeBadge(roleText, badgeBg, badgeFg);
@@ -1287,7 +1685,6 @@ public final class DocTabView {
             }
         }
 
-        // 2. OCR snippets
         ocrListBox.removeAllViews();
         List<String> ocrs = session.getPendingOcrTexts();
         if (!ocrs.isEmpty()) {
@@ -1299,13 +1696,15 @@ public final class DocTabView {
             hLp.topMargin = theme.dp(10);
             head.setLayoutParams(hLp);
 
-            TextView lbl = theme.makeMutedLabel("报告 OCR 素材（" + ocrs.size() + " 条）");
+            TextView lbl = theme.makeMutedLabel(UiI18n.pick(lang,
+                    "报告 OCR 素材（" + ocrs.size() + " 条）",
+                    "OCR Extracts (" + ocrs.size() + ")"));
             theme.applyTabularNums(lbl);
             lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             head.addView(lbl);
 
             TextView clr = new TextView(context);
-            clr.setText("清空");
+            clr.setText(UiI18n.pick(lang, "清空", "Clear"));
             clr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             clr.setTextColor(UiTheme.COLOR_RED_TEXT);
             clr.setOnClickListener(v -> {
@@ -1336,7 +1735,7 @@ public final class DocTabView {
                 row.addView(tv);
 
                 TextView del = new TextView(context);
-                del.setText("移除");
+                del.setText(UiI18n.pick(lang, "移除", "Remove"));
                 del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
                 del.setTextColor(UiTheme.COLOR_RED_TEXT);
                 del.setPadding(theme.dp(8), theme.dp(4), 0, theme.dp(4));
@@ -1351,14 +1750,19 @@ public final class DocTabView {
     }
 
     private void showRoleReassignDialog(int index, DiarizedSegment seg) {
-        String[] roleLabels = {"医生", "患者或其他人", "不确定"};
+        String lang = coordinator.getAppLanguage();
+        String[] roleLabels = {
+                UiI18n.pick(lang, "医生", "Clinician"),
+                UiI18n.pick(lang, "患者或其他人", "Patient / Other"),
+                UiI18n.pick(lang, "不确定", "Uncertain")
+        };
         DiarizedSegment.Role[] roles = {
                 DiarizedSegment.Role.DOCTOR,
                 DiarizedSegment.Role.PATIENT_OR_OTHER,
                 DiarizedSegment.Role.UNCERTAIN
         };
         new AlertDialog.Builder(context)
-                .setTitle("调整说话人角色")
+                .setTitle(UiI18n.pick(lang, "调整说话人角色", "Assign Speaker Role"))
                 .setItems(roleLabels, (d, which) -> {
                     List<DiarizedSegment> updated = new ArrayList<>(coordinator.getSession().getPendingTranscriptSegments());
                     if (index >= 0 && index < updated.size()) {
@@ -1368,29 +1772,77 @@ public final class DocTabView {
                         refreshMaterials();
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                .show();
+    }
+
+    /** Replaces only the target 0-based pending marker with verified plain text. */
+    private static String replacePendingMarkWithPlain(String text, int targetPendingIdx, String newPlainText) {
+        List<YellowMarkEngine.Segment> segs = YellowMarkEngine.parseSegments(text);
+        StringBuilder out = new StringBuilder(text != null ? text.length() : 0);
+        for (YellowMarkEngine.Segment seg : segs) {
+            if (!seg.isPending()) {
+                out.append(seg.getText());
+            } else if (seg.getPendingIndex() == targetPendingIdx) {
+                out.append(newPlainText != null ? newPlainText : "");
+            } else {
+                out.append(seg.getMarkerPrefix()).append(seg.getText()).append(YellowMarkEngine.MARKER_SUFFIX);
+            }
+        }
+        return out.toString();
+    }
+
+    private void showYellowMarkConfirmEditDialog(int pendingIdx, String currentInnerText, Runnable onUpdated) {
+        String lang = coordinator.getAppLanguage();
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(theme.dp(18), theme.dp(10), theme.dp(18), theme.dp(6));
+
+        TextView hint = theme.makeMutedLabel(UiI18n.pick(lang,
+                "可直接点击「确认转黑字」，或原地修改内容后确认。",
+                "Tap Confirm to accept as verified text, or edit the text below first."));
+        box.addView(hint);
+
+        EditText et = theme.makeMultilineInput("", currentInnerText, 2);
+        et.setSelection(et.getText().length());
+        box.addView(et);
+
+        new AlertDialog.Builder(context)
+                .setTitle(UiI18n.pick(lang, "核对标黄待核项", "Verify Highlighted Item"))
+                .setView(box)
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                .setPositiveButton(UiI18n.pick(lang, "确认转黑字", "Confirm"), (d, w) -> {
+                    String edited = et.getText().toString();
+                    String next = replacePendingMarkWithPlain(getCurrentBodyText(), pendingIdx, edited);
+                    setBodyText(next, true);
+                    if (onUpdated != null) onUpdated.run();
+                    coordinator.refreshAllTabs();
+                })
                 .show();
     }
 
     private void renderYellowReview() {
+        String lang = coordinator.getAppLanguage();
         String text = getCurrentBodyText();
         List<YellowMarkEngine.Segment> segments = YellowMarkEngine.parseSegments(text);
         int pendingCount = YellowMarkEngine.countPending(text);
 
         if (pendingCount > 0) {
-            tvPendingCountBadge.setText(pendingCount + " 处待核");
+            tvPendingCountBadge.setText(UiI18n.pick(lang, pendingCount + " 处待核", pendingCount + " to verify"));
             tvPendingCountBadge.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, UiTheme.RADIUS_BADGE));
             tvPendingCountBadge.setTextColor(UiTheme.COLOR_AMBER_TEXT);
             btnConfirmAll.setVisibility(View.VISIBLE);
         } else {
-            tvPendingCountBadge.setText("已核对完成");
+            tvPendingCountBadge.setText(UiI18n.pick(lang, "已核对完成", "Verified"));
             tvPendingCountBadge.setBackground(theme.rounded(UiTheme.COLOR_GREEN_BG, UiTheme.RADIUS_BADGE));
             tvPendingCountBadge.setTextColor(UiTheme.COLOR_GREEN_TEXT);
             btnConfirmAll.setVisibility(View.GONE);
         }
 
         if (text.isEmpty()) {
-            tvReviewBody.setText("暂无文书正文。完成语音或报告采集后点击「生成文书」，或切换至「源码编辑」直接书写。");
+            tvReviewBody.setText(UiI18n.pick(lang,
+                    "暂无文书正文。完成语音或报告采集后点击「生成文书」，或切换至「源码编辑」直接书写。",
+                    "No draft content yet. Record voice or OCR a report and tap Generate, or switch to Source Edit."));
             tvReviewBody.setTextColor(UiTheme.COLOR_TEXT_MUTED);
             return;
         }
@@ -1402,14 +1854,13 @@ public final class DocTabView {
             int end = ssb.length();
             if (seg.isPending()) {
                 final int pendingIdx = seg.getPendingIndex();
+                final String innerText = seg.getText();
                 ssb.setSpan(new BackgroundColorSpan(UiTheme.COLOR_AMBER_BG), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 ssb.setSpan(new ForegroundColorSpan(UiTheme.COLOR_AMBER_TEXT), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 ssb.setSpan(new ClickableSpan() {
                     @Override
                     public void onClick(View widget) {
-                        String next = YellowMarkEngine.confirmOne(getCurrentBodyText(), pendingIdx);
-                        setBodyText(next, true);
-                        coordinator.refreshAllTabs();
+                        showYellowMarkConfirmEditDialog(pendingIdx, innerText, null);
                     }
 
                     @Override
@@ -1431,9 +1882,10 @@ public final class DocTabView {
     }
 
     private void confirmAllAndArchive() {
+        String lang = coordinator.getAppLanguage();
         String cur = getCurrentBodyText().trim();
         if (cur.isEmpty()) {
-            coordinator.toast("当前没有可确认的文书内容");
+            coordinator.toast(UiI18n.pick(lang, "当前没有可确认的文书内容", "No document content to confirm"));
             return;
         }
         String clean = YellowMarkEngine.confirmAll(cur).trim();
@@ -1448,6 +1900,7 @@ public final class DocTabView {
                         d.updatedAtMs = now;
                         d.pendingYellowCount = 0;
                         d.time = PatientStore.nowTimeLabel();
+                        clearDraftKeysForRecordType(p, d.type, activeDocType);
                         updatedExisting = true;
                         break;
                     }
@@ -1456,13 +1909,10 @@ public final class DocTabView {
             if (!updatedExisting) {
                 PatientStore.DocRecord rec = new PatientStore.DocRecord(
                         null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(),
-                        activeDocType, clean, now, now);
+                        getActiveDocTypeId(), clean, now, now);
                 p.docs.add(0, rec);
             }
-            p.clearDraftForDocType(activeDocType);
-            if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
-                p.draftText = "";
-            }
+            clearDraftKeysForDocType(p, activeDocType);
             coordinator.getStore().save();
         }
         editingDocId = null;
@@ -1475,10 +1925,13 @@ public final class DocTabView {
         updateEditorCardVisibility();
         updateByteCounter();
         coordinator.refreshAllTabs();
-        coordinator.toast("已核对完成并收纳入「已确认病历」");
+        coordinator.toast(UiI18n.pick(lang,
+                "已核对完成并收纳入「已确认病历」",
+                "Verified and archived to Confirmed Records"));
     }
 
     private void showFullscreenProofreadDialog() {
+        String lang = coordinator.getAppLanguage();
         final Dialog dlg = new Dialog(context, android.R.style.Theme_Material_Light_NoActionBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -1492,12 +1945,13 @@ public final class DocTabView {
         top.setBackgroundColor(UiTheme.COLOR_CARD);
         top.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(14));
 
-        TextView tvTitle = theme.makeSectionTitle("全屏精校 · " + activeDocType);
+        TextView tvTitle = theme.makeSectionTitle(UiI18n.pick(lang, "全屏精校 · ", "Fullscreen · ")
+                + UiI18n.docTitleById(activeDocType, lang));
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(tvTitle);
 
         TextView btnDone = new TextView(context);
-        btnDone.setText("完成返回");
+        btnDone.setText(UiI18n.pick(lang, "完成返回", "Done"));
         btnDone.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         btnDone.setTypeface(Typeface.DEFAULT_BOLD);
         btnDone.setTextColor(theme.accentColor());
@@ -1506,7 +1960,6 @@ public final class DocTabView {
         root.addView(top);
         root.addView(theme.makeDivider());
 
-        // Mode switcher
         LinearLayout segWrap = new LinearLayout(context);
         segWrap.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(6));
         LinearLayout seg = new LinearLayout(context);
@@ -1518,14 +1971,14 @@ public final class DocTabView {
 
         final boolean[] fsReview = {reviewMode};
         TextView fsTabReview = new TextView(context);
-        fsTabReview.setText("校对视图（点黄字即确认）");
+        fsTabReview.setText(UiI18n.pick(lang, "校对视图（点黄字确认/修改）", "Review (Tap Highlight)"));
         fsTabReview.setGravity(Gravity.CENTER);
         fsTabReview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         fsTabReview.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
         fsTabReview.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView fsTabSource = new TextView(context);
-        fsTabSource.setText("源码编辑");
+        fsTabSource.setText(UiI18n.pick(lang, "源码编辑", "Source Edit"));
         fsTabSource.setGravity(Gravity.CENTER);
         fsTabSource.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         fsTabSource.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
@@ -1551,7 +2004,9 @@ public final class DocTabView {
         fsReviewTv.setHighlightColor(Color.TRANSPARENT);
         bodyWrap.addView(fsReviewTv);
 
-        EditText fsEdit = theme.makeMultilineInput("在此编辑病历正文", getCurrentBodyText(), 14);
+        EditText fsEdit = theme.makeMultilineInput(
+                UiI18n.pick(lang, "在此编辑病历正文", "Edit note body"),
+                getCurrentBodyText(), 14);
         fsEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         bodyWrap.addView(fsEdit);
         root.addView(fsScroll);
@@ -1568,16 +2023,16 @@ public final class DocTabView {
                     int en = ssb.length();
                     if (s.isPending()) {
                         final int pIdx = s.getPendingIndex();
+                        final String inner = s.getText();
                         ssb.setSpan(new BackgroundColorSpan(UiTheme.COLOR_AMBER_BG), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         ssb.setSpan(new ForegroundColorSpan(UiTheme.COLOR_AMBER_TEXT), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         ssb.setSpan(new ClickableSpan() {
                             @Override
                             public void onClick(View widget) {
-                                String next = YellowMarkEngine.confirmOne(getCurrentBodyText(), pIdx);
-                                setBodyText(next, true);
-                                fsEdit.setText(next);
-                                run();
-                                coordinator.refreshAllTabs();
+                                showYellowMarkConfirmEditDialog(pIdx, inner, () -> {
+                                    fsEdit.setText(getCurrentBodyText());
+                                    run();
+                                });
                             }
 
                             @Override
@@ -1627,7 +2082,7 @@ public final class DocTabView {
         foot.setOrientation(LinearLayout.HORIZONTAL);
         foot.setBackgroundColor(UiTheme.COLOR_CARD);
         foot.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
-        Button fsConfirm = theme.makePrimaryButton("一键确认全部并收纳");
+        Button fsConfirm = theme.makePrimaryButton(UiI18n.pick(lang, "一键确认全部并收纳", "Confirm All & Archive"));
         fsConfirm.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         fsConfirm.setOnClickListener(v -> {
@@ -1657,11 +2112,15 @@ public final class DocTabView {
     }
 
     private void updateDelayToggleStyle() {
-        tvDelayToggle.setText(delay3sEnabled ? "3秒倒计时:开" : "3秒倒计时:关");
+        String lang = coordinator.getAppLanguage();
+        tvDelayToggle.setText(delay3sEnabled
+                ? UiI18n.pick(lang, "3秒倒计时:开", "3s Delay: ON")
+                : UiI18n.pick(lang, "3秒倒计时:关", "3s Delay: OFF"));
         tvDelayToggle.setTextColor(delay3sEnabled ? theme.accentColor() : UiTheme.COLOR_TEXT_MUTED);
     }
 
     private void toggleTypingModeQuick() {
+        String lang = coordinator.getAppLanguage();
         int cur = coordinator.getBle().getTypingMode();
         int next = (cur == BleSessionManager.TYPING_MODE_UNICODE)
                 ? BleSessionManager.TYPING_MODE_GBK
@@ -1669,8 +2128,10 @@ public final class DocTabView {
         coordinator.getBle().setTypingMode(next);
         updateByteCounter();
         coordinator.refreshAllTabs();
-        coordinator.toast("已切换输入编码：" + (next == BleSessionManager.TYPING_MODE_UNICODE
-                ? "Unicode（Word / Win11）" : "GBK（医院 HIS / Win10）"));
+        coordinator.toast(UiI18n.pick(lang, "已切换输入编码：", "Input encoding: ")
+                + (next == BleSessionManager.TYPING_MODE_UNICODE
+                ? UiI18n.pick(lang, "Unicode（Word / Win11）", "Unicode (Word / Win11)")
+                : UiI18n.pick(lang, "GBK（医院 HIS / Win10）", "GBK (HIS / Win10)")));
     }
 
     private void updateByteCounter() {
@@ -1678,11 +2139,16 @@ public final class DocTabView {
         tvByteCounter.setText(bytes + " / 32768 B");
         int mode = coordinator.getBle().getTypingMode();
         String modeShort = (mode == BleSessionManager.TYPING_MODE_UNICODE) ? "Unicode(Word)" : "GBK(HIS)";
-        tvSendMeta.setText(modeShort + " · " + coordinator.getBle().getSpeedLabel() + " ▾");
+        String lang = coordinator.getAppLanguage();
+        int spd = coordinator.getBle().getSpeedLevel();
+        String spdLbl = spd == 1 ? UiI18n.pick(lang, "极速", "Fast")
+                : (spd == 3 ? UiI18n.pick(lang, "稳妥", "Safe") : UiI18n.pick(lang, "标准", "Normal"));
+        tvSendMeta.setText(modeShort + " · " + spdLbl + " ▾");
     }
 
     public void refreshBleSnapshot(BleSessionManager.SessionSnapshot snapshot) {
         if (btnSendEsp32 == null) return;
+        String lang = coordinator.getAppLanguage();
         updateByteCounter();
         boolean busyOrCountdown = (countdownLabel != null)
                 || snapshot.isTyping()
@@ -1700,32 +2166,38 @@ public final class DocTabView {
             return;
         }
         if (snapshot.isTyping() || coordinator.getBle().isBusyTyping()) {
-            btnSendEsp32.setText("打字中 " + snapshot.getTypingProgressPercent() + "% · 点击紧急停止");
+            btnSendEsp32.setText(UiI18n.pick(lang,
+                    "打字中 " + snapshot.getTypingProgressPercent() + "% · 点击紧急停止",
+                    "Typing " + snapshot.getTypingProgressPercent() + "% · Tap to Stop"));
             btnSendEsp32.setBackground(theme.rounded(UiTheme.COLOR_RED_SOLID, UiTheme.RADIUS_BUTTON));
             progressBar.setVisibility(View.VISIBLE);
             progressBar.setProgress(snapshot.getTypingProgressPercent());
         } else if (!snapshot.isConnected()) {
-            btnSendEsp32.setText("打字机未连接 · 前往绑定");
+            btnSendEsp32.setText(UiI18n.pick(lang, "打字机未连接 · 前往绑定", "Typer Offline · Connect"));
             btnSendEsp32.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
             progressBar.setVisibility(View.GONE);
         } else {
-            btnSendEsp32.setText("发送到电脑打字");
+            btnSendEsp32.setText(UiI18n.pick(lang, "发送到电脑打字", "Send to PC Typer"));
             btnSendEsp32.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
             progressBar.setVisibility(View.GONE);
         }
     }
 
     private void showOcrPickerDialog() {
-        String[] opts = {"高清拍照识别（" + activeOcrType + "）", "从相册选择图片识别"};
+        String lang = coordinator.getAppLanguage();
+        String[] opts = {
+                UiI18n.pick(lang, "高清拍照识别（" + activeOcrType + "）", "Take HD Photo (" + activeOcrType + ")"),
+                UiI18n.pick(lang, "从相册选择图片识别", "Pick Image from Gallery")
+        };
         new AlertDialog.Builder(context)
-                .setTitle("选择报告图片来源")
+                .setTitle(UiI18n.pick(lang, "选择报告图片来源", "Select Report Image Source"))
                 .setItems(opts, (d, which) -> {
                     AppCoordinator.PhotoOcrCallback cb = new AppCoordinator.PhotoOcrCallback() {
                         @Override
                         public void onOcrSuccess(String extractedText) {
                             coordinator.getSession().addPendingOcrText(extractedText);
                             refreshMaterials();
-                            coordinator.toast("报告识别完成，已加入素材");
+                            coordinator.toast(UiI18n.pick(lang, "报告识别完成，已加入素材", "Report OCR added to materials"));
                         }
 
                         @Override
@@ -1739,175 +2211,201 @@ public final class DocTabView {
                         coordinator.launchGalleryOcr(activeOcrType, cb);
                     }
                 })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void showTemplatePickerDialog() {
-        if (aiBusy) {
-            coordinator.toast("文书正在流式生成，请等待完成后再切换模板");
-            return;
-        }
-        List<PatientStore.CustomTemplate> list = coordinator.getStore().templates;
-        if (list.isEmpty()) return;
-        String[] names = new String[list.size()];
-        PatientStore.CustomTemplate active = coordinator.getActiveTemplate();
-        int checked = 0;
-        for (int i = 0; i < list.size(); i++) {
-            names[i] = list.get(i).name + " · " + list.get(i).department;
-            if (active != null && list.get(i).id.equals(active.id)) checked = i;
-        }
-        new AlertDialog.Builder(context)
-                .setTitle("选择文书模板")
-                .setSingleChoiceItems(names, checked, (d, which) -> {
-                    PatientStore.CustomTemplate picked = list.get(which);
-                    coordinator.setActiveTemplateById(picked.id);
-                    selectCourseDocType(picked.name);
-                    d.dismiss();
-                })
-                .setNeutralButton("管理自定义模板", (d, w) -> {
-                    coordinator.switchTab(AppCoordinator.TAB_LIBRARY);
-                    coordinator.switchLibrarySection(3);
-                })
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
                 .show();
     }
 
     private void triggerAiGeneration() {
         if (aiBusy) return;
+        String lang = coordinator.getAppLanguage();
         PatientStore.Patient p = coordinator.getActivePatient();
-        PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
         if (p == null) return;
-        String targetName = (tpl != null && docMatchesType(tpl.name, activeDocType)) ? tpl.name : activeDocType;
-        String targetFormat = (tpl != null && docMatchesType(tpl.name, activeDocType))
-                ? tpl.content
-                : ("主任医师查房记录".equals(activeDocType)
-                        ? "【查房医师与时间】\n【病情汇报】\n【查房查体与分析】\n【诊疗调整意见】"
-                        : "【主诉】\n【现病史】\n【体格检查】\n【辅助检查】\n【诊疗计划】");
+
+        ClinicalDocumentSpec catalogSpec = ClinicalDocCatalog.resolve(activeDocType);
+        String targetLabel = UiI18n.docTitleById(activeDocType, lang);
+        boolean polishMode = "润色纠错".equals(activeGenMode);
+        boolean englishMode = UiI18n.isEn(lang);
+        boolean englishPolish = polishMode && englishMode;
+        String effectiveCatalogId = catalogSpec != null ? catalogSpec.id : "admission_record";
 
         WorkSessionState session = coordinator.getSession();
         StringBuilder combined = new StringBuilder();
-        combined.append("患者信息：").append(p.displayLabel());
-        if (!p.admNo.isEmpty()) combined.append("，住院号：").append(p.admNo);
-        if (!p.diag.isEmpty()) combined.append("，诊断：").append(p.diag);
+        if (englishPolish) {
+            combined.append("TASK: Polish and error-correct the existing drafted clinical document. ")
+                    .append("Preserve its clinical meaning and every existing fact; do not invent, guess, or add any patient fact, time, result, medication, diagnosis, or finding. ")
+                    .append("Return only the polished English clinical document in plain text, following the English template structure. ")
+                    .append("Use no Markdown decoration such as headings, emphasis, backticks, tables, code fences, horizontal rules, or bullet symbols. ")
+                    .append("Write any uncertain or unconfirmed wording as {{VERIFY:...}} and never emit any Chinese verification marker.\n\n");
+        }
+        combined.append(UiI18n.pick(lang, "患者信息：", "Patient: ")).append(p.displayLabel());
+        if (!p.admNo.isEmpty()) combined.append(UiI18n.pick(lang, "，住院号：", ", ID: ")).append(p.admNo);
+        if (!p.diag.isEmpty()) combined.append(UiI18n.pick(lang, "，诊断：", ", Diagnosis: ")).append(p.diag);
+        if (!PatientRecord.normalizeCaseType(p.caseType).isEmpty()) {
+            combined.append(UiI18n.pick(lang, "，病例分型：", ", Case Type: ")).append(p.caseType);
+        }
         combined.append("\n");
 
         List<DiarizedSegment> segs = session.getPendingTranscriptSegments();
         if (!segs.isEmpty()) {
-            combined.append("\n【医患录音转写】\n").append(DiarizedSegment.formatTranscript(segs)).append("\n");
+            combined.append(UiI18n.pick(lang, "\n【医患录音转写】\n", "\n[Voice Transcript]\n"))
+                    .append(DiarizedSegment.formatTranscript(segs)).append("\n");
         } else if (!session.getActiveTranscriptText().isEmpty()) {
-            combined.append("\n【医生口述转写】\n").append(session.getActiveTranscriptText()).append("\n");
+            combined.append(UiI18n.pick(lang, "\n【医生口述转写】\n", "\n[Clinician Dictation]\n"))
+                    .append(session.getActiveTranscriptText()).append("\n");
         }
 
         List<String> ocrs = session.getPendingOcrTexts();
         if (!ocrs.isEmpty()) {
-            combined.append("\n【检验检查 OCR】\n");
+            combined.append(UiI18n.pick(lang, "\n【检验检查 OCR】\n", "\n[Report OCR]\n"));
             for (String s : ocrs) combined.append("- ").append(s).append("\n");
         }
 
         String notes = etNotes.getText().toString().trim();
         if (!notes.isEmpty()) {
-            combined.append("\n【补充要点】\n").append(notes).append("\n");
+            combined.append(UiI18n.pick(lang, "\n【补充要点】\n", "\n[Additional Notes]\n")).append(notes).append("\n");
         }
         String existingBody = getCurrentBodyText().trim();
-        if ("润色纠错".equals(activeGenMode) && !existingBody.isEmpty()) {
-            combined.append("\n【待润色正文】\n").append(existingBody).append("\n");
+        if (polishMode && !existingBody.isEmpty()) {
+            combined.append(UiI18n.pick(lang, "\n【待润色正文】\n", "\n[Draft to Polish]\n")).append(existingBody).append("\n");
         }
 
         if (segs.isEmpty() && session.getActiveTranscriptText().isEmpty()
                 && ocrs.isEmpty() && notes.isEmpty() && existingBody.isEmpty()) {
-            coordinator.toast("请先录音转写、拍报告或填写补充要点");
+            coordinator.toast(UiI18n.pick(lang,
+                    "请先录音转写、拍报告或填写补充要点",
+                    "Record audio, scan a report, or enter clinical notes first"));
             return;
         }
 
         AppCoordinator.ApiConfig api = coordinator.getApiConfig();
         if (api.apiKey.trim().isEmpty()) {
             coordinator.switchTab(AppCoordinator.TAB_SETTINGS);
-            coordinator.toast("请先在设置中配置大模型 API Key");
+            coordinator.toast(UiI18n.t(lang, "error_api_key"));
             return;
         }
 
-        String historyContext = coordinator.getStore().buildHistoryContext(p, targetName);
-        MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.fromLegacy(activeGenMode, targetName);
+        String historyContext = coordinator.getStore().buildHistoryContext(
+                p, catalogSpec != null ? catalogSpec.titleZh : activeDocType);
         boolean maskEnabled = coordinator.getStore().getMaskPhoneAndId();
 
         final String requestPatientId = p.id;
-        final String requestDocType = PatientRecord.normalizeDocType(activeDocType);
+        final String requestDocType = getActiveDocTypeId();
 
         aiBusy = true;
         editorForceExpanded = true;
         updateEditorCardVisibility();
         btnGenerate.setEnabled(false);
-        btnGenerate.setText("正在流式生成《" + targetName + "》...");
-        if (!"润色纠错".equals(activeGenMode)) {
+        btnGenerate.setText(UiI18n.pick(lang,
+                "正在流式生成《" + targetLabel + "》...",
+                "Generating: " + targetLabel + "..."));
+        if (!polishMode) {
             editingDocId = null;
         }
         setBodyText("", false);
 
-        AiMedicalClient.generateRecordStream(
-                api.preset,
-                api.baseUrl,
-                api.chatModel,
-                api.apiKey,
-                targetName,
-                targetFormat,
-                mode,
-                false,
-                combined.toString(),
-                historyContext,
-                maskEnabled,
-                new AiMedicalClient.StreamCallback() {
-                    @Override
-                    public void onDelta(String chunk) {
-                        coordinator.runOnUi(() -> {
-                            if (!isSameGenerationTarget(requestPatientId, requestDocType)) return;
-                            syncingText = true;
-                            etSourceBody.append(chunk);
-                            syncingText = false;
-                            renderYellowReview();
-                            updateByteCounter();
-                        });
-                    }
+        AiMedicalClient.StreamCallback streamCb = new AiMedicalClient.StreamCallback() {
+            @Override
+            public void onDelta(String chunk) {
+                coordinator.runOnUi(() -> {
+                    if (!isSameGenerationTarget(requestPatientId, requestDocType)) return;
+                    syncingText = true;
+                    etSourceBody.append(chunk);
+                    syncingText = false;
+                    renderYellowReview();
+                    updateByteCounter();
+                });
+            }
 
-                    @Override
-                    public void onComplete(String fullText) {
-                        coordinator.runOnUi(() -> {
-                            aiBusy = false;
-                            btnGenerate.setEnabled(true);
-                            if (isSameGenerationTarget(requestPatientId, requestDocType)) {
-                                setBodyText(fullText, true);
-                                reviewMode = true;
-                                updateEditorModeUi();
-                                refresh();
-                                coordinator.toast("文书生成完成，标黄项可单点确认");
-                            } else {
-                                PatientStore.Patient targetPat = findPatientById(requestPatientId);
-                                if (targetPat != null) {
-                                    targetPat.setDraftForDocType(requestDocType, fullText);
-                                    coordinator.getStore().save();
-                                }
-                                refresh();
-                                coordinator.toast("原患者《" + requestDocType + "》已生成并保存至对应病程草稿");
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        coordinator.runOnUi(() -> {
-                            aiBusy = false;
-                            btnGenerate.setEnabled(true);
-                            refresh();
-                            coordinator.toast(message);
-                        });
+            @Override
+            public void onComplete(String fullText) {
+                coordinator.runOnUi(() -> {
+                    aiBusy = false;
+                    btnGenerate.setEnabled(true);
+                    if (isSameGenerationTarget(requestPatientId, requestDocType)) {
+                        setBodyText(fullText, true);
+                        reviewMode = true;
+                        updateEditorModeUi();
+                        refresh();
+                        coordinator.toast(UiI18n.pick(lang,
+                                "文书生成完成，标黄项可单点确认或修改",
+                                "Draft generated. Tap yellow items to verify or edit."));
+                    } else {
+                        PatientStore.Patient targetPat = findPatientById(requestPatientId);
+                        if (targetPat != null) {
+                            AppCoordinator.setCanonicalDraft(targetPat, requestDocType, fullText);
+                            coordinator.getStore().save();
+                        }
+                        refresh();
+                        coordinator.toast(UiI18n.pick(lang,
+                                "原患者文书已生成并保存至对应草稿",
+                                "Previous patient's draft generated and saved"));
                     }
                 });
+            }
+
+            @Override
+            public void onError(String message) {
+                coordinator.runOnUi(() -> {
+                    aiBusy = false;
+                    btnGenerate.setEnabled(true);
+                    refresh();
+                    coordinator.toast(message);
+                });
+            }
+        };
+
+        if (englishPolish) {
+            CatalogStreamClient.generateCatalogRecordStream(
+                    api.preset,
+                    api.baseUrl,
+                    api.chatModel,
+                    api.apiKey,
+                    effectiveCatalogId,
+                    "en",
+                    combined.toString(),
+                    historyContext,
+                    maskEnabled,
+                    streamCb);
+        } else if ((catalogSpec != null || englishMode) && !polishMode) {
+            CatalogStreamClient.generateCatalogRecordStream(
+                    api.preset,
+                    api.baseUrl,
+                    api.chatModel,
+                    api.apiKey,
+                    effectiveCatalogId,
+                    lang,
+                    combined.toString(),
+                    historyContext,
+                    maskEnabled,
+                    streamCb);
+        } else {
+            PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
+            String targetFormat = catalogSpec != null
+                    ? UiI18n.skeleton(catalogSpec, lang)
+                    : (tpl != null ? tpl.content : "");
+            MedicalPromptBuilder.GenerationMode mode =
+                    MedicalPromptBuilder.GenerationMode.fromLegacy(activeGenMode, targetLabel);
+            AiMedicalClient.generateRecordStream(
+                    api.preset,
+                    api.baseUrl,
+                    api.chatModel,
+                    api.apiKey,
+                    targetLabel,
+                    targetFormat,
+                    mode,
+                    false,
+                    combined.toString(),
+                    historyContext,
+                    maskEnabled,
+                    streamCb);
+        }
     }
 
     private boolean isSameGenerationTarget(String reqPatientId, String reqDocType) {
         PatientStore.Patient cur = coordinator.getActivePatient();
         return cur != null
                 && reqPatientId != null && reqPatientId.equals(cur.id)
-                && reqDocType != null && reqDocType.equals(PatientRecord.normalizeDocType(activeDocType));
+                && reqDocType != null && reqDocType.equals(getActiveDocTypeId());
     }
 
     private PatientStore.Patient findPatientById(String patientId) {
@@ -1919,21 +2417,24 @@ public final class DocTabView {
     }
 
     private void onSendButtonClicked() {
+        String lang = coordinator.getAppLanguage();
         if (coordinator.getBle().isBusyTyping() || countdownLabel != null) {
             coordinator.getBle().sendStopCommand();
             countdownLabel = null;
             refreshBleSnapshot(coordinator.getBleSession().getSnapshot());
-            coordinator.toast("已停止发送");
+            coordinator.toast(UiI18n.pick(lang, "已停止发送", "Typing stopped"));
             return;
         }
         String text = getCurrentBodyText();
         if (text.trim().isEmpty()) {
             PatientStore.Patient p = coordinator.getActivePatient();
             if (p != null && p.docs != null && !p.docs.isEmpty()) {
-                coordinator.toast("当前草稿为空，请从「已确认病历」选择发送");
+                coordinator.toast(UiI18n.pick(lang,
+                        "当前草稿为空，请从「已确认病历」选择发送",
+                        "Draft is empty. Pick a document from Confirmed Records."));
                 showArchivedDocsMenuDialog();
             } else {
-                coordinator.toast("待发送内容为空");
+                coordinator.toast(UiI18n.pick(lang, "待发送内容为空", "Nothing to send"));
             }
             return;
         }
@@ -1944,14 +2445,17 @@ public final class DocTabView {
     }
 
     private void openHisSectionModalForCurrentDoc() {
+        String lang = coordinator.getAppLanguage();
         String fullText = getCurrentBodyText();
         if (fullText.trim().isEmpty()) {
             PatientStore.Patient p = coordinator.getActivePatient();
             if (p != null && p.docs != null && !p.docs.isEmpty()) {
-                coordinator.toast("当前草稿为空，请从「已确认病历」选择文书分段录入");
+                coordinator.toast(UiI18n.pick(lang,
+                        "当前草稿为空，请从「已确认病历」选择文书分段录入",
+                        "Draft is empty. Pick an archived record for HIS section typing."));
                 showArchivedDocsMenuDialog();
             } else {
-                coordinator.toast("文书正文为空");
+                coordinator.toast(UiI18n.pick(lang, "文书正文为空", "Document body is empty"));
             }
             return;
         }
@@ -1961,7 +2465,7 @@ public final class DocTabView {
         activeHisModal = new HisSectionModal(
                 context,
                 coordinator,
-                activeDocType,
+                UiI18n.docTitleById(activeDocType, lang),
                 fullText,
                 updated -> {
                     setBodyText(updated, true);
@@ -1973,14 +2477,15 @@ public final class DocTabView {
     }
 
     private void openHisSectionModalForArchivedDoc(PatientStore.DocRecord doc) {
+        String lang = coordinator.getAppLanguage();
         if (doc == null || doc.text == null || doc.text.trim().isEmpty()) {
-            coordinator.toast("该归档文书正文为空");
+            coordinator.toast(UiI18n.pick(lang, "该归档文书正文为空", "Archived record is empty"));
             return;
         }
         if (activeHisModal != null) {
             activeHisModal.dismiss();
         }
-        String label = doc.type != null && !doc.type.trim().isEmpty() ? doc.type : "已确认病历";
+        String label = formatDocRecordTitle(doc.type, lang);
         activeHisModal = new HisSectionModal(
                 context,
                 coordinator,
@@ -2005,9 +2510,10 @@ public final class DocTabView {
     }
 
     private void archiveCurrentDocument() {
+        String lang = coordinator.getAppLanguage();
         String txt = getCurrentBodyText().trim();
         if (txt.isEmpty()) {
-            coordinator.toast("文书正文为空，无法归档");
+            coordinator.toast(UiI18n.pick(lang, "文书正文为空，无法归档", "Document is empty"));
             return;
         }
         PatientStore.Patient p = coordinator.getActivePatient();
@@ -2016,21 +2522,22 @@ public final class DocTabView {
         if (editingDocId != null) {
             for (PatientStore.DocRecord d : p.docs) {
                 if (editingDocId.equals(d.id)) {
+                    String archivedTitle = formatDocRecordTitle(d.type, lang);
                     new AlertDialog.Builder(context)
-                            .setTitle("归档方式")
-                            .setMessage("当前正在编辑已归档的《" + d.type + "》，请选择覆盖原记录或另存为新文书")
-                            .setNegativeButton("另存为新文书", (dlg, w) -> saveNewDoc(p, txt))
-                            .setPositiveButton("覆盖原记录", (dlg, w) -> {
+                            .setTitle(UiI18n.pick(lang, "归档方式", "Archive Option"))
+                            .setMessage(UiI18n.pick(lang,
+                                    "当前正在编辑已归档的《" + archivedTitle + "》，请选择覆盖原记录或另存为新文书",
+                                    "Editing archived " + archivedTitle + ". Overwrite or save as a new record?"))
+                            .setNegativeButton(UiI18n.pick(lang, "另存为新文书", "Save as New"), (dlg, w) -> saveNewDoc(p, txt))
+                            .setPositiveButton(UiI18n.pick(lang, "覆盖原记录", "Overwrite"), (dlg, w) -> {
                                 d.text = txt;
                                 d.updatedAtMs = System.currentTimeMillis();
                                 d.pendingYellowCount = YellowMarkEngine.countPending(txt);
-                                d.time = PatientStore.nowTimeLabel() + "(改)";
-                                p.clearDraftForDocType(activeDocType);
-                                if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
-                                    p.draftText = "";
-                                }
+                                d.time = PatientStore.nowTimeLabel() + UiI18n.pick(lang, "(改)", "(ed)");
+                                clearDraftKeysForRecordType(p, d.type, activeDocType);
                                 coordinator.getStore().save();
-                                finishArchiveCollapseIfConfirmed(d.pendingYellowCount, "已覆盖更新原记录");
+                                finishArchiveCollapseIfConfirmed(d.pendingYellowCount,
+                                        UiI18n.pick(lang, "已覆盖更新原记录", "Updated existing record"));
                             })
                             .show();
                     return;
@@ -2041,21 +2548,21 @@ public final class DocTabView {
     }
 
     private void saveNewDoc(PatientStore.Patient p, String txt) {
-        String typeName = activeDocType != null && !activeDocType.isEmpty() ? activeDocType : "病程记录";
+        String lang = coordinator.getAppLanguage();
+        String typeKey = getActiveDocTypeId();
         long now = System.currentTimeMillis();
         PatientStore.DocRecord rec = new PatientStore.DocRecord(
-                null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), typeName, txt, now, now);
+                null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), typeKey, txt, now, now);
         p.docs.add(0, rec);
-        p.clearDraftForDocType(activeDocType);
-        if ("入院记录".equals(PatientRecord.normalizeDocType(activeDocType))) {
-            p.draftText = "";
-        }
+        clearDraftKeysForDocType(p, activeDocType);
         editingDocId = rec.id;
         coordinator.getStore().save();
-        finishArchiveCollapseIfConfirmed(rec.pendingYellowCount, "已归档至 " + p.bed + " " + p.name);
+        finishArchiveCollapseIfConfirmed(rec.pendingYellowCount,
+                UiI18n.pick(lang, "已归档至 ", "Archived for ") + p.bed + " " + p.name);
     }
 
     private void finishArchiveCollapseIfConfirmed(int pendingCount, String fallbackToast) {
+        String lang = coordinator.getAppLanguage();
         if (pendingCount == 0) {
             editingDocId = null;
             editorForceExpanded = false;
@@ -2067,7 +2574,9 @@ public final class DocTabView {
             updateEditorCardVisibility();
             updateByteCounter();
             coordinator.refreshAllTabs();
-            coordinator.toast("已核对完成并收纳入「已确认病历」");
+            coordinator.toast(UiI18n.pick(lang,
+                    "已核对完成并收纳入「已确认病历」",
+                    "Verified and moved to Confirmed Records"));
         } else {
             coordinator.refreshAllTabs();
             coordinator.toast(fallbackToast);
@@ -2075,23 +2584,24 @@ public final class DocTabView {
     }
 
     private void pasteFromClipboard() {
+        String lang = coordinator.getAppLanguage();
         ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
             CharSequence txt = cm.getPrimaryClip().getItemAt(0).coerceToText(context);
             if (txt != null && txt.length() > 0) {
                 setBodyText(txt.toString());
-                coordinator.toast("已粘贴剪贴板内容");
+                coordinator.toast(UiI18n.pick(lang, "已粘贴剪贴板内容", "Pasted from clipboard"));
                 return;
             }
         }
-        coordinator.toast("剪贴板为空");
+        coordinator.toast(UiI18n.pick(lang, "剪贴板为空", "Clipboard is empty"));
     }
 
     private void saveBodyToActivePatient(String text, boolean persistImmediately) {
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
             migrateLegacyDraftIfNeeded(p, false);
-            String normType = PatientRecord.normalizeDocType(activeDocType);
+            String canonical = getActiveDocTypeId();
             boolean updatedDoc = false;
             if (editingDocId != null) {
                 for (PatientStore.DocRecord d : p.docs) {
@@ -2099,24 +2609,14 @@ public final class DocTabView {
                         d.text = text;
                         d.updatedAtMs = System.currentTimeMillis();
                         d.pendingYellowCount = YellowMarkEngine.countPending(text);
-                        p.clearDraftForDocType(normType);
-                        if ("入院记录".equals(normType)) {
-                            p.draftText = "";
-                        }
+                        clearDraftKeysForRecordType(p, d.type, canonical);
                         updatedDoc = true;
                         break;
                     }
                 }
             }
             if (!updatedDoc) {
-                if (text == null || text.trim().isEmpty()) {
-                    p.clearDraftForDocType(normType);
-                } else {
-                    p.setDraftForDocType(normType, text);
-                }
-                if ("入院记录".equals(normType)) {
-                    p.draftText = "";
-                }
+                AppCoordinator.setCanonicalDraft(p, canonical, text);
             }
         }
         if (persistImmediately) {
@@ -2125,8 +2625,11 @@ public final class DocTabView {
     }
 
     private void showPatientSwitcherDialog() {
+        String lang = coordinator.getAppLanguage();
         if (aiBusy) {
-            coordinator.toast("文书正在流式生成，请等待完成后再切换患者");
+            coordinator.toast(UiI18n.pick(lang,
+                    "文书正在流式生成，请等待完成后再切换患者",
+                    "Wait for generation to complete before switching patient"));
             return;
         }
         List<PatientStore.Patient> list = coordinator.getStore().patients;
@@ -2136,32 +2639,39 @@ public final class DocTabView {
         int checked = 0;
         for (int i = 0; i < list.size(); i++) {
             PatientStore.Patient p = list.get(i);
-            labels[i] = p.displayLabel() + (p.discharged ? " [已出院]" : "") + " · " + p.diag;
+            labels[i] = p.displayLabel()
+                    + (p.discharged ? UiI18n.pick(lang, " [已出院]", " [Discharged]") : "")
+                    + " · " + p.diag;
             if (active != null && p.id.equals(active.id)) checked = i;
         }
         new AlertDialog.Builder(context)
-                .setTitle("切换当前患者")
+                .setTitle(UiI18n.pick(lang, "切换当前患者", "Switch Patient"))
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     coordinator.setActivePatientById(list.get(which).id);
                     coordinator.refreshAllTabs();
                     d.dismiss();
                 })
-                .setNeutralButton("新入院建档", (d, w) -> coordinator.openAdmissionModal())
+                .setNeutralButton(UiI18n.pick(lang, "新入院建档", "New Admission"), (d, w) -> coordinator.openAdmissionModal())
                 .show();
     }
 
     private void showEditPatientDialog() {
+        String lang = coordinator.getAppLanguage();
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p == null) return;
+
+        ScrollView sv = new ScrollView(context);
         LinearLayout box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(theme.dp(18), theme.dp(8), theme.dp(18), theme.dp(8));
-        EditText etBed = theme.makeInput("床号", p.bed);
-        EditText etName = theme.makeInput("姓名", p.name);
-        EditText etSex = theme.makeInput("性别", p.sex);
-        EditText etAge = theme.makeInput("年龄", p.age);
-        EditText etAdm = theme.makeInput("住院号", p.admNo);
-        EditText etDiag = theme.makeInput("诊断", p.diag);
+        sv.addView(box);
+
+        EditText etBed = theme.makeInput(UiI18n.pick(lang, "床号", "Bed No."), p.bed);
+        EditText etName = theme.makeInput(UiI18n.pick(lang, "姓名", "Name"), p.name);
+        EditText etSex = theme.makeInput(UiI18n.pick(lang, "性别", "Sex"), p.sex);
+        EditText etAge = theme.makeInput(UiI18n.pick(lang, "年龄", "Age"), p.age);
+        EditText etAdm = theme.makeInput(UiI18n.pick(lang, "住院号", "Admission ID"), p.admNo);
+        EditText etDiag = theme.makeInput(UiI18n.pick(lang, "诊断", "Diagnosis"), p.diag);
         box.addView(etBed);
         box.addView(etName);
         box.addView(etSex);
@@ -2169,24 +2679,171 @@ public final class DocTabView {
         box.addView(etAdm);
         box.addView(etDiag);
 
+        // Clinical QC Tags (Optional)
+        TextView tvQcSec = theme.makeSectionTitle(UiI18n.pick(lang,
+                "临床质控属性（可选）", "Clinical QC Tags (Optional)"));
+        tvQcSec.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tvQcSec.setPadding(0, theme.dp(14), 0, theme.dp(6));
+        box.addView(tvQcSec);
+
+        // Case Type & Severity Spinners
+        LinearLayout qcRow1 = new LinearLayout(context);
+        qcRow1.setOrientation(LinearLayout.HORIZONTAL);
+        String[] caseTypeOpts = {UiI18n.pick(lang, "分型: 未填", "Type: Unset"), "A", "B", "C", "D"};
+        Spinner spCaseType = new Spinner(context);
+        spCaseType.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, caseTypeOpts));
+        spCaseType.setBackground(theme.inputDrawable());
+        String curCt = PatientRecord.normalizeCaseType(p.caseType);
+        spCaseType.setSelection("A".equals(curCt) ? 1 : "B".equals(curCt) ? 2 : "C".equals(curCt) ? 3 : "D".equals(curCt) ? 4 : 0);
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ctLp.rightMargin = theme.dp(8);
+        spCaseType.setLayoutParams(ctLp);
+        qcRow1.addView(spCaseType);
+
+        String[] sevOpts = {
+                UiI18n.pick(lang, "一般稳定", "Stable"),
+                UiI18n.pick(lang, "病重", "Serious"),
+                UiI18n.pick(lang, "病危", "Critical")
+        };
+        Spinner spSeverity = new Spinner(context);
+        spSeverity.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, sevOpts));
+        spSeverity.setBackground(theme.inputDrawable());
+        String curSev = PatientRecord.normalizeSeverityLevel(p.severityLevel);
+        spSeverity.setSelection(PatientRecord.SEVERITY_CRITICAL.equals(curSev) ? 2
+                : PatientRecord.SEVERITY_SERIOUS.equals(curSev) ? 1 : 0);
+        spSeverity.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        qcRow1.addView(spSeverity);
+        box.addView(qcRow1);
+
+        // Operation Grade + Surgery Timestamp Quick Toggle
+        LinearLayout qcRow2 = new LinearLayout(context);
+        qcRow2.setOrientation(LinearLayout.HORIZONTAL);
+        qcRow2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = theme.dp(8);
+        qcRow2.setLayoutParams(r2Lp);
+
+        String[] opOpts = {
+                UiI18n.opGradeLabel(0, lang), UiI18n.opGradeLabel(1, lang), UiI18n.opGradeLabel(2, lang),
+                UiI18n.opGradeLabel(3, lang), UiI18n.opGradeLabel(4, lang)
+        };
+        Spinner spOpGrade = new Spinner(context);
+        spOpGrade.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, opOpts));
+        spOpGrade.setBackground(theme.inputDrawable());
+        spOpGrade.setSelection(Math.max(0, Math.min(4, p.operationGrade)));
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
+        opLp.rightMargin = theme.dp(8);
+        spOpGrade.setLayoutParams(opLp);
+        qcRow2.addView(spOpGrade);
+
+        final long[] surgeryMs = {p.surgeryAtMs};
+        final long[] invasiveMs = {p.lastInvasiveOpAtMs};
+        final long[] transfusionMs = {p.lastTransfusionAtMs};
+        final long[] rescueMs = {p.lastRescueAtMs};
+
+        Button btnSurgTime = theme.makeCompactButton(
+                surgeryMs[0] > 0 ? UiI18n.pick(lang, "清除手术时间", "Clear Surgery")
+                        : UiI18n.pick(lang, "今日手术", "Surgery Today"),
+                surgeryMs[0] > 0 ? UiTheme.COLOR_AMBER_BG : UiTheme.COLOR_SURFACE,
+                surgeryMs[0] > 0 ? UiTheme.COLOR_AMBER_TEXT : UiTheme.COLOR_TEXT_PRIMARY);
+        btnSurgTime.setOnClickListener(v -> {
+            if (surgeryMs[0] > 0L) {
+                surgeryMs[0] = 0L;
+                btnSurgTime.setText(UiI18n.pick(lang, "今日手术", "Surgery Today"));
+                btnSurgTime.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, 8));
+                btnSurgTime.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+            } else {
+                surgeryMs[0] = System.currentTimeMillis();
+                btnSurgTime.setText(UiI18n.pick(lang, "已标手术 · 清除", "Surgery Set · Clear"));
+                btnSurgTime.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, 8));
+                btnSurgTime.setTextColor(UiTheme.COLOR_AMBER_TEXT);
+            }
+        });
+        qcRow2.addView(btnSurgTime);
+        box.addView(qcRow2);
+
+        CheckBox cbSigned = new CheckBox(context);
+        cbSigned.setText(UiI18n.pick(lang, "病史陈述者已签字", "History Narrator Signed"));
+        cbSigned.setChecked(p.historyConfirmSigned);
+        cbSigned.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        cbSigned.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbLp.topMargin = theme.dp(8);
+        cbSigned.setLayoutParams(cbLp);
+        box.addView(cbSigned);
+
+        // Quick Event Timestamps: Invasive / Transfusion / Rescue
+        TextView tvEventsLbl = theme.makeMutedLabel(UiI18n.pick(lang,
+                "特殊临床事件时间（点击记录当前时间或再次点击清除）",
+                "Clinical Event Timestamps (tap to log now or clear)"));
+        tvEventsLbl.setPadding(0, theme.dp(6), 0, theme.dp(6));
+        box.addView(tvEventsLbl);
+
+        LinearLayout evRow = new LinearLayout(context);
+        evRow.setOrientation(LinearLayout.HORIZONTAL);
+        evRow.addView(makeEventTimeBtn(UiI18n.pick(lang, "有创操作", "Invasive"), invasiveMs, lang, false));
+        evRow.addView(makeEventTimeBtn(UiI18n.pick(lang, "输血", "Transfusion"), transfusionMs, lang, true));
+        evRow.addView(makeEventTimeBtn(UiI18n.pick(lang, "抢救", "Rescue"), rescueMs, lang, true));
+        box.addView(evRow);
+
         new AlertDialog.Builder(context)
-                .setTitle("编辑患者信息")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> {
+                .setTitle(UiI18n.pick(lang, "编辑患者与质控信息", "Edit Patient & QC Tags"))
+                .setView(sv)
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                .setPositiveButton(UiI18n.t(lang, "save"), (d, w) -> {
                     p.bed = etBed.getText().toString().trim();
                     p.name = etName.getText().toString().trim();
                     p.sex = etSex.getText().toString().trim();
                     p.age = etAge.getText().toString().trim();
                     p.admNo = etAdm.getText().toString().trim();
                     p.diag = etDiag.getText().toString().trim();
+                    int ctPos = spCaseType.getSelectedItemPosition();
+                    p.caseType = ctPos == 1 ? "A" : ctPos == 2 ? "B" : ctPos == 3 ? "C" : ctPos == 4 ? "D" : "";
+                    int sevPos = spSeverity.getSelectedItemPosition();
+                    p.severityLevel = sevPos == 2 ? PatientRecord.SEVERITY_CRITICAL
+                            : (sevPos == 1 ? PatientRecord.SEVERITY_SERIOUS : PatientRecord.SEVERITY_STABLE);
+                    p.operationGrade = spOpGrade.getSelectedItemPosition();
+                    p.surgeryAtMs = surgeryMs[0];
+                    p.lastInvasiveOpAtMs = invasiveMs[0];
+                    p.lastTransfusionAtMs = transfusionMs[0];
+                    p.lastRescueAtMs = rescueMs[0];
+                    p.historyConfirmSigned = cbSigned.isChecked();
                     coordinator.getStore().save();
                     coordinator.refreshAllTabs();
                 })
                 .show();
     }
 
+    private Button makeEventTimeBtn(String label, long[] holder, String lang, boolean leftMargin) {
+        String timeStr = holder[0] > 0L ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(holder[0])) : "";
+        Button btn = theme.makeCompactButton(
+                holder[0] > 0L ? (label + " " + timeStr) : label,
+                holder[0] > 0L ? theme.accentSoftBg() : UiTheme.COLOR_SURFACE,
+                holder[0] > 0L ? theme.accentColor() : UiTheme.COLOR_TEXT_PRIMARY);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (leftMargin) lp.leftMargin = theme.dp(6);
+        btn.setLayoutParams(lp);
+        btn.setOnClickListener(v -> {
+            if (holder[0] > 0L) {
+                holder[0] = 0L;
+                btn.setText(label);
+                btn.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, 8));
+                btn.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+            } else {
+                holder[0] = System.currentTimeMillis();
+                String t = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(holder[0]));
+                btn.setText(label + " " + t);
+                btn.setBackground(theme.rounded(theme.accentSoftBg(), 8));
+                btn.setTextColor(theme.accentColor());
+            }
+        });
+        return btn;
+    }
+
     private void toggleDischargeActivePatient() {
+        String lang = coordinator.getAppLanguage();
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p == null) return;
         PatientRecord rec = PatientStore.toPatientRecord(p);
@@ -2194,17 +2851,19 @@ public final class DocTabView {
             DischargePurgePolicy.recallPatient(rec);
             coordinator.getStore().upsertPatientRecord(rec);
             coordinator.refreshAllTabs();
-            coordinator.toast("已召回住院：" + rec.bedNo + " " + rec.name);
+            coordinator.toast(UiI18n.pick(lang, "已召回住院：", "Recalled inpatient: ") + rec.bedNo + " " + rec.name);
         } else {
             new AlertDialog.Builder(context)
-                    .setTitle("办理出院")
-                    .setMessage("确认将 " + rec.bedNo + " " + rec.name + " 移入已出院列表？数据将保留 14 天，期间随时可召回。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("确认出院", (d, w) -> {
+                    .setTitle(UiI18n.pick(lang, "办理出院", "Discharge Patient"))
+                    .setMessage(UiI18n.pick(lang,
+                            "确认将 " + rec.bedNo + " " + rec.name + " 移入已出院列表？数据将保留 14 天，期间随时可召回。",
+                            "Move " + rec.bedNo + " " + rec.name + " to Discharged? Records remain for 14 days and can be recalled anytime."))
+                    .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                    .setPositiveButton(UiI18n.pick(lang, "确认出院", "Confirm Discharge"), (d, w) -> {
                         DischargePurgePolicy.dischargePatient(rec, System.currentTimeMillis());
                         coordinator.getStore().upsertPatientRecord(rec);
                         coordinator.refreshAllTabs();
-                        coordinator.toast("已办理出院，14 天后自动清理");
+                        coordinator.toast(UiI18n.pick(lang, "已办理出院，14 天后自动清理", "Discharged (auto-purged after 14 days)"));
                     })
                     .show();
         }

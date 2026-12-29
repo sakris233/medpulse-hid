@@ -25,20 +25,24 @@ import com.bletyper.app.PatientStore;
 import com.bletyper.app.ai.DiarizedSegment;
 import com.bletyper.app.ai.MedicalPromptBuilder;
 import com.bletyper.app.ai.PatientInfoExtractor;
+import com.bletyper.app.model.ClinicalDocCatalog;
+import com.bletyper.app.model.ClinicalDocCatalog.ClinicalDocumentSpec;
+import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.YellowMarkEngine;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Dedicated one-stop New Admission sub-flow.
- * Form inputs + embedded consultation recording + embedded lab/imaging HD OCR
- * + optional "顺带生成首次病程记录" checkbox (default unchecked = Admission Record only)
- * + completion confirmation page explaining yellow pending marks.
+ * Dedicated one-stop New Admission sub-flow (v0.7).
+ * Includes Voice auto-fill (passing admission_record inquiry checklist to RecorderModal),
+ * basic info, optional Clinical QC Tags (caseType, severityLevel, operationGrade, surgeryAtMs,
+ * historyConfirmSigned, invasive/transfusion/rescue timestamps), HD OCR, and bilingual support.
  */
 public final class AdmissionModal {
-
-    private static final String[] GENDER_OPTIONS = {"男", "女", "未指定"};
 
     private final Context context;
     private final AppCoordinator coordinator;
@@ -56,6 +60,14 @@ public final class AdmissionModal {
     private EditText etDiagnosis;
     private Spinner spGender;
     private Spinner spTemplate;
+    private Spinner spCaseType;
+    private Spinner spSeverity;
+    private Spinner spOpGrade;
+    private Button btnSurgeryToday;
+    private CheckBox cbHistorySigned;
+    private Button btnLogInvasive;
+    private Button btnLogTransfusion;
+    private Button btnLogRescue;
     private TextView tvVoiceSummary;
     private TextView tvExtractStatus;
     private Button btnReExtract;
@@ -70,6 +82,10 @@ public final class AdmissionModal {
 
     private final List<DiarizedSegment> capturedSegments = new ArrayList<>();
     private final List<String> capturedOcrTexts = new ArrayList<>();
+    private long surgeryAtMs = 0L;
+    private long lastInvasiveOpAtMs = 0L;
+    private long lastTransfusionAtMs = 0L;
+    private long lastRescueAtMs = 0L;
     private String createdPatientId = null;
     private boolean submitting = false;
     private boolean extractingInfo = false;
@@ -87,25 +103,29 @@ public final class AdmissionModal {
         dialog.show();
     }
 
+    private String lang() {
+        return coordinator.getAppLanguage();
+    }
+
     private View buildRoot() {
+        String lang = lang();
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UiTheme.COLOR_CANVAS);
 
-        // Top Bar
         LinearLayout topbar = new LinearLayout(context);
         topbar.setOrientation(LinearLayout.HORIZONTAL);
         topbar.setGravity(Gravity.CENTER_VERTICAL);
         topbar.setBackgroundColor(UiTheme.COLOR_CARD);
         topbar.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(14));
 
-        TextView tvTitle = theme.makeSectionTitle("新入院一站式建档");
+        TextView tvTitle = theme.makeSectionTitle(UiI18n.pick(lang, "新入院一站式建档", "New Inpatient Admission"));
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         topbar.addView(tvTitle);
 
         TextView btnClose = new TextView(context);
-        btnClose.setText("关闭");
+        btnClose.setText(UiI18n.t(lang, "close"));
         btnClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         btnClose.setTypeface(Typeface.DEFAULT_BOLD);
         btnClose.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
@@ -126,6 +146,7 @@ public final class AdmissionModal {
     }
 
     private View buildFormStage() {
+        String lang = lang();
         LinearLayout outer = new LinearLayout(context);
         outer.setOrientation(LinearLayout.VERTICAL);
 
@@ -138,7 +159,7 @@ public final class AdmissionModal {
         col.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(16));
         sv.addView(col);
 
-        // 1. Topmost Prominent Voice Auto-Fill Card (Medical Blue solid tint, zero gradients)
+        // 1. Topmost Prominent Voice Auto-Fill Card
         LinearLayout recCard = new LinearLayout(context);
         recCard.setOrientation(LinearLayout.VERTICAL);
         recCard.setBackground(theme.rounded(
@@ -168,14 +189,16 @@ public final class AdmissionModal {
         recTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView tvRecTitle = new TextView(context);
-        tvRecTitle.setText("问诊录音（语音自动识别填表）");
+        tvRecTitle.setText(UiI18n.pick(lang, "问诊录音（语音自动识别填表）", "Admission Voice Dictation (Auto-Fill)"));
         tvRecTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         tvRecTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvRecTitle.setTextColor(UiTheme.COLOR_VOICE_TITLE);
         recTextCol.addView(tvRecTitle);
 
         tvVoiceSummary = new TextView(context);
-        tvVoiceSummary.setText("先开口说一遍患者信息与病情，自动填入下方表单");
+        tvVoiceSummary.setText(UiI18n.pick(lang,
+                "先开口说一遍患者信息与病情，自动填入下方表单",
+                "Dictate patient info and HPI to auto-fill fields below"));
         tvVoiceSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tvVoiceSummary.setTextColor(UiTheme.COLOR_VOICE_SUB);
         tvVoiceSummary.setPadding(0, theme.dp(2), 0, 0);
@@ -191,15 +214,18 @@ public final class AdmissionModal {
         rbrLp.topMargin = theme.dp(12);
         recBtnRow.setLayoutParams(rbrLp);
 
-        Button btnRec = theme.makeCompactButton("开始语音录入", UiTheme.COLOR_VOICE_ICON, Color.WHITE);
+        Button btnRec = theme.makeCompactButton(
+                UiI18n.pick(lang, "开始语音录入", "Start Voice Input"),
+                UiTheme.COLOR_VOICE_ICON, Color.WHITE);
         btnRec.setPadding(theme.dp(14), theme.dp(9), theme.dp(14), theme.dp(9));
         btnRec.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnRec.setOnClickListener(v -> {
             String bedStr = etBed.getText().toString().trim();
             String nameStr = etName.getText().toString().trim();
             String label = (!bedStr.isEmpty() || !nameStr.isEmpty())
-                    ? (bedStr + " " + nameStr + " · 新入院问诊") : "新入院问诊录音";
-            coordinator.openRecorderModal(label.trim(), (segments, formattedText) -> {
+                    ? (bedStr + " " + nameStr + " · " + UiI18n.pick(lang, "新入院问诊", "Admission"))
+                    : UiI18n.pick(lang, "新入院问诊录音", "Admission Voice Recording");
+            coordinator.openRecorderModal(label.trim(), "admission_record", (segments, formattedText) -> {
                 if (!isDialogAlive()) return;
                 capturedSegments.addAll(segments);
                 updateCapturedSummaries();
@@ -208,7 +234,9 @@ public final class AdmissionModal {
         });
         recBtnRow.addView(btnRec);
 
-        btnReExtract = theme.makeCompactButton("从当前录音重新提取", Color.WHITE, UiTheme.COLOR_VOICE_TITLE);
+        btnReExtract = theme.makeCompactButton(
+                UiI18n.pick(lang, "从当前录音重新提取", "Re-Extract"),
+                Color.WHITE, UiTheme.COLOR_VOICE_TITLE);
         btnReExtract.setBackground(theme.rounded(Color.WHITE, 8, UiTheme.COLOR_VOICE_BORDER, 1));
         btnReExtract.setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9));
         LinearLayout.LayoutParams reLp = new LinearLayout.LayoutParams(
@@ -236,9 +264,9 @@ public final class AdmissionModal {
 
         col.addView(recCard);
 
-        // 2. Basic Patient Info Card (immediately below voice auto-fill for quick verification/tuning)
+        // 2. Basic Patient Info Card
         LinearLayout infoCard = theme.makeCard();
-        infoCard.addView(theme.makeSectionTitle("基础住院信息"));
+        infoCard.addView(theme.makeSectionTitle(UiI18n.pick(lang, "基础住院信息", "Basic Patient Information")));
 
         LinearLayout row1 = new LinearLayout(context);
         row1.setOrientation(LinearLayout.HORIZONTAL);
@@ -247,12 +275,12 @@ public final class AdmissionModal {
         r1Lp.topMargin = theme.dp(8);
         row1.setLayoutParams(r1Lp);
 
-        etBed = theme.makeInput("床号（如 18床）", "");
+        etBed = theme.makeInput(UiI18n.pick(lang, "床号（如 18床）", "Bed No. (e.g. 18)"), "");
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         bLp.rightMargin = theme.dp(8);
         etBed.setLayoutParams(bLp);
 
-        etName = theme.makeInput("患者姓名", "");
+        etName = theme.makeInput(UiI18n.pick(lang, "患者姓名", "Patient Name"), "");
         etName.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
         row1.addView(etBed);
         row1.addView(etName);
@@ -266,30 +294,37 @@ public final class AdmissionModal {
         r2Lp.topMargin = theme.dp(8);
         row2.setLayoutParams(r2Lp);
 
+        String[] genderOpts = {
+                UiI18n.pick(lang, "男", "Male"),
+                UiI18n.pick(lang, "女", "Female"),
+                UiI18n.pick(lang, "未指定", "Unspecified")
+        };
         spGender = new Spinner(context);
-        spGender.setAdapter(makeSpinnerAdapter(GENDER_OPTIONS));
+        spGender.setAdapter(makeSpinnerAdapter(genderOpts));
         spGender.setBackground(theme.inputDrawable());
         spGender.setSelection(0, false);
         LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         gLp.rightMargin = theme.dp(8);
         spGender.setLayoutParams(gLp);
 
-        etAge = theme.makeInput("年龄", "");
+        etAge = theme.makeInput(UiI18n.pick(lang, "年龄", "Age"), "");
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         aLp.rightMargin = theme.dp(8);
         etAge.setLayoutParams(aLp);
 
-        etAdmNo = theme.makeInput("住院号", "");
+        etAdmNo = theme.makeInput(UiI18n.pick(lang, "住院号", "Admission ID"), "");
         etAdmNo.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
         row2.addView(spGender);
         row2.addView(etAge);
         row2.addView(etAdmNo);
         infoCard.addView(row2);
 
-        etDiagnosis = theme.makeInput("初步诊断（如 急性心肌炎 / 社区获得性肺炎）", "");
+        etDiagnosis = theme.makeInput(UiI18n.pick(lang,
+                "初步诊断（如 急性心肌炎 / 社区获得性肺炎）",
+                "Preliminary Diagnosis (e.g. Acute Myocarditis / CAP)"), "");
         infoCard.addView(etDiagnosis);
 
-        TextView tplLbl = theme.makeMutedLabel("选用病历模板");
+        TextView tplLbl = theme.makeMutedLabel(UiI18n.pick(lang, "选用病历模板", "Clinical Template"));
         tplLbl.setPadding(0, theme.dp(10), 0, theme.dp(4));
         infoCard.addView(tplLbl);
 
@@ -297,10 +332,10 @@ public final class AdmissionModal {
         List<PatientStore.CustomTemplate> tpls = coordinator.getStore().templates;
         String[] tplNames = new String[Math.max(1, tpls.size())];
         if (tpls.isEmpty()) {
-            tplNames[0] = "入院记录";
+            tplNames[0] = UiI18n.pick(lang, "入院记录", "Admission Note");
         } else {
             for (int i = 0; i < tpls.size(); i++) {
-                tplNames[i] = tpls.get(i).name + " · " + tpls.get(i).department;
+                tplNames[i] = UiI18n.docTitleById(tpls.get(i).name, lang) + " · " + tpls.get(i).department;
             }
         }
         spTemplate.setAdapter(makeSpinnerAdapter(tplNames));
@@ -308,7 +343,10 @@ public final class AdmissionModal {
         infoCard.addView(spTemplate);
         col.addView(infoCard);
 
-        // 3. Embedded Lab & Imaging Report OCR Card (Prominent Teal solid tint, zero gradients)
+        // 3. Compact Optional Clinical QC Tags Card
+        col.addView(buildQcTagsCard(lang));
+
+        // 4. Embedded Lab & Imaging Report OCR Card
         LinearLayout ocrCard = new LinearLayout(context);
         ocrCard.setOrientation(LinearLayout.VERTICAL);
         ocrCard.setBackground(theme.rounded(
@@ -338,14 +376,16 @@ public final class AdmissionModal {
         ocrTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView tvOcrTitle = new TextView(context);
-        tvOcrTitle.setText("高清拍报告（检验 / 影像报告单）");
+        tvOcrTitle.setText(UiI18n.pick(lang, "高清拍报告（检验 / 影像报告单）", "HD Report OCR (Labs / Imaging)"));
         tvOcrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tvOcrTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvOcrTitle.setTextColor(UiTheme.COLOR_OCR_TITLE);
         ocrTextCol.addView(tvOcrTitle);
 
         tvOcrSummary = new TextView(context);
-        tvOcrSummary.setText("尚未采集报告图片，支持高清拍照与相册识别");
+        tvOcrSummary.setText(UiI18n.pick(lang,
+                "尚未采集报告图片，支持高清拍照与相册识别",
+                "No report scanned yet; supports HD camera and gallery OCR"));
         tvOcrSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tvOcrSummary.setTextColor(UiTheme.COLOR_OCR_SUB);
         tvOcrSummary.setPadding(0, theme.dp(2), 0, 0);
@@ -360,19 +400,19 @@ public final class AdmissionModal {
         obLp.topMargin = theme.dp(12);
         ocrBtns.setLayoutParams(obLp);
 
-        Button btnLab = makeOcrActionButton("拍检验单");
+        Button btnLab = makeOcrActionButton(UiI18n.pick(lang, "拍检验单", "Scan Labs"));
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lLp.rightMargin = theme.dp(6);
         btnLab.setLayoutParams(lLp);
         btnLab.setOnClickListener(v -> coordinator.launchCameraOcr("数值检验单", makeOcrCb()));
 
-        Button btnImg = makeOcrActionButton("拍影像报告");
+        Button btnImg = makeOcrActionButton(UiI18n.pick(lang, "拍影像报告", "Scan Imaging"));
         LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         iLp.rightMargin = theme.dp(6);
         btnImg.setLayoutParams(iLp);
         btnImg.setOnClickListener(v -> coordinator.launchCameraOcr("图文检查报告", makeOcrCb()));
 
-        Button btnGal = makeOcrActionButton("相册选图");
+        Button btnGal = makeOcrActionButton(UiI18n.pick(lang, "相册选图", "Gallery"));
         btnGal.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnGal.setOnClickListener(v -> coordinator.launchGalleryOcr("数值检验单", makeOcrCb()));
 
@@ -382,10 +422,12 @@ public final class AdmissionModal {
         ocrCard.addView(ocrBtns);
         col.addView(ocrCard);
 
-        // 4. First Course Option
+        // 5. First Course Option
         LinearLayout optCard = theme.makeCard();
         cbIncludeFirstCourse = new CheckBox(context);
-        cbIncludeFirstCourse.setText("顺带生成首次病程记录（默认仅生成入院记录）");
+        cbIncludeFirstCourse.setText(UiI18n.pick(lang,
+                "顺带生成首次病程记录（默认仅生成入院记录）",
+                "Also draft Initial Progress Note (default: Admission Note only)"));
         cbIncludeFirstCourse.setChecked(false);
         cbIncludeFirstCourse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         cbIncludeFirstCourse.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
@@ -394,7 +436,6 @@ public final class AdmissionModal {
 
         outer.addView(sv);
 
-        // Bottom submit bar
         LinearLayout foot = new LinearLayout(context);
         foot.setOrientation(LinearLayout.VERTICAL);
         foot.setBackgroundColor(UiTheme.COLOR_CARD);
@@ -402,7 +443,7 @@ public final class AdmissionModal {
 
         LinearLayout innerFoot = new LinearLayout(context);
         innerFoot.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
-        btnSubmit = theme.makePrimaryButton("建档并生成入院记录");
+        btnSubmit = theme.makePrimaryButton(UiI18n.pick(lang, "建档并生成入院记录", "Admit & Draft Admission Note"));
         btnSubmit.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         btnSubmit.setOnClickListener(v -> submitAdmission());
@@ -413,7 +454,169 @@ public final class AdmissionModal {
         return outer;
     }
 
+    private LinearLayout buildQcTagsCard(String lang) {
+        LinearLayout card = theme.makeCard();
+        card.addView(theme.makeSectionTitle(UiI18n.pick(lang,
+                "临床质控属性（可选）", "Clinical QC Tags (Optional)")));
+        TextView sub = theme.makeMutedLabel(UiI18n.pick(lang,
+                "用于 2025 通用临床病历规范时限提醒自动计算",
+                "Drives automated deadline alerts under the 2025 Clinical Documentation Standard"));
+        sub.setPadding(0, theme.dp(2), 0, theme.dp(10));
+        card.addView(sub);
+
+        // Row 1: Case Type + Severity Level
+        LinearLayout row1 = new LinearLayout(context);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+
+        String[] caseTypeOpts = {
+                UiI18n.pick(lang, "病例分型: 未填", "Case Type: Unset"),
+                "A", "B", "C", "D"
+        };
+        spCaseType = new Spinner(context);
+        spCaseType.setAdapter(makeSpinnerAdapter(caseTypeOpts));
+        spCaseType.setBackground(theme.inputDrawable());
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ctLp.rightMargin = theme.dp(8);
+        spCaseType.setLayoutParams(ctLp);
+        row1.addView(spCaseType);
+
+        String[] sevOpts = {
+                UiI18n.pick(lang, "一般稳定", "Stable"),
+                UiI18n.pick(lang, "病重", "Serious"),
+                UiI18n.pick(lang, "病危", "Critical")
+        };
+        spSeverity = new Spinner(context);
+        spSeverity.setAdapter(makeSpinnerAdapter(sevOpts));
+        spSeverity.setBackground(theme.inputDrawable());
+        spSeverity.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row1.addView(spSeverity);
+        card.addView(row1);
+
+        // Row 2: Operation Grade + Today Surgery quick toggle
+        LinearLayout row2 = new LinearLayout(context);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = theme.dp(8);
+        row2.setLayoutParams(r2Lp);
+
+        String[] opOpts = {
+                UiI18n.opGradeLabel(0, lang), UiI18n.opGradeLabel(1, lang), UiI18n.opGradeLabel(2, lang),
+                UiI18n.opGradeLabel(3, lang), UiI18n.opGradeLabel(4, lang)
+        };
+        spOpGrade = new Spinner(context);
+        spOpGrade.setAdapter(makeSpinnerAdapter(opOpts));
+        spOpGrade.setBackground(theme.inputDrawable());
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
+        opLp.rightMargin = theme.dp(8);
+        spOpGrade.setLayoutParams(opLp);
+        row2.addView(spOpGrade);
+
+        btnSurgeryToday = theme.makeCompactButton(
+                UiI18n.pick(lang, "标记今日手术", "Surgery Today"),
+                UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnSurgeryToday.setOnClickListener(v -> {
+            if (surgeryAtMs > 0L) {
+                surgeryAtMs = 0L;
+            } else {
+                surgeryAtMs = System.currentTimeMillis();
+            }
+            refreshQcEventButtons();
+        });
+        row2.addView(btnSurgeryToday);
+        card.addView(row2);
+
+        // History narrator signed checkbox
+        cbHistorySigned = new CheckBox(context);
+        cbHistorySigned.setText(UiI18n.pick(lang, "病史陈述者已签字", "History Narrator Signed"));
+        cbHistorySigned.setChecked(false);
+        cbHistorySigned.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        cbHistorySigned.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbLp.topMargin = theme.dp(8);
+        cbHistorySigned.setLayoutParams(cbLp);
+        card.addView(cbHistorySigned);
+
+        // Quick current-time event buttons: Invasive / Transfusion / Rescue
+        TextView evLbl = theme.makeMutedLabel(UiI18n.pick(lang,
+                "记录有创操作 / 输血 / 抢救当前时间（再次点击清除）",
+                "Log current time for Invasive Proc / Transfusion / Resuscitation (tap again to clear)"));
+        evLbl.setPadding(0, theme.dp(6), 0, theme.dp(6));
+        card.addView(evLbl);
+
+        LinearLayout evRow = new LinearLayout(context);
+        evRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        btnLogInvasive = theme.makeCompactButton("", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        btnLogInvasive.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnLogInvasive.setOnClickListener(v -> {
+            lastInvasiveOpAtMs = lastInvasiveOpAtMs > 0L ? 0L : System.currentTimeMillis();
+            refreshQcEventButtons();
+        });
+        evRow.addView(btnLogInvasive);
+
+        btnLogTransfusion = theme.makeCompactButton("", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        LinearLayout.LayoutParams tfLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tfLp.leftMargin = theme.dp(6);
+        btnLogTransfusion.setLayoutParams(tfLp);
+        btnLogTransfusion.setOnClickListener(v -> {
+            lastTransfusionAtMs = lastTransfusionAtMs > 0L ? 0L : System.currentTimeMillis();
+            refreshQcEventButtons();
+        });
+        evRow.addView(btnLogTransfusion);
+
+        btnLogRescue = theme.makeCompactButton("", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rsLp.leftMargin = theme.dp(6);
+        btnLogRescue.setLayoutParams(rsLp);
+        btnLogRescue.setOnClickListener(v -> {
+            lastRescueAtMs = lastRescueAtMs > 0L ? 0L : System.currentTimeMillis();
+            refreshQcEventButtons();
+        });
+        evRow.addView(btnLogRescue);
+
+        card.addView(evRow);
+        refreshQcEventButtons();
+        return card;
+    }
+
+    private void refreshQcEventButtons() {
+        String lang = lang();
+        SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.US);
+        if (btnSurgeryToday != null) {
+            if (surgeryAtMs > 0L) {
+                btnSurgeryToday.setText(UiI18n.pick(lang, "手术 " + fmt.format(new Date(surgeryAtMs)) + " ×",
+                        "Surg " + fmt.format(new Date(surgeryAtMs)) + " ×"));
+                btnSurgeryToday.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, 8));
+                btnSurgeryToday.setTextColor(UiTheme.COLOR_AMBER_TEXT);
+            } else {
+                btnSurgeryToday.setText(UiI18n.pick(lang, "标记今日手术", "Surgery Today"));
+                btnSurgeryToday.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, 8));
+                btnSurgeryToday.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+            }
+        }
+        styleEventButton(btnLogInvasive, UiI18n.pick(lang, "有创操作", "Invasive"), lastInvasiveOpAtMs, fmt);
+        styleEventButton(btnLogTransfusion, UiI18n.pick(lang, "输血", "Transfusion"), lastTransfusionAtMs, fmt);
+        styleEventButton(btnLogRescue, UiI18n.pick(lang, "抢救", "Rescue"), lastRescueAtMs, fmt);
+    }
+
+    private void styleEventButton(Button btn, String label, long ts, SimpleDateFormat fmt) {
+        if (btn == null) return;
+        if (ts > 0L) {
+            btn.setText(label + " " + fmt.format(new Date(ts)));
+            btn.setBackground(theme.rounded(theme.accentSoftBg(), 8));
+            btn.setTextColor(theme.accentColor());
+        } else {
+            btn.setText(label);
+            btn.setBackground(theme.rounded(UiTheme.COLOR_SURFACE, 8));
+            btn.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        }
+    }
+
     private View buildDoneStage() {
+        String lang = lang();
         LinearLayout col = new LinearLayout(context);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -429,7 +632,7 @@ public final class AdmissionModal {
                 new LinearLayout.LayoutParams(theme.dp(28), theme.dp(28)));
         col.addView(iconCircle);
 
-        tvDoneTitle = theme.makeSectionTitle("建档完成");
+        tvDoneTitle = theme.makeSectionTitle(UiI18n.pick(lang, "建档完成", "Admission Complete"));
         tvDoneTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         col.addView(tvDoneTitle);
 
@@ -439,7 +642,6 @@ public final class AdmissionModal {
         theme.applyTabularNums(tvDoneMeta);
         col.addView(tvDoneMeta);
 
-        // Explanation callout for yellow pending marks
         LinearLayout callout = new LinearLayout(context);
         callout.setOrientation(LinearLayout.VERTICAL);
         callout.setBackground(theme.rounded(UiTheme.COLOR_AMBER_BG, UiTheme.RADIUS_CARD, UiTheme.COLOR_AMBER_BORDER, 1));
@@ -450,7 +652,6 @@ public final class AdmissionModal {
         callout.setLayoutParams(cLp);
 
         tvDoneYellowCount = new TextView(context);
-        tvDoneYellowCount.setText("标黄待核说明");
         tvDoneYellowCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tvDoneYellowCount.setTypeface(Typeface.DEFAULT_BOLD);
         tvDoneYellowCount.setTextColor(UiTheme.COLOR_AMBER_TEXT);
@@ -458,7 +659,9 @@ public final class AdmissionModal {
         callout.addView(tvDoneYellowCount);
 
         TextView tvRule = new TextView(context);
-        tvRule.setText("标黄 = AI 按模板推断，核对后点一键确认转正常黑字");
+        tvRule.setText(UiI18n.pick(lang,
+                "标黄 = AI 按模板推断或未提及项，核对后点确认转正常黑字",
+                "Yellow highlight = unverified item; tap to verify or edit into plain text"));
         tvRule.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tvRule.setTextColor(UiTheme.COLOR_AMBER_TEXT);
         tvRule.setPadding(0, theme.dp(6), 0, 0);
@@ -470,13 +673,13 @@ public final class AdmissionModal {
         btnRow.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button btnNext = theme.makeSecondaryButton("继续登记下一位");
+        Button btnNext = theme.makeSecondaryButton(UiI18n.pick(lang, "继续登记下一位", "Admit Next"));
         LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nLp.rightMargin = theme.dp(10);
         btnNext.setLayoutParams(nLp);
         btnNext.setOnClickListener(v -> resetFormForNext());
 
-        Button btnView = theme.makePrimaryButton("查看患者与文书");
+        Button btnView = theme.makePrimaryButton(UiI18n.pick(lang, "查看患者与文书", "Open Clinical Note"));
         btnView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnView.setOnClickListener(v -> {
             if (createdPatientId != null) {
@@ -504,7 +707,7 @@ public final class AdmissionModal {
                 if (!isDialogAlive()) return;
                 capturedOcrTexts.add(extractedText);
                 updateCapturedSummaries();
-                coordinator.toast("报告识别完成，已加入建档素材");
+                coordinator.toast(UiI18n.pick(lang(), "报告识别完成，已加入建档素材", "OCR extract added"));
             }
 
             @Override
@@ -522,7 +725,7 @@ public final class AdmissionModal {
                 TextView tv = (convertView instanceof TextView) ? (TextView) convertView : new TextView(context);
                 String val = getItem(position);
                 tv.setText((val != null ? val : "") + " ▾");
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
                 tv.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
                 tv.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
                 tv.setSingleLine(true);
@@ -558,20 +761,29 @@ public final class AdmissionModal {
     }
 
     private void updateCapturedSummaries() {
+        String lang = lang();
         if (capturedSegments.isEmpty()) {
-            tvVoiceSummary.setText("先开口说一遍患者信息与病情，自动填入下方表单");
+            tvVoiceSummary.setText(UiI18n.pick(lang,
+                    "先开口说一遍患者信息与病情，自动填入下方表单",
+                    "Dictate patient info and HPI to auto-fill fields below"));
             if (btnReExtract != null) btnReExtract.setVisibility(View.GONE);
         } else {
             String first = capturedSegments.get(0).text;
             if (first.length() > 30) first = first.substring(0, 30) + "...";
-            tvVoiceSummary.setText("已采集 " + capturedSegments.size() + " 段对话：" + first);
+            tvVoiceSummary.setText(UiI18n.pick(lang,
+                    "已采集 " + capturedSegments.size() + " 段对话：" + first,
+                    capturedSegments.size() + " segments captured: " + first));
             if (btnReExtract != null) btnReExtract.setVisibility(View.VISIBLE);
         }
 
         if (capturedOcrTexts.isEmpty()) {
-            tvOcrSummary.setText("尚未采集报告图片，支持高清拍照与相册识别");
+            tvOcrSummary.setText(UiI18n.pick(lang,
+                    "尚未采集报告图片，支持高清拍照与相册识别",
+                    "No report scanned yet; supports HD camera and gallery OCR"));
         } else {
-            tvOcrSummary.setText("已识别 " + capturedOcrTexts.size() + " 份检验/影像报告");
+            tvOcrSummary.setText(UiI18n.pick(lang,
+                    "已识别 " + capturedOcrTexts.size() + " 份检验/影像报告",
+                    capturedOcrTexts.size() + " report(s) scanned"));
         }
     }
 
@@ -590,15 +802,13 @@ public final class AdmissionModal {
         extractingInfo = true;
         if (btnReExtract != null) btnReExtract.setEnabled(false);
         tvExtractStatus.setVisibility(View.VISIBLE);
-        tvExtractStatus.setText("正在从录音自动提取基础信息...");
+        tvExtractStatus.setText(UiI18n.pick(lang(),
+                "正在从录音自动提取基础信息...",
+                "Extracting patient details from transcript..."));
 
         AppCoordinator.ApiConfig api = coordinator.getApiConfig();
         AiMedicalClient.extractPatientInfo(
-                api.preset,
-                api.baseUrl,
-                api.chatModel,
-                api.apiKey,
-                rawTranscript,
+                api.preset, api.baseUrl, api.chatModel, api.apiKey, rawTranscript,
                 new AiMedicalClient.PatientInfoCallback() {
                     @Override
                     public void onSuccess(PatientInfoExtractor.ExtractedPatientInfo info) {
@@ -617,7 +827,9 @@ public final class AdmissionModal {
                             if (!isDialogAlive()) return;
                             if (btnReExtract != null) btnReExtract.setEnabled(true);
                             tvExtractStatus.setVisibility(View.VISIBLE);
-                            tvExtractStatus.setText("未从录音中识别出完整基础信息，请手动填写或重新提取");
+                            tvExtractStatus.setText(UiI18n.pick(lang(),
+                                    "未从录音中识别出完整基础信息，请手动填写或重新提取",
+                                    "Incomplete voice extraction; fill manually or retry."));
                         });
                     }
                 });
@@ -625,194 +837,236 @@ public final class AdmissionModal {
 
     private void applyExtractedInfo(PatientInfoExtractor.ExtractedPatientInfo info) {
         if (info == null) return;
+        String lang = lang();
         int filledCount = 0;
-        if (!info.bedNo.isEmpty()) {
-            etBed.setText(info.bedNo);
-            filledCount++;
-        }
-        if (!info.name.isEmpty()) {
-            etName.setText(info.name);
-            filledCount++;
-        }
-        if ("男".equals(info.gender)) {
-            spGender.setSelection(0, false);
-            filledCount++;
-        } else if ("女".equals(info.gender)) {
-            spGender.setSelection(1, false);
-            filledCount++;
-        }
-        if (!info.age.isEmpty()) {
-            etAge.setText(info.age);
-            filledCount++;
-        }
-        if (!info.admNo.isEmpty()) {
-            etAdmNo.setText(info.admNo);
-            filledCount++;
-        }
-        if (!info.diagnosis.isEmpty()) {
-            etDiagnosis.setText(info.diagnosis);
-            filledCount++;
-        }
-
-        String matchedTplName = "";
-        if (!info.suggestedTemplateKeyword.isEmpty()) {
-            List<PatientStore.CustomTemplate> tpls = coordinator.getStore().templates;
-            for (int i = 0; i < tpls.size(); i++) {
-                PatientStore.CustomTemplate tpl = tpls.get(i);
-                if (tpl.name.equals(info.suggestedTemplateKeyword)
-                        || tpl.name.contains(info.suggestedTemplateKeyword)
-                        || info.suggestedTemplateKeyword.contains(tpl.name)) {
-                    spTemplate.setSelection(i, false);
-                    matchedTplName = tpl.name;
-                    break;
-                }
-            }
-        }
+        if (!info.bedNo.isEmpty()) { etBed.setText(info.bedNo); filledCount++; }
+        if (!info.name.isEmpty()) { etName.setText(info.name); filledCount++; }
+        if ("男".equals(info.gender)) { spGender.setSelection(0, false); filledCount++; }
+        else if ("女".equals(info.gender)) { spGender.setSelection(1, false); filledCount++; }
+        if (!info.age.isEmpty()) { etAge.setText(info.age); filledCount++; }
+        if (!info.admNo.isEmpty()) { etAdmNo.setText(info.admNo); filledCount++; }
+        if (!info.diagnosis.isEmpty()) { etDiagnosis.setText(info.diagnosis); filledCount++; }
 
         tvExtractStatus.setVisibility(View.VISIBLE);
         if (filledCount > 0) {
-            String status = "已从录音自动填入 " + filledCount + " 项基础信息，可核对微调";
-            if (!matchedTplName.isEmpty()) {
-                status += " · 匹配模板「" + matchedTplName + "」";
-            }
+            String status = UiI18n.pick(lang,
+                    "已从录音自动填入 " + filledCount + " 项基础信息，可核对微调",
+                    "Auto-filled " + filledCount + " field(s) from voice; review below");
             tvExtractStatus.setText(status);
             coordinator.toast(status);
         } else {
-            tvExtractStatus.setText("已完成录音转写，未识别出明确基础信息，请手动填写");
+            tvExtractStatus.setText(UiI18n.pick(lang,
+                    "已完成录音转写，未识别出明确基础信息，请手动填写",
+                    "Transcript ready; enter patient fields manually"));
         }
     }
 
     private void submitAdmission() {
         if (submitting) return;
+        String lang = lang();
         String bed = etBed.getText().toString().trim();
         String name = etName.getText().toString().trim();
-        if (bed.isEmpty()) bed = "新床";
+        if (bed.isEmpty()) bed = UiI18n.pick(lang, "新床", "Bed-New");
         if (name.isEmpty()) {
-            coordinator.toast("请填写患者姓名");
+            coordinator.toast(UiI18n.pick(lang, "请填写患者姓名", "Enter patient name"));
             return;
         }
-        int sexIdx = Math.max(0, Math.min(spGender.getSelectedItemPosition(), GENDER_OPTIONS.length - 1));
-        String rawSex = GENDER_OPTIONS[sexIdx];
-        String sex = "未指定".equals(rawSex) ? "" : rawSex;
+        int sexIdx = spGender.getSelectedItemPosition();
+        String sex = sexIdx == 0 ? UiI18n.pick(lang, "男", "M")
+                : (sexIdx == 1 ? UiI18n.pick(lang, "女", "F") : "");
         String age = etAge.getText().toString().trim();
         String admNo = etAdmNo.getText().toString().trim();
         String diag = etDiagnosis.getText().toString().trim();
-        if (diag.isEmpty()) diag = "待明确诊断";
+        if (diag.isEmpty()) diag = UiI18n.pick(lang, "待明确诊断", "Diagnosis Pending");
 
-        // Create and persist patient
+        long now = System.currentTimeMillis();
         PatientStore.Patient p = new PatientStore.Patient();
-        p.id = "p_" + System.currentTimeMillis();
+        p.id = "p_" + now;
         p.bed = bed;
         p.name = name;
         p.sex = sex;
         p.age = age;
         p.admNo = admNo;
         p.diag = diag;
-        p.createdAtMs = System.currentTimeMillis();
+        p.createdAtMs = now;
+        p.admissionAtMs = now;
+
+        // Clinical QC Tags
+        int ctPos = spCaseType != null ? spCaseType.getSelectedItemPosition() : 0;
+        p.caseType = ctPos == 1 ? "A" : ctPos == 2 ? "B" : ctPos == 3 ? "C" : ctPos == 4 ? "D" : "";
+        int sevPos = spSeverity != null ? spSeverity.getSelectedItemPosition() : 0;
+        p.severityLevel = sevPos == 2 ? PatientRecord.SEVERITY_CRITICAL
+                : (sevPos == 1 ? PatientRecord.SEVERITY_SERIOUS : PatientRecord.SEVERITY_STABLE);
+        p.operationGrade = spOpGrade != null ? Math.max(0, Math.min(4, spOpGrade.getSelectedItemPosition())) : 0;
+        p.surgeryAtMs = surgeryAtMs;
+        p.lastInvasiveOpAtMs = lastInvasiveOpAtMs;
+        p.lastTransfusionAtMs = lastTransfusionAtMs;
+        p.lastRescueAtMs = lastRescueAtMs;
+        p.historyConfirmSigned = cbHistorySigned != null && cbHistorySigned.isChecked();
+
         coordinator.getStore().patients.add(0, p);
         coordinator.getStore().save();
         createdPatientId = p.id;
         coordinator.setActivePatientById(p.id);
 
-        // Sync captured materials into WorkSessionState
         coordinator.getSession().clearPatientDraft();
         coordinator.getSession().setActivePatientId(p.id);
         coordinator.getSession().addPendingTranscriptSegments(capturedSegments);
         for (String o : capturedOcrTexts) coordinator.getSession().addPendingOcrText(o);
 
         boolean includeFirstCourse = cbIncludeFirstCourse.isChecked();
-        List<PatientStore.CustomTemplate> tpls = coordinator.getStore().templates;
-        int tplIdx = Math.max(0, Math.min(spTemplate.getSelectedItemPosition(), Math.max(0, tpls.size() - 1)));
-        PatientStore.CustomTemplate selectedTpl = tpls.isEmpty() ? null : tpls.get(tplIdx);
-        String tplName = selectedTpl != null ? selectedTpl.name : "入院记录";
-        String tplFormat = selectedTpl != null ? selectedTpl.content : "【主诉】\n【现病史】\n【既往史】\n【体格检查】\n【辅助检查】\n【初步诊断】\n【诊疗计划】";
-
         AppCoordinator.ApiConfig api = coordinator.getApiConfig();
         if (api.apiKey.trim().isEmpty()) {
-            // No API key yet: create clean template draft with yellow markers and show completion page
-            String fallbackDraft = buildLocalDraftWithYellowMarks(p, includeFirstCourse);
-            saveGeneratedAdmissionDocs(p, tplName, fallbackDraft, includeFirstCourse);
+            String fallbackDraft = buildLocalDraftWithYellowMarks(p, includeFirstCourse, lang);
+            saveGeneratedAdmissionDocs(p, fallbackDraft, includeFirstCourse);
             showCompletionPage(p, fallbackDraft, includeFirstCourse, true);
             return;
         }
 
         StringBuilder notes = new StringBuilder();
-        notes.append("患者信息：").append(p.displayLabel());
-        if (!p.admNo.isEmpty()) notes.append("，住院号：").append(p.admNo);
-        notes.append("，初步诊断：").append(p.diag).append("\n");
+        notes.append(UiI18n.pick(lang, "患者信息：", "Patient: ")).append(p.displayLabel());
+        if (!p.admNo.isEmpty()) notes.append(UiI18n.pick(lang, "，住院号：", ", ID: ")).append(p.admNo);
+        notes.append(UiI18n.pick(lang, "，初步诊断：", ", Preliminary Dx: ")).append(p.diag).append("\n");
         if (!capturedSegments.isEmpty()) {
-            notes.append("\n【问诊录音转写】\n").append(DiarizedSegment.formatTranscript(capturedSegments)).append("\n");
+            notes.append(UiI18n.pick(lang, "\n【问诊录音转写】\n", "\n[Voice Transcript]\n"))
+                    .append(DiarizedSegment.formatTranscript(capturedSegments)).append("\n");
         }
         if (!capturedOcrTexts.isEmpty()) {
-            notes.append("\n【检验影像报告 OCR】\n");
+            notes.append(UiI18n.pick(lang, "\n【检验影像报告 OCR】\n", "\n[Report OCR]\n"));
             for (String s : capturedOcrTexts) notes.append("- ").append(s).append("\n");
         }
-
-        MedicalPromptBuilder.GenerationMode mode = includeFirstCourse
-                ? MedicalPromptBuilder.GenerationMode.ADMISSION_WITH_FIRST_COURSE
-                : MedicalPromptBuilder.GenerationMode.ADMISSION_RECORD;
 
         submitting = true;
         if (dialog != null) dialog.setCancelable(false);
         btnSubmit.setEnabled(false);
-        btnSubmit.setText(includeFirstCourse ? "正在生成入院记录与首次病程..." : "正在生成入院记录...");
+        btnSubmit.setText(UiI18n.pick(lang,
+                includeFirstCourse ? "正在生成入院记录与首次病程..." : "正在生成入院记录...",
+                includeFirstCourse ? "Drafting Admission & Initial Notes..." : "Drafting Admission Note..."));
 
-        AiMedicalClient.generateRecordStream(
-                api.preset,
-                api.baseUrl,
-                api.chatModel,
-                api.apiKey,
-                tplName,
-                tplFormat,
-                mode,
-                includeFirstCourse,
-                notes.toString(),
-                null,
-                coordinator.getStore().getMaskPhoneAndId(),
+        AiMedicalClient.StreamCallback streamCb = new AiMedicalClient.StreamCallback() {
+            @Override
+            public void onDelta(String chunk) {}
+
+            @Override
+            public void onComplete(String fullText) {
+                coordinator.runOnUi(() -> {
+                    submitting = false;
+                    if (dialog != null) dialog.setCancelable(true);
+                    saveGeneratedAdmissionDocs(p, fullText, includeFirstCourse);
+                    if (!isDialogAlive()) return;
+                    btnSubmit.setEnabled(true);
+                    btnSubmit.setText(UiI18n.pick(lang, "建档并生成入院记录", "Admit & Draft Admission Note"));
+                    showCompletionPage(p, fullText, includeFirstCourse, false);
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                coordinator.runOnUi(() -> {
+                    submitting = false;
+                    if (dialog != null) dialog.setCancelable(true);
+                    String fallback = buildLocalDraftWithYellowMarks(p, includeFirstCourse, lang);
+                    saveGeneratedAdmissionDocs(p, fallback, includeFirstCourse);
+                    coordinator.toast(UiI18n.pick(lang,
+                            "接口生成失败（" + message + "），已保留本地建档与草稿",
+                            "AI draft failed (" + message + "); local draft saved."));
+                    if (!isDialogAlive()) return;
+                    btnSubmit.setEnabled(true);
+                    btnSubmit.setText(UiI18n.pick(lang, "建档并生成入院记录", "Admit & Draft Admission Note"));
+                    showCompletionPage(p, fallback, includeFirstCourse, true);
+                });
+            }
+        };
+
+        if (!includeFirstCourse) {
+            CatalogStreamClient.generateCatalogRecordStream(
+                    api.preset, api.baseUrl, api.chatModel, api.apiKey,
+                    "admission_record", lang, notes.toString(), null,
+                    coordinator.getStore().getMaskPhoneAndId(), streamCb);
+        } else if (isEnglish(lang)) {
+            generateEnglishAdmissionCoWrite(
+                    api, notes.toString(), coordinator.getStore().getMaskPhoneAndId(), streamCb);
+        } else {
+            MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.ADMISSION_WITH_FIRST_COURSE;
+            AiMedicalClient.generateRecordStream(
+                    api.preset, api.baseUrl, api.chatModel, api.apiKey,
+                    UiI18n.pick(lang, "入院记录", "Admission Note"),
+                    "【主诉】\n【现病史】\n【既往史】\n【体格检查】\n【辅助检查】\n【初步诊断】\n【诊疗计划】",
+                    mode, true, notes.toString(), null,
+                    coordinator.getStore().getMaskPhoneAndId(), streamCb);
+        }
+    }
+
+    private static boolean isEnglish(String lang) {
+        return lang != null && lang.trim().toLowerCase(Locale.ROOT).startsWith("en");
+    }
+
+    /**
+     * English admission co-write runs through the bilingual catalog prompt/client twice so both
+     * canonical documents use their own English skeleton, factuality rules and {{VERIFY:...}}.
+     */
+    private void generateEnglishAdmissionCoWrite(
+            AppCoordinator.ApiConfig api,
+            String notes,
+            boolean maskPhoneAndId,
+            AiMedicalClient.StreamCallback outerCallback) {
+        CatalogStreamClient.generateCatalogRecordStream(
+                api.preset, api.baseUrl, api.chatModel, api.apiKey,
+                "admission_record", "en", notes, null, maskPhoneAndId,
                 new AiMedicalClient.StreamCallback() {
                     @Override
-                    public void onDelta(String chunk) {
-                        // Streaming in progress
-                    }
+                    public void onDelta(String chunk) {}
 
                     @Override
-                    public void onComplete(String fullText) {
-                        coordinator.runOnUi(() -> {
-                            submitting = false;
-                            if (dialog != null) dialog.setCancelable(true);
-                            saveGeneratedAdmissionDocs(p, tplName, fullText, includeFirstCourse);
-                            if (!isDialogAlive()) return;
-                            btnSubmit.setEnabled(true);
-                            btnSubmit.setText("建档并生成入院记录");
-                            showCompletionPage(p, fullText, includeFirstCourse, false);
-                        });
+                    public void onComplete(String admissionText) {
+                        String admissionDraft = admissionText != null ? admissionText.trim() : "";
+                        CatalogStreamClient.generateCatalogRecordStream(
+                                api.preset, api.baseUrl, api.chatModel, api.apiKey,
+                                "first_course", "en", notes, admissionDraft, maskPhoneAndId,
+                                new AiMedicalClient.StreamCallback() {
+                                    @Override
+                                    public void onDelta(String chunk) {}
+
+                                    @Override
+                                    public void onComplete(String firstCourseText) {
+                                        String firstCourseDraft = firstCourseText != null
+                                                ? firstCourseText.trim() : "";
+                                        String combined;
+                                        if (admissionDraft.isEmpty()) {
+                                            combined = firstCourseDraft;
+                                        } else if (firstCourseDraft.isEmpty()) {
+                                            combined = admissionDraft;
+                                        } else {
+                                            combined = admissionDraft + "\n\n" + firstCourseDraft;
+                                        }
+                                        outerCallback.onComplete(combined);
+                                    }
+
+                                    @Override
+                                    public void onError(String message) {
+                                        outerCallback.onError(message);
+                                    }
+                                });
                     }
 
                     @Override
                     public void onError(String message) {
-                        coordinator.runOnUi(() -> {
-                            submitting = false;
-                            if (dialog != null) dialog.setCancelable(true);
-                            String fallback = buildLocalDraftWithYellowMarks(p, includeFirstCourse);
-                            saveGeneratedAdmissionDocs(p, tplName, fallback, includeFirstCourse);
-                            coordinator.toast("接口生成失败（" + message + "），已保留本地建档与草稿");
-                            if (!isDialogAlive()) return;
-                            btnSubmit.setEnabled(true);
-                            btnSubmit.setText("建档并生成入院记录");
-                            showCompletionPage(p, fallback, includeFirstCourse, true);
-                        });
+                        outerCallback.onError(message);
                     }
                 });
     }
 
-    private void saveGeneratedAdmissionDocs(PatientStore.Patient p, String tplName, String text, boolean includeFirstCourse) {
+    private void saveGeneratedAdmissionDocs(PatientStore.Patient p, String text, boolean includeFirstCourse) {
         long now = System.currentTimeMillis();
-        String docTitle = includeFirstCourse ? (tplName + " + 首次病程") : tplName;
+        String docType = includeFirstCourse ? "admission_record + first_course" : "admission_record";
         PatientStore.DocRecord doc = new PatientStore.DocRecord(
-                null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), docTitle, text, now, now);
+                null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), docType, text, now, now);
         p.docs.add(0, doc);
         p.draftText = "";
-        p.clearDraftForDocType("入院记录");
+        AppCoordinator.clearCanonicalDraftKeys(p, "admission_record");
+        if (includeFirstCourse) {
+            AppCoordinator.clearCanonicalDraftKeys(p, "first_course");
+        }
         coordinator.getStore().save();
         coordinator.bindDocInWorkbench(doc);
         coordinator.refreshAllTabs();
@@ -820,12 +1074,17 @@ public final class AdmissionModal {
 
     private void showCompletionPage(PatientStore.Patient p, String generatedText,
                                     boolean includeFirstCourse, boolean isLocalDraft) {
+        String lang = lang();
         int pending = YellowMarkEngine.countPending(generatedText);
-        tvDoneTitle.setText("建档完成");
-        String docDesc = includeFirstCourse ? "入院记录 + 首次病程记录" : "入院记录";
-        tvDoneMeta.setText(p.displayLabel() + " · 已生成「" + docDesc + "」"
-                + (isLocalDraft ? "（本地模板草稿）" : ""));
-        tvDoneYellowCount.setText("本次文书含 " + pending + " 处标黄待核内容");
+        tvDoneTitle.setText(UiI18n.pick(lang, "建档完成", "Admission Complete"));
+        String docDesc = includeFirstCourse
+                ? UiI18n.pick(lang, "入院记录 + 首次病程记录", "Admission Note + Initial Progress")
+                : UiI18n.pick(lang, "入院记录", "Admission Note");
+        tvDoneMeta.setText(p.displayLabel() + " · " + docDesc
+                + (isLocalDraft ? UiI18n.pick(lang, "（本地模板草稿）", " (Local Draft)") : ""));
+        tvDoneYellowCount.setText(UiI18n.pick(lang,
+                "本次文书含 " + pending + " 处标黄待核内容",
+                pending + " unverified highlight(s) in this draft"));
         formStage.setVisibility(View.GONE);
         doneStage.setVisibility(View.VISIBLE);
     }
@@ -837,6 +1096,15 @@ public final class AdmissionModal {
         etAge.setText("");
         etAdmNo.setText("");
         etDiagnosis.setText("");
+        if (spCaseType != null) spCaseType.setSelection(0, false);
+        if (spSeverity != null) spSeverity.setSelection(0, false);
+        if (spOpGrade != null) spOpGrade.setSelection(0, false);
+        if (cbHistorySigned != null) cbHistorySigned.setChecked(false);
+        surgeryAtMs = 0L;
+        lastInvasiveOpAtMs = 0L;
+        lastTransfusionAtMs = 0L;
+        lastRescueAtMs = 0L;
+        refreshQcEventButtons();
         cbIncludeFirstCourse.setChecked(false);
         capturedSegments.clear();
         capturedOcrTexts.clear();
@@ -851,7 +1119,16 @@ public final class AdmissionModal {
         formStage.setVisibility(View.VISIBLE);
     }
 
-    private String buildLocalDraftWithYellowMarks(PatientStore.Patient p, boolean includeFirstCourse) {
+    private String buildLocalDraftWithYellowMarks(PatientStore.Patient p, boolean includeFirstCourse, String lang) {
+        if (UiI18n.isEn(lang)) {
+            StringBuilder sb = new StringBuilder();
+            appendEnglishCatalogSkeletonDraft(sb, "admission_record", p);
+            if (includeFirstCourse) {
+                sb.append("\n\n");
+                appendEnglishCatalogSkeletonDraft(sb, "first_course", p);
+            }
+            return sb.toString();
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("【主诉】").append("{{待核:因").append(p.diag).append("入院，待补充具体病程时间}}\n");
         sb.append("【现病史】");
@@ -877,5 +1154,65 @@ public final class AdmissionModal {
             sb.append("【拟诊讨论】{{待核:结合主诉及查体拟诊").append(p.diag).append("，待辅助检查回报进一步明确}}");
         }
         return sb.toString();
+    }
+
+    private void appendEnglishCatalogSkeletonDraft(
+            StringBuilder sb, String docTypeId, PatientStore.Patient p) {
+        ClinicalDocumentSpec spec = ClinicalDocCatalog.getById(docTypeId);
+        String skeleton = spec != null ? spec.skeletonEn : "";
+        String[] headings = skeleton.split("\\n");
+        String caseType = PatientRecord.normalizeCaseType(p.caseType);
+        for (int i = 0; i < headings.length; i++) {
+            String heading = headings[i].trim();
+            if (heading.isEmpty()) continue;
+            if (i > 0) sb.append('\n');
+            sb.append(heading).append(' ');
+            String lower = heading.toLowerCase(Locale.ROOT);
+            if (lower.contains("chief complaint")) {
+                sb.append("{{VERIFY:Admitted for ").append(p.diag).append("; confirm exact duration}}");
+            } else if (lower.contains("present illness")) {
+                if (!capturedSegments.isEmpty()) {
+                    sb.append(DiarizedSegment.formatTranscript(capturedSegments));
+                } else {
+                    sb.append("{{VERIFY:Summarize onset, course, and outside studies with exact institution name}}");
+                }
+            } else if (lower.contains("past medical")) {
+                sb.append("{{VERIFY:Confirm chronic illnesses, medications, surgeries, transfusions, and allergies}}");
+            } else if (lower.contains("personal history")) {
+                sb.append("{{VERIFY:Confirm smoking, alcohol, occupation, and exposure history}}");
+            } else if (lower.contains("marital")) {
+                sb.append("{{VERIFY:Confirm marital, reproductive, and menstrual history as applicable}}");
+            } else if (lower.contains("family history")) {
+                sb.append("{{VERIFY:Confirm relevant family medical history}}");
+            } else if (lower.contains("physical examination")) {
+                sb.append("{{VERIFY:Confirm admission vital signs and general physical examination}}");
+            } else if (lower.contains("specialist examination")) {
+                sb.append("{{VERIFY:Confirm focused specialist examination findings}}");
+            } else if (lower.contains("auxiliary examination")) {
+                if (!capturedOcrTexts.isEmpty()) {
+                    for (int j = 0; j < capturedOcrTexts.size(); j++) {
+                        if (j > 0) sb.append("; ");
+                        sb.append(capturedOcrTexts.get(j));
+                    }
+                } else {
+                    sb.append("{{VERIFY:Confirm available laboratory, ECG, and imaging results}}");
+                }
+            } else if (lower.contains("preliminary diagnosis")) {
+                sb.append(p.diag);
+            } else if (lower.contains("case summary")) {
+                sb.append(p.bed).append(' ').append(p.name)
+                        .append(", preliminary diagnosis: ").append(p.diag).append('.');
+            } else if (lower.contains("diagnostic basis")) {
+                sb.append("{{VERIFY:Document history, exam, and test evidence supporting ").append(p.diag).append("}}");
+            } else if (lower.contains("differential diagnosis")) {
+                sb.append("{{VERIFY:Document key differential diagnoses and supporting/opposing points}}");
+            } else if (lower.contains("case classification")) {
+                sb.append(caseType.isEmpty() ? "{{VERIFY:Confirm A/B/C/D case classification}}" : ("Type " + caseType));
+            } else if (lower.contains("treatment plan")) {
+                sb.append("{{VERIFY:Complete admission workup, monitoring, and targeted treatment plan}}");
+            } else {
+                sb.append("{{VERIFY:Confirm clinical details}}");
+            }
+        }
     }
 }

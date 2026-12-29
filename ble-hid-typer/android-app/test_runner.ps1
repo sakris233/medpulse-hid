@@ -47,6 +47,11 @@ if (-not (Test-Path $wave5Test)) {
     Write-Error "Missing Wave5 test suite: $wave5Test"
     exit 1
 }
+$wave6Test = "$testsDir\Wave6Tests.java"
+if (-not (Test-Path $wave6Test)) {
+    Write-Error "Missing Wave6 test suite: $wave6Test"
+    exit 1
+}
 $javaFiles += Get-ChildItem -Path $testsDir -Recurse -Filter "*.java" | Sort-Object FullName | ForEach-Object { Resolve-Path -Relative $_.FullName }
 
 if ($javaFiles.Count -eq 0) {
@@ -65,7 +70,7 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "[2/2] Running pure Java unit tests (Wave 0 + Wave 1A + Wave 1B + Wave 4 + Wave 5 via AllTests)..."
+Write-Host "[2/2] Running pure Java unit tests (Wave 0 + Wave 1A + Wave 1B + Wave 4 + Wave 5 + Wave 6 via AllTests)..."
 & java "-Dfile.encoding=UTF-8" -cp $outDir com.bletyper.app.tests.AllTests
 $testExitCode = $LASTEXITCODE
 $sw.Stop()

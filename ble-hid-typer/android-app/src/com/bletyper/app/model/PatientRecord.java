@@ -12,6 +12,9 @@ import java.util.Map;
 public class PatientRecord {
     public static final String STATUS_ADMITTED = "在院";
     public static final String STATUS_DISCHARGED = "已出院";
+    public static final String SEVERITY_STABLE = "STABLE";
+    public static final String SEVERITY_SERIOUS = "SERIOUS";
+    public static final String SEVERITY_CRITICAL = "CRITICAL";
 
     public String id;
     public String bedNo;
@@ -24,8 +27,29 @@ public class PatientRecord {
     public String templateId;
     public String status;
     public long createdAtMs;
+    /**
+     * Effective admission timestamp in epoch milliseconds. When this value is non-positive,
+     * {@link #getEffectiveAdmissionAtMs()} falls back to {@link #createdAtMs}.
+     */
+    public long admissionAtMs;
     /** Discharge timestamp in epoch milliseconds; 0 means not discharged or legacy unknown. */
     public long dischargedAtMs;
+    /** A/B/C/D inpatient case classification; blank means not yet classified. */
+    public String caseType;
+    /** STABLE, SERIOUS, or CRITICAL; legacy/default value is STABLE. */
+    public String severityLevel;
+    /** Time of surgery/intervention, or 0 when none is recorded. */
+    public long surgeryAtMs;
+    /** Operation grade 0..4; values outside that range are clamped by the getter. */
+    public int operationGrade;
+    /** Most recent invasive-procedure event used by the 8-hour completion rule. */
+    public long lastInvasiveOpAtMs;
+    /** Most recent transfusion event used by the 24-48 hour outcome-evaluation rule. */
+    public long lastTransfusionAtMs;
+    /** Most recent resuscitation event used by the 6-hour completion rule. */
+    public long lastRescueAtMs;
+    /** Whether the patient/family history narrator confirmation has been signed. */
+    public boolean historyConfirmSigned;
     public List<ClinicalDoc> records;
     public String draftText;
     /**
@@ -46,7 +70,16 @@ public class PatientRecord {
         this.templateId = "";
         this.status = STATUS_ADMITTED;
         this.createdAtMs = 0L;
+        this.admissionAtMs = 0L;
         this.dischargedAtMs = 0L;
+        this.caseType = "";
+        this.severityLevel = SEVERITY_STABLE;
+        this.surgeryAtMs = 0L;
+        this.operationGrade = 0;
+        this.lastInvasiveOpAtMs = 0L;
+        this.lastTransfusionAtMs = 0L;
+        this.lastRescueAtMs = 0L;
+        this.historyConfirmSigned = false;
         this.records = new ArrayList<>();
         this.draftText = "";
         this.docTypeDrafts = new LinkedHashMap<>();
@@ -123,6 +156,79 @@ public class PatientRecord {
 
     public boolean isDischarged() {
         return STATUS_DISCHARGED.equals(this.status);
+    }
+
+    /** Returns the normalized A/B/C/D case type, or an empty string for an unset/invalid value. */
+    public String getCaseType() {
+        return normalizeCaseType(this.caseType);
+    }
+
+    public void setCaseType(String value) {
+        this.caseType = normalizeCaseType(value);
+    }
+
+    public static String normalizeCaseType(String value) {
+        String normalized = value == null ? "" : value.trim().toUpperCase(java.util.Locale.ROOT);
+        return "A".equals(normalized) || "B".equals(normalized)
+                || "C".equals(normalized) || "D".equals(normalized) ? normalized : "";
+    }
+
+    /** Returns a safe severity value; unknown or null input falls back to STABLE. */
+    public String getSeverityLevel() {
+        return normalizeSeverityLevel(this.severityLevel);
+    }
+
+    public void setSeverityLevel(String value) {
+        this.severityLevel = normalizeSeverityLevel(value);
+    }
+
+    public static String normalizeSeverityLevel(String value) {
+        String normalized = value == null ? "" : value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (SEVERITY_SERIOUS.equals(normalized)) return SEVERITY_SERIOUS;
+        if (SEVERITY_CRITICAL.equals(normalized)) return SEVERITY_CRITICAL;
+        return SEVERITY_STABLE;
+    }
+
+    /** Admission time, falling back to legacy creation time when no explicit admission was stored. */
+    public long getEffectiveAdmissionAtMs() {
+        return this.admissionAtMs > 0L ? this.admissionAtMs : Math.max(0L, this.createdAtMs);
+    }
+
+    public long getEffectiveAdmissionTimeMs() {
+        return getEffectiveAdmissionAtMs();
+    }
+
+    public long getSurgeryAtMs() {
+        return Math.max(0L, this.surgeryAtMs);
+    }
+
+    /** Returns the operation grade clamped to the valid 0..4 range. */
+    public int getOperationGrade() {
+        return Math.max(0, Math.min(4, this.operationGrade));
+    }
+
+    public void setOperationGrade(int value) {
+        this.operationGrade = Math.max(0, Math.min(4, value));
+    }
+
+    public long getLastInvasiveOpAtMs() {
+        return Math.max(0L, this.lastInvasiveOpAtMs);
+    }
+
+    public long getLastTransfusionAtMs() {
+        return Math.max(0L, this.lastTransfusionAtMs);
+    }
+
+    public long getLastRescueAtMs() {
+        return Math.max(0L, this.lastRescueAtMs);
+    }
+
+    public boolean isHistoryConfirmSigned() {
+        return this.historyConfirmSigned;
+    }
+
+    public void setHistoryConfirmSigned(boolean value) {
+        this.historyConfirmSigned = value;
     }
 
     public int countRecordPendingYellow() {

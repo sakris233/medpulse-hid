@@ -62,6 +62,8 @@ public final class LibraryTabView {
     private LinearLayout diseaseListContainer;
 
     // Custom Templates
+    private TextView tvCustomTplHint;
+    private Button btnNewCustomTpl;
     private LinearLayout customTplContainer;
 
     private int activeSection = SEC_DRUGS;
@@ -114,10 +116,11 @@ public final class LibraryTabView {
         card.addView(tvMsg);
 
         if (onRetry != null) {
+            String lang = coordinator.getAppLanguage();
             LinearLayout btnRow = new LinearLayout(context);
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             btnRow.setGravity(Gravity.START);
-            Button btnRetry = theme.makeCompactButton("重试加载", theme.accentColor(), android.graphics.Color.WHITE);
+            Button btnRetry = theme.makeCompactButton(UiI18n.t(lang, "retry"), theme.accentColor(), android.graphics.Color.WHITE);
             btnRetry.setOnClickListener(v -> onRetry.run());
             btnRow.addView(btnRetry);
             card.addView(btnRow);
@@ -170,12 +173,33 @@ public final class LibraryTabView {
     }
 
     private void updateSectionUi() {
+        String lang = coordinator.getAppLanguage();
+        String[] tabNames = {
+                UiI18n.pick(lang, "药品库", "Drugs"),
+                UiI18n.pick(lang, "范文库", "Samples"),
+                UiI18n.pick(lang, "病种库", "Diseases"),
+                UiI18n.pick(lang, "自定义模板", "Templates")
+        };
         for (int i = 0; i < 4; i++) {
             boolean act = (i == activeSection);
             secPanes[i].setVisibility(act ? View.VISIBLE : View.GONE);
+            segTabs[i].setText(tabNames[i]);
             segTabs[i].setBackground(act ? theme.rounded(UiTheme.COLOR_CARD, 8) : null);
             segTabs[i].setTextColor(act ? theme.accentColor() : UiTheme.COLOR_TEXT_SECONDARY);
             segTabs[i].setTypeface(act ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+        if (etDrugSearch != null) {
+            etDrugSearch.setHint(UiI18n.pick(lang, "检索药品名、拼音或适应证", "Search drug name, pinyin, or indication"));
+        }
+        if (etDiseaseSearch != null) {
+            etDiseaseSearch.setHint(UiI18n.pick(lang, "检索西医诊断、中医病名或科室", "Search diagnosis, TCM term, or department"));
+        }
+        if (tvCustomTplHint != null) {
+            tvCustomTplHint.setText(UiI18n.pick(lang, "支持新建、编辑、删除与 AI 拍照提取", "Create, edit, delete, or extract via OCR"));
+        }
+        if (btnNewCustomTpl != null) {
+            btnNewCustomTpl.setText(UiI18n.pick(lang, "新建模板", "New Template"));
+            btnNewCustomTpl.setBackground(theme.rounded(theme.accentColor(), 8));
         }
     }
 
@@ -212,18 +236,19 @@ public final class LibraryTabView {
     }
 
     private void renderDrugs(String query) {
+        String lang = coordinator.getAppLanguage();
         OfflineDataRepo repo = coordinator.getRepo();
         OfflineDataRepo.LoadState state = repo.getDrugState();
         int count = repo.getDrugCount();
         drugListContainer.removeAllViews();
 
         if (state == OfflineDataRepo.LoadState.FAILED) {
-            tvDrugStat.setText("离线药品库加载失败");
+            tvDrugStat.setText(UiI18n.pick(lang, "离线药品库加载失败", "Failed to load offline drug database"));
             tvDrugStat.setTextColor(UiTheme.COLOR_RED_TEXT);
             String err = repo.getDrugError();
             drugListContainer.addView(buildStatusMessageCard(
-                    "离线药品库加载失败",
-                    (err == null || err.isEmpty()) ? "无法读取离线药品索引，请点击重试。" : err,
+                    UiI18n.pick(lang, "离线药品库加载失败", "Drug Database Load Failed"),
+                    (err == null || err.isEmpty()) ? UiI18n.pick(lang, "无法读取离线药品索引，请点击重试。", "Unable to read offline drug index. Tap Retry.") : err,
                     true,
                     () -> repo.retryDrugsAsync(() -> coordinator.runOnUi(this::refresh))));
             return;
@@ -233,24 +258,26 @@ public final class LibraryTabView {
             if (state == OfflineDataRepo.LoadState.IDLE) {
                 repo.preloadAsync(false);
             }
-            tvDrugStat.setText("离线药品索引加载中...");
+            tvDrugStat.setText(UiI18n.pick(lang, "离线药品索引加载中...", "Loading offline drug index..."));
             tvDrugStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
             drugListContainer.addView(buildStatusMessageCard(
-                    "正在加载离线药品库",
-                    "正在后台读取 20,031 种离线药品说明书索引，请稍候...",
+                    UiI18n.pick(lang, "正在加载离线药品库", "Loading Drug Database"),
+                    UiI18n.pick(lang, "正在后台读取 20,031 种离线药品说明书索引，请稍候...", "Reading 20,031 offline drug monographs..."),
                     false,
                     null));
             return;
         }
 
-        tvDrugStat.setText("离线药品库共 " + count + " 种说明书 · 断网可用");
+        tvDrugStat.setText(UiI18n.pick(lang,
+                "离线药品库共 " + count + " 种说明书 · 断网可用",
+                count + " offline drug monographs · Available offline"));
         tvDrugStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
 
         List<OfflineDataRepo.DrugSummary> results = repo.searchDrugs(query, 35);
         if (results.isEmpty()) {
             drugListContainer.addView(buildStatusMessageCard(
-                    "未检索到匹配药品",
-                    "请尝试输入其他药品通用名、拼音首字母或适应证关键词。",
+                    UiI18n.pick(lang, "未检索到匹配药品", "No Matching Drugs"),
+                    UiI18n.pick(lang, "请尝试输入其他药品通用名、拼音首字母或适应证关键词。", "Try another generic name, pinyin, or indication."),
                     false,
                     null));
             return;
@@ -330,6 +357,7 @@ public final class LibraryTabView {
     }
 
     private void renderFanwen() {
+        String lang = coordinator.getAppLanguage();
         OfflineDataRepo repo = coordinator.getRepo();
         OfflineDataRepo.LoadState state = repo.getFanwenState();
         List<String> cats = repo.getTemplateCategories();
@@ -337,12 +365,12 @@ public final class LibraryTabView {
         fanwenListContainer.removeAllViews();
 
         if (state == OfflineDataRepo.LoadState.FAILED) {
-            tvFanwenStat.setText("内置范文库加载失败");
+            tvFanwenStat.setText(UiI18n.pick(lang, "内置范文库加载失败", "Failed to load sample records"));
             tvFanwenStat.setTextColor(UiTheme.COLOR_RED_TEXT);
             String err = repo.getFanwenError();
             fanwenListContainer.addView(buildStatusMessageCard(
-                    "内置范文库加载失败",
-                    (err == null || err.isEmpty()) ? "无法读取内置病历范文库，请点击重试。" : err,
+                    UiI18n.pick(lang, "内置范文库加载失败", "Sample Library Load Failed"),
+                    (err == null || err.isEmpty()) ? UiI18n.pick(lang, "无法读取内置病历范文库，请点击重试。", "Unable to load built-in samples. Tap Retry.") : err,
                     true,
                     () -> repo.retryFanwenAsync(() -> coordinator.runOnUi(this::refresh))));
             return;
@@ -352,11 +380,11 @@ public final class LibraryTabView {
             if (state == OfflineDataRepo.LoadState.IDLE) {
                 repo.preloadAsync(false);
             }
-            tvFanwenStat.setText("内置规范范文加载中...");
+            tvFanwenStat.setText(UiI18n.pick(lang, "内置规范范文加载中...", "Loading sample records..."));
             tvFanwenStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
             fanwenListContainer.addView(buildStatusMessageCard(
-                    "正在加载内置范文库",
-                    "正在读取规范病历范文数据，请稍候...",
+                    UiI18n.pick(lang, "正在加载内置范文库", "Loading Sample Library"),
+                    UiI18n.pick(lang, "正在读取规范病历范文数据，请稍候...", "Reading reference sample records..."),
                     false,
                     null));
             return;
@@ -458,18 +486,19 @@ public final class LibraryTabView {
     }
 
     private void renderDiseases(String query) {
+        String lang = coordinator.getAppLanguage();
         OfflineDataRepo repo = coordinator.getRepo();
         OfflineDataRepo.LoadState state = repo.getDiseaseState();
         int count = repo.getDiseaseCount();
         diseaseListContainer.removeAllViews();
 
         if (state == OfflineDataRepo.LoadState.FAILED) {
-            tvDiseaseStat.setText("病种知识库加载失败");
+            tvDiseaseStat.setText(UiI18n.pick(lang, "病种知识库加载失败", "Failed to load disease knowledge base"));
             tvDiseaseStat.setTextColor(UiTheme.COLOR_RED_TEXT);
             String err = repo.getDiseaseError();
             diseaseListContainer.addView(buildStatusMessageCard(
-                    "病种知识库加载失败",
-                    (err == null || err.isEmpty()) ? "无法读取中西医病种知识库，请点击重试。" : err,
+                    UiI18n.pick(lang, "病种知识库加载失败", "Disease KB Load Failed"),
+                    (err == null || err.isEmpty()) ? UiI18n.pick(lang, "无法读取中西医病种知识库，请点击重试。", "Unable to read disease KB. Tap Retry.") : err,
                     true,
                     () -> repo.retryDiseasesAsync(() -> coordinator.runOnUi(this::refresh))));
             return;
@@ -479,25 +508,27 @@ public final class LibraryTabView {
             if (state == OfflineDataRepo.LoadState.IDLE) {
                 repo.preloadAsync(false);
             }
-            tvDiseaseStat.setText("病种知识库加载中...");
+            tvDiseaseStat.setText(UiI18n.pick(lang, "病种知识库加载中...", "Loading disease knowledge base..."));
             tvDiseaseStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
             diseaseListContainer.addView(buildStatusMessageCard(
-                    "正在加载病种知识库",
-                    "正在后台读取中西医病种知识库，请稍候...",
+                    UiI18n.pick(lang, "正在加载病种知识库", "Loading Disease KB"),
+                    UiI18n.pick(lang, "正在后台读取中西医病种知识库，请稍候...", "Reading clinical disease reference..."),
                     false,
                     null));
             return;
         }
 
         int deptCount = repo.getDiseaseDepartmentCount();
-        tvDiseaseStat.setText((deptCount > 0 ? deptCount : 23) + " 科室 · 共 " + count + " 种中西医病种参考");
+        tvDiseaseStat.setText(UiI18n.pick(lang,
+                (deptCount > 0 ? deptCount : 23) + " 科室 · 共 " + count + " 种中西医病种参考",
+                (deptCount > 0 ? deptCount : 23) + " Depts · " + count + " Diseases"));
         tvDiseaseStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
 
         List<OfflineDataRepo.DiseaseItem> results = repo.searchDiseases(query, 40);
         if (results.isEmpty()) {
             diseaseListContainer.addView(buildStatusMessageCard(
-                    "未检索到匹配病种",
-                    "请尝试输入其他西医诊断、中医病名或科室关键词。",
+                    UiI18n.pick(lang, "未检索到匹配病种", "No Matching Diseases"),
+                    UiI18n.pick(lang, "请尝试输入其他西医诊断、中医病名或科室关键词。", "Try another diagnosis or department keyword."),
                     false,
                     null));
             return;
@@ -538,6 +569,7 @@ public final class LibraryTabView {
     private View buildCustomTemplatesPane() {
         LinearLayout pane = new LinearLayout(context);
         pane.setOrientation(LinearLayout.VERTICAL);
+        String lang = coordinator.getAppLanguage();
 
         LinearLayout topRow = new LinearLayout(context);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -547,13 +579,15 @@ public final class LibraryTabView {
         tLp.bottomMargin = theme.dp(10);
         topRow.setLayoutParams(tLp);
 
-        TextView hint = theme.makeMutedLabel("支持新建、编辑、删除与 AI 拍照提取");
-        hint.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        topRow.addView(hint);
+        tvCustomTplHint = theme.makeMutedLabel(UiI18n.pick(lang,
+                "支持新建、编辑、删除与 AI 拍照提取", "Create, edit, delete, or extract via OCR"));
+        tvCustomTplHint.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(tvCustomTplHint);
 
-        Button btnAdd = theme.makeCompactButton("新建模板", theme.accentColor(), android.graphics.Color.WHITE);
-        btnAdd.setOnClickListener(v -> showTemplateEditorDialog(null));
-        topRow.addView(btnAdd);
+        btnNewCustomTpl = theme.makeCompactButton(
+                UiI18n.pick(lang, "新建模板", "New Template"), theme.accentColor(), android.graphics.Color.WHITE);
+        btnNewCustomTpl.setOnClickListener(v -> showTemplateEditorDialog(null));
+        topRow.addView(btnNewCustomTpl);
         pane.addView(topRow);
 
         ScrollView sv = new ScrollView(context);
@@ -568,6 +602,7 @@ public final class LibraryTabView {
 
     private void renderCustomTemplates() {
         customTplContainer.removeAllViews();
+        String lang = coordinator.getAppLanguage();
         List<PatientStore.CustomTemplate> list = coordinator.getStore().templates;
         PatientStore.CustomTemplate active = coordinator.getActiveTemplate();
 
@@ -585,9 +620,13 @@ public final class LibraryTabView {
             t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             head.addView(t1);
 
-            head.addView(theme.makeBadge(tpl.department, UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY));
+            String deptDisplay = "通用".equals(tpl.department)
+                    ? UiI18n.pick(lang, "通用", "General")
+                    : tpl.department;
+            head.addView(theme.makeBadge(deptDisplay, UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY));
             if (isActive) {
-                TextView actBadge = theme.makeBadge("当前选用", theme.accentSoftBg(), theme.accentColor());
+                TextView actBadge = theme.makeBadge(
+                        UiI18n.pick(lang, "当前选用", "Active"), theme.accentSoftBg(), theme.accentColor());
                 LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 aLp.leftMargin = theme.dp(6);
@@ -605,17 +644,20 @@ public final class LibraryTabView {
             actions.setOrientation(LinearLayout.HORIZONTAL);
             actions.setGravity(Gravity.END);
 
-            Button btnUse = theme.makeCompactButton(isActive ? "已选用" : "设为当前",
+            Button btnUse = theme.makeCompactButton(
+                    isActive ? UiI18n.pick(lang, "已选用", "Selected")
+                            : UiI18n.pick(lang, "设为当前", "Set Active"),
                     isActive ? UiTheme.COLOR_SURFACE : theme.accentSoftBg(),
                     isActive ? UiTheme.COLOR_TEXT_MUTED : theme.accentColor());
             btnUse.setOnClickListener(v -> {
                 coordinator.setActiveTemplateById(tpl.id);
                 coordinator.refreshAllTabs();
-                coordinator.toast("已选用模板：" + tpl.name);
+                coordinator.toast(UiI18n.pick(lang, "已选用模板：", "Template selected: ") + tpl.name);
             });
             actions.addView(btnUse);
 
-            Button btnEdit = theme.makeCompactButton("编辑", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
+            Button btnEdit = theme.makeCompactButton(
+                    UiI18n.pick(lang, "编辑", "Edit"), UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
             LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             eLp.leftMargin = theme.dp(8);
@@ -623,41 +665,67 @@ public final class LibraryTabView {
             btnEdit.setOnClickListener(v -> showTemplateEditorDialog(tpl));
             actions.addView(btnEdit);
 
-            Button btnDel = theme.makeCompactButton("删除", UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
+            Button btnDel = theme.makeCompactButton(
+                    UiI18n.pick(lang, "删除", "Delete"), UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             dLp.leftMargin = theme.dp(8);
             btnDel.setLayoutParams(dLp);
             btnDel.setOnClickListener(v -> new AlertDialog.Builder(context)
-                    .setTitle("删除自定义模板")
-                    .setMessage("确认删除模板「" + tpl.name + "」？删除后无法恢复。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("确认删除", (d, w) -> {
+                    .setTitle(UiI18n.pick(lang, "删除自定义模板", "Delete Custom Template"))
+                    .setMessage(UiI18n.pick(lang,
+                            "确认删除模板「" + tpl.name + "」？删除后无法恢复。",
+                            "Delete template \"" + tpl.name + "\"? This cannot be undone."))
+                    .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                    .setPositiveButton(UiI18n.pick(lang, "确认删除", "Delete"), (d, w) -> {
                         coordinator.getStore().deleteCustomTemplate(tpl.id);
                         coordinator.refreshAllTabs();
-                        coordinator.toast("已删除模板：" + tpl.name);
+                        coordinator.toast(UiI18n.pick(lang, "已删除模板：", "Template deleted: ") + tpl.name);
                     })
                     .show());
             actions.addView(btnDel);
 
+            card.setOnClickListener(v -> showDetailDialog(
+                    tpl.name + " · " + deptDisplay,
+                    contentStr,
+                    UiI18n.t(lang, "close"), () -> {},
+                    UiI18n.pick(lang, "设为当前", "Set Active"), () -> {
+                        coordinator.setActiveTemplateById(tpl.id);
+                        coordinator.refreshAllTabs();
+                        coordinator.toast(UiI18n.pick(lang, "已选用模板：", "Template selected: ") + tpl.name);
+                    }));
             card.addView(actions);
             customTplContainer.addView(card);
         }
     }
 
     private void showTemplateEditorDialog(PatientStore.CustomTemplate existing) {
+        String lang = coordinator.getAppLanguage();
+        String defaultDept = UiI18n.pick(lang, "通用", "General");
         ScrollView sv = new ScrollView(context);
         LinearLayout box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
         sv.addView(box);
 
-        EditText etName = theme.makeInput("模板名称（如 手术记录 / 会诊记录）", existing != null ? existing.name : "");
-        EditText etDept = theme.makeInput("所属科室（如 心内科 / 通用）", existing != null ? existing.department : "通用");
+        EditText etName = theme.makeInput(
+                UiI18n.pick(lang,
+                        "模板名称（如 手术记录 / 会诊记录）",
+                        "Template name (e.g. Operative Note / Consultation Note)"),
+                existing != null ? existing.name : "");
+        EditText etDept = theme.makeInput(
+                UiI18n.pick(lang,
+                        "所属科室（如 心内科 / 通用）",
+                        "Department (e.g. Cardiology / General)"),
+                existing != null ? existing.department : defaultDept);
         String existingContent = existing != null
                 ? (existing.content != null && !existing.content.isEmpty() ? existing.content : existing.format)
                 : "";
-        EditText etContent = theme.makeMultilineInput("模板段落标题（每行一项），如：\n【主诉】\n【现病史】\n【诊疗计划】", existingContent, 6);
+        EditText etContent = theme.makeMultilineInput(
+                UiI18n.pick(lang,
+                        "模板段落标题（每行一项），如：\n【主诉】\n【现病史】\n【诊疗计划】",
+                        "Template section headings (one per line), e.g.:\n[Chief Complaint]\n[History of Present Illness]\n[Treatment Plan]"),
+                existingContent, 6);
 
         // AI extraction helper (text & HD photo)
         LinearLayout aiBox = new LinearLayout(context);
@@ -669,11 +737,17 @@ public final class LibraryTabView {
         aiLp.bottomMargin = theme.dp(8);
         aiBox.setLayoutParams(aiLp);
 
-        TextView aiLbl = theme.makeSecondaryLabel("辅助提取：粘贴范文或拍照识别段落结构");
+        TextView aiLbl = theme.makeSecondaryLabel(UiI18n.pick(lang,
+                "辅助提取：粘贴范文或拍照识别段落结构",
+                "Assist extract: paste a sample or recognize headings from a photo"));
         aiLbl.setTypeface(Typeface.DEFAULT_BOLD);
         aiBox.addView(aiLbl);
 
-        EditText etSample = theme.makeMultilineInput("粘贴旧病历或空白表单文字（可选）", "", 2);
+        EditText etSample = theme.makeMultilineInput(
+                UiI18n.pick(lang,
+                        "粘贴旧病历或空白表单文字（可选）",
+                        "Paste old record or blank form text (optional)"),
+                "", 2);
         aiBox.addView(etSample);
 
         LinearLayout aiBtns = new LinearLayout(context);
@@ -683,25 +757,29 @@ public final class LibraryTabView {
         abLp.topMargin = theme.dp(8);
         aiBtns.setLayoutParams(abLp);
 
-        Button btnTextExt = theme.makeCompactButton("文本提取结构", theme.accentSoftBg(), theme.accentColor());
+        Button btnTextExt = theme.makeCompactButton(
+                UiI18n.pick(lang, "文本提取结构", "Extract Headings from Text"),
+                theme.accentSoftBg(), theme.accentColor());
         LinearLayout.LayoutParams teLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         teLp.rightMargin = theme.dp(8);
         btnTextExt.setLayoutParams(teLp);
         btnTextExt.setOnClickListener(v -> {
             String sample = etSample.getText().toString().trim();
             if (sample.isEmpty()) {
-                coordinator.toast("请先粘贴示例病历文本");
+                coordinator.toast(UiI18n.pick(lang, "请先粘贴示例病历文本", "Paste a sample record first"));
                 return;
             }
             AppCoordinator.ApiConfig api = coordinator.getApiConfig();
-            coordinator.toast("正在提取模板段落...");
+            coordinator.toast(UiI18n.pick(lang, "正在提取模板段落...", "Extracting template sections..."));
             AiMedicalClient.extractTemplateFromText(api.preset, api.baseUrl, api.chatModel, api.apiKey, sample,
                     new AiMedicalClient.OcrCallback() {
                         @Override
                         public void onSuccess(String extractedText) {
                             coordinator.runOnUi(() -> {
                                 etContent.setText(extractedText);
-                                coordinator.toast("已提取模板段落，可微调后保存");
+                                coordinator.toast(UiI18n.pick(lang,
+                                        "已提取模板段落，可微调后保存",
+                                        "Template sections extracted; review and save"));
                             });
                         }
 
@@ -712,18 +790,24 @@ public final class LibraryTabView {
                     });
         });
 
-        Button btnPhotoExt = theme.makeCompactButton("拍照/相册提取", UiTheme.COLOR_CARD, UiTheme.COLOR_TEXT_PRIMARY);
+        Button btnPhotoExt = theme.makeCompactButton(
+                UiI18n.pick(lang, "拍照/相册提取", "Extract from Photo/Gallery"),
+                UiTheme.COLOR_CARD, UiTheme.COLOR_TEXT_PRIMARY);
         btnPhotoExt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnPhotoExt.setOnClickListener(v -> {
-            String[] opts = {"高清拍照提取模板", "从相册选图提取"};
+            String[] opts = {
+                    UiI18n.pick(lang, "高清拍照提取模板", "Extract Template from HD Photo"),
+                    UiI18n.pick(lang, "从相册选图提取", "Pick Image from Gallery")
+            };
             new AlertDialog.Builder(context)
-                    .setTitle("选择模板图片来源")
+                    .setTitle(UiI18n.pick(lang, "选择模板图片来源", "Select Template Image Source"))
                     .setItems(opts, (d, which) -> {
                         AppCoordinator.PhotoOcrCallback cb = new AppCoordinator.PhotoOcrCallback() {
                             @Override
                             public void onOcrSuccess(String extractedText) {
                                 etContent.setText(extractedText);
-                                coordinator.toast("已从图片提取模板段落");
+                                coordinator.toast(UiI18n.pick(lang,
+                                        "已从图片提取模板段落", "Template sections extracted from image"));
                             }
 
                             @Override
@@ -747,27 +831,32 @@ public final class LibraryTabView {
         box.addView(etContent);
 
         new AlertDialog.Builder(context)
-                .setTitle(existing == null ? "新建自定义模板" : "编辑自定义模板")
+                .setTitle(existing == null
+                        ? UiI18n.pick(lang, "新建自定义模板", "New Custom Template")
+                        : UiI18n.pick(lang, "编辑自定义模板", "Edit Custom Template"))
                 .setView(sv)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> {
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                .setPositiveButton(UiI18n.pick(lang, "保存", "Save"), (d, w) -> {
                     String name = etName.getText().toString().trim();
                     String dept = etDept.getText().toString().trim();
                     String content = etContent.getText().toString().trim();
                     if (name.isEmpty() || content.isEmpty()) {
-                        coordinator.toast("模板名称与内容不能为空");
+                        coordinator.toast(UiI18n.pick(lang,
+                                "模板名称与内容不能为空",
+                                "Template name and content cannot be empty"));
                         return;
                     }
-                    if (dept.isEmpty()) dept = "通用";
+                    if (dept.isEmpty()) dept = defaultDept;
                     try {
                         if (existing == null) {
                             PatientStore.CustomTemplate created = coordinator.getStore()
                                     .createCustomTemplate(name, dept, content);
                             coordinator.setActiveTemplateById(created.id);
-                            coordinator.toast("已创建并选用模板：" + name);
+                            coordinator.toast(UiI18n.pick(lang,
+                                    "已创建并选用模板：", "Created and selected template: ") + name);
                         } else {
                             coordinator.getStore().updateCustomTemplate(existing.id, name, dept, content);
-                            coordinator.toast("已更新模板：" + name);
+                            coordinator.toast(UiI18n.pick(lang, "已更新模板：", "Template updated: ") + name);
                         }
                         coordinator.refreshAllTabs();
                     } catch (IllegalArgumentException e) {

@@ -19,16 +19,23 @@ import android.widget.TextView;
 
 import com.bletyper.app.PatientStore;
 import com.bletyper.app.ble.BleSessionManager;
+import com.bletyper.app.model.ClinicalReminderEngine;
+import com.bletyper.app.model.ClinicalReminderEngine.ReminderItem;
 import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.YellowMarkEngine;
 import com.bletyper.app.store.DischargePurgePolicy;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Tab 1: Home / Ward Workbench.
- * Neutral light clinical styling, 8dp grid, tabular numerals, zero gradients, zero decorative emojis.
+ * Tab 1: Home / Ward Workbench (v0.7).
+ * Integrates ClinicalReminderEngine documentation deadlines (VETO_RED & QC_AMBER) with click-to-jump
+ * deep linking, Batch Ward Rounds quick action, per-patient reminder badges, and full zh/en i18n.
  */
 public final class HomeTabView {
 
@@ -36,6 +43,7 @@ public final class HomeTabView {
     private static final String FILTER_ADMITTED = "admitted";
     private static final String FILTER_PENDING = "pending";
     private static final String FILTER_DISCHARGED = "discharged";
+    private static final int COLLAPSED_REMINDER_LIMIT = 5;
 
     private final Context context;
     private final AppCoordinator coordinator;
@@ -45,10 +53,25 @@ public final class HomeTabView {
     private TextView tvGreeting;
     private TextView tvDate;
     private TextView tvStatAdmitted;
+    private TextView tvStatAdmittedLbl;
     private TextView tvStatPendingDocs;
+    private TextView tvStatPendingDocsLbl;
     private TextView tvStatPendingMarks;
+    private TextView tvStatPendingMarksLbl;
+
+    // Documentation Deadlines card
+    private LinearLayout deadlineCard;
+    private TextView tvDeadlineTitle;
+    private TextView tvDeadlineRedCount;
+    private TextView tvDeadlineAmberCount;
+    private LinearLayout deadlineListBox;
+    private TextView tvDeadlineToggleMore;
+    private boolean deadlinesExpanded = false;
+
+    private TextView tvBleTitle;
     private TextView tvBleStatusText;
     private View bleStatusDot;
+    private TextView tvModelTitle;
     private TextView tvModelStatusText;
     private View modelStatusDot;
     private EditText etSearch;
@@ -58,6 +81,7 @@ public final class HomeTabView {
 
     private String currentFilter = FILTER_ALL;
     private String searchQuery = "";
+    private final Map<String, int[]> patientReminderCounts = new HashMap<>();
 
     public HomeTabView(Context context, AppCoordinator coordinator) {
         this.context = context;
@@ -94,7 +118,6 @@ public final class HomeTabView {
         greetCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         tvGreeting = new TextView(context);
-        tvGreeting.setText("今日查房");
         tvGreeting.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         tvGreeting.setTypeface(Typeface.DEFAULT_BOLD);
         tvGreeting.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
@@ -105,24 +128,34 @@ public final class HomeTabView {
         theme.applyTabularNums(tvDate);
         greetCol.addView(tvDate);
         header.addView(greetCol);
-
         col.addView(header);
 
-        // 2. Pure White Clinical Overview Card (No gradients)
+        // 2. Pure White Clinical Overview Card
         LinearLayout statsCard = theme.makeCard();
         LinearLayout statsRow = new LinearLayout(context);
         statsRow.setOrientation(LinearLayout.HORIZONTAL);
         statsRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        tvStatAdmitted = buildStatColumn(statsRow, "在院患者", UiTheme.COLOR_TEXT_PRIMARY);
+        TextView[] col1 = buildStatColumn(statsRow, "在院患者", UiTheme.COLOR_TEXT_PRIMARY);
+        tvStatAdmitted = col1[0];
+        tvStatAdmittedLbl = col1[1];
         addVerticalHairline(statsRow);
-        tvStatPendingDocs = buildStatColumn(statsRow, "待核文书", UiTheme.COLOR_TEXT_PRIMARY);
+        TextView[] col2 = buildStatColumn(statsRow, "待核文书", UiTheme.COLOR_TEXT_PRIMARY);
+        tvStatPendingDocs = col2[0];
+        tvStatPendingDocsLbl = col2[1];
         addVerticalHairline(statsRow);
-        tvStatPendingMarks = buildStatColumn(statsRow, "标黄待核", UiTheme.COLOR_AMBER_TEXT);
+        TextView[] col3 = buildStatColumn(statsRow, "标黄待核", UiTheme.COLOR_AMBER_TEXT);
+        tvStatPendingMarks = col3[0];
+        tvStatPendingMarksLbl = col3[1];
         statsCard.addView(statsRow);
         col.addView(statsCard);
 
-        // 3. Equal-width 4-column Quick Actions
+        // 3. Documentation Deadlines Card (auto-hidden when zero reminders)
+        deadlineCard = buildDeadlineCard();
+        deadlineCard.setVisibility(View.GONE);
+        col.addView(deadlineCard);
+
+        // 4. Equal-width 4-column Quick Actions (New Admit / Batch Rounds / Report OCR / Templates)
         quickGrid = new LinearLayout(context);
         quickGrid.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
@@ -132,7 +165,7 @@ public final class HomeTabView {
         rebuildQuickGrid();
         col.addView(quickGrid);
 
-        // 4. Compact Device / Engine Status Strip
+        // 5. Compact Device / Engine Status Strip
         LinearLayout statusRow = new LinearLayout(context);
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
@@ -153,7 +186,7 @@ public final class HomeTabView {
         statusRow.addView(modelTile);
         col.addView(statusRow);
 
-        // 5. Search Box + Filter Pills
+        // 6. Search Box + Filter Pills
         LinearLayout searchWrap = new LinearLayout(context);
         searchWrap.setOrientation(LinearLayout.HORIZONTAL);
         searchWrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -171,7 +204,6 @@ public final class HomeTabView {
         searchWrap.addView(ivSearch);
 
         etSearch = new EditText(context);
-        etSearch.setHint("搜索床号、姓名、住院号或诊断");
         etSearch.setHintTextColor(UiTheme.COLOR_TEXT_MUTED);
         etSearch.setSingleLine(true);
         etSearch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -198,7 +230,7 @@ public final class HomeTabView {
         filterRow.setLayoutParams(frLp);
         col.addView(filterRow);
 
-        // 6. Patient List Container
+        // 7. Patient List Container
         patientListContainer = new LinearLayout(context);
         patientListContainer.setOrientation(LinearLayout.VERTICAL);
         col.addView(patientListContainer);
@@ -206,7 +238,188 @@ public final class HomeTabView {
         return sv;
     }
 
-    private TextView buildStatColumn(LinearLayout parent, String label, int valueColor) {
+    private LinearLayout buildDeadlineCard() {
+        LinearLayout card = theme.makeCard();
+        card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+        LinearLayout head = new LinearLayout(context);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView ivClock = UiIcons.makeIconView(context, UiIcons.Icon.CLOCK, 16, UiTheme.COLOR_RED_TEXT);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
+        icLp.rightMargin = theme.dp(6);
+        ivClock.setLayoutParams(icLp);
+        head.addView(ivClock);
+
+        tvDeadlineTitle = theme.makeSectionTitle("病历书写时限提醒");
+        tvDeadlineTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvDeadlineTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvDeadlineTitle);
+
+        tvDeadlineRedCount = theme.makeBadge("0", UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
+        tvDeadlineRedCount.setVisibility(View.GONE);
+        head.addView(tvDeadlineRedCount);
+
+        tvDeadlineAmberCount = theme.makeBadge("0", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.leftMargin = theme.dp(6);
+        tvDeadlineAmberCount.setLayoutParams(acLp);
+        tvDeadlineAmberCount.setVisibility(View.GONE);
+        head.addView(tvDeadlineAmberCount);
+        card.addView(head);
+
+        deadlineListBox = new LinearLayout(context);
+        deadlineListBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlLp.topMargin = theme.dp(8);
+        deadlineListBox.setLayoutParams(dlLp);
+        card.addView(deadlineListBox);
+
+        tvDeadlineToggleMore = theme.makeMutedLabel("");
+        tvDeadlineToggleMore.setGravity(Gravity.CENTER);
+        tvDeadlineToggleMore.setTypeface(Typeface.DEFAULT_BOLD);
+        tvDeadlineToggleMore.setTextColor(theme.accentColor());
+        tvDeadlineToggleMore.setPadding(0, theme.dp(8), 0, theme.dp(2));
+        tvDeadlineToggleMore.setVisibility(View.GONE);
+        tvDeadlineToggleMore.setOnClickListener(v -> {
+            deadlinesExpanded = !deadlinesExpanded;
+            refresh();
+        });
+        card.addView(tvDeadlineToggleMore);
+
+        return card;
+    }
+
+    private void renderDeadlines(List<PatientRecord> records, long nowMs) {
+        String lang = coordinator.getAppLanguage();
+        patientReminderCounts.clear();
+
+        List<ReminderItem> all = new ArrayList<>(ClinicalReminderEngine.evaluateAll(records, nowMs));
+        int redTotal = 0;
+        int amberTotal = 0;
+        for (ReminderItem item : all) {
+            int[] counts = patientReminderCounts.get(item.patientId);
+            if (counts == null) {
+                counts = new int[2];
+                patientReminderCounts.put(item.patientId, counts);
+            }
+            if (item.severity == ClinicalReminderEngine.Severity.VETO_RED) {
+                redTotal++;
+                counts[0]++;
+            } else {
+                amberTotal++;
+                counts[1]++;
+            }
+        }
+
+        if (all.isEmpty()) {
+            deadlineCard.setVisibility(View.GONE);
+            return;
+        }
+
+        // Sort: VETO_RED first, then most urgent (smallest remainingHours) first
+        Collections.sort(all, (a, b) -> {
+            int sevA = a.severity == ClinicalReminderEngine.Severity.VETO_RED ? 0 : 1;
+            int sevB = b.severity == ClinicalReminderEngine.Severity.VETO_RED ? 0 : 1;
+            if (sevA != sevB) return Integer.compare(sevA, sevB);
+            return Double.compare(a.remainingHours, b.remainingHours);
+        });
+
+        deadlineCard.setVisibility(View.VISIBLE);
+        tvDeadlineTitle.setText(UiI18n.pick(lang, "病历书写时限提醒", "Documentation Deadlines"));
+
+        if (redTotal > 0) {
+            tvDeadlineRedCount.setVisibility(View.VISIBLE);
+            tvDeadlineRedCount.setText(UiI18n.pick(lang, redTotal + " 红线", redTotal + " Veto"));
+        } else {
+            tvDeadlineRedCount.setVisibility(View.GONE);
+        }
+        if (amberTotal > 0) {
+            tvDeadlineAmberCount.setVisibility(View.VISIBLE);
+            tvDeadlineAmberCount.setText(UiI18n.pick(lang, amberTotal + " 质控", amberTotal + " QC"));
+        } else {
+            tvDeadlineAmberCount.setVisibility(View.GONE);
+        }
+
+        deadlineListBox.removeAllViews();
+        int limit = deadlinesExpanded ? all.size() : Math.min(COLLAPSED_REMINDER_LIMIT, all.size());
+        for (int i = 0; i < limit; i++) {
+            final ReminderItem item = all.get(i);
+            boolean isRed = item.severity == ClinicalReminderEngine.Severity.VETO_RED;
+
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(theme.rounded(
+                    isRed ? UiTheme.COLOR_RED_BG : UiTheme.COLOR_AMBER_BG,
+                    8,
+                    isRed ? Color.parseColor("#FECACA") : UiTheme.COLOR_AMBER_BORDER,
+                    1));
+            row.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rLp.topMargin = theme.dp(6);
+            row.setLayoutParams(rLp);
+
+            View dot = new View(context);
+            dot.setBackground(theme.rounded(isRed ? UiTheme.COLOR_RED_SOLID : UiTheme.COLOR_AMBER_TEXT, 999));
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(theme.dp(7), theme.dp(7));
+            dLp.rightMargin = theme.dp(8);
+            dot.setLayoutParams(dLp);
+            row.addView(dot);
+
+            LinearLayout textCol = new LinearLayout(context);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvRowTitle = new TextView(context);
+            tvRowTitle.setText(item.patientLabel + " · " + UiI18n.reminderTitle(item, lang));
+            tvRowTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tvRowTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvRowTitle.setTextColor(isRed ? UiTheme.COLOR_RED_TEXT : UiTheme.COLOR_AMBER_TEXT);
+            tvRowTitle.setSingleLine(true);
+            textCol.addView(tvRowTitle);
+
+            TextView tvRowMeta = new TextView(context);
+            tvRowMeta.setText((isRed ? UiI18n.t(lang, "deadline_veto_red") : UiI18n.t(lang, "deadline_qc_amber"))
+                    + " · " + UiI18n.docTitleById(item.targetDocTypeId, lang));
+            tvRowMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tvRowMeta.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
+            tvRowMeta.setSingleLine(true);
+            textCol.addView(tvRowMeta);
+            row.addView(textCol);
+
+            TextView tvHours = theme.makeBadge(
+                    UiI18n.formatReminderHoursCompact(item, lang),
+                    Color.WHITE,
+                    isRed ? UiTheme.COLOR_RED_TEXT : UiTheme.COLOR_AMBER_TEXT);
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hLp.leftMargin = theme.dp(6);
+            tvHours.setLayoutParams(hLp);
+            row.addView(tvHours);
+
+            row.setOnClickListener(v -> coordinator.navigateToPatientDocType(item.patientId, item.targetDocTypeId));
+            deadlineListBox.addView(row);
+        }
+
+        if (all.size() > COLLAPSED_REMINDER_LIMIT) {
+            tvDeadlineToggleMore.setVisibility(View.VISIBLE);
+            tvDeadlineToggleMore.setTextColor(theme.accentColor());
+            tvDeadlineToggleMore.setText(deadlinesExpanded
+                    ? UiI18n.pick(lang, "收起时限提醒", "Collapse Deadlines")
+                    : UiI18n.pick(lang,
+                            "展开全部 " + all.size() + " 条提醒",
+                            "Show All " + all.size() + " Deadlines"));
+        } else {
+            tvDeadlineToggleMore.setVisibility(View.GONE);
+        }
+    }
+
+    private TextView[] buildStatColumn(LinearLayout parent, String label, int valueColor) {
         LinearLayout col = new LinearLayout(context);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
@@ -225,7 +438,7 @@ public final class HomeTabView {
         col.addView(tvLbl);
 
         parent.addView(col);
-        return tvVal;
+        return new TextView[]{tvVal, tvLbl};
     }
 
     private void addVerticalHairline(LinearLayout parent) {
@@ -236,21 +449,15 @@ public final class HomeTabView {
     }
 
     private void rebuildQuickGrid() {
+        String lang = coordinator.getAppLanguage();
         quickGrid.removeAllViews();
-        addQuickAction(UiIcons.Icon.USER_PLUS, "新入院", true, () -> coordinator.openAdmissionModal());
-        addQuickAction(UiIcons.Icon.MIC, "查房录音", false, () -> {
-            PatientStore.Patient p = coordinator.getActivePatient();
-            String label = p != null ? (p.bed + " " + p.name + " · 查房录音") : "查房录音";
-            coordinator.openRecorderModal(label, (segments, formattedText) -> {
-                coordinator.getSession().addPendingTranscriptSegments(segments);
-                coordinator.getSession().appendTranscriptText(formattedText);
-                coordinator.switchTab(AppCoordinator.TAB_DOC);
-                coordinator.refreshAllTabs();
-                coordinator.toast("录音转写已写入当前患者素材区");
-            });
-        });
-        addQuickAction(UiIcons.Icon.CAMERA, "拍报告", false, this::showQuickOcrPicker);
-        addQuickAction(UiIcons.Icon.TEMPLATE, "病种模板", false, () -> {
+        addQuickAction(UiIcons.Icon.USER_PLUS, UiI18n.pick(lang, "新入院", "New Admit"), true,
+                () -> coordinator.openAdmissionModal());
+        addQuickAction(UiIcons.Icon.MIC, UiI18n.pick(lang, "统一查房", "Batch Rounds"), true,
+                () -> coordinator.openBatchRoundModal());
+        addQuickAction(UiIcons.Icon.CAMERA, UiI18n.pick(lang, "拍报告", "Report OCR"), false,
+                this::showQuickOcrPicker);
+        addQuickAction(UiIcons.Icon.TEMPLATE, UiI18n.pick(lang, "病种模板", "Templates"), false, () -> {
             coordinator.switchTab(AppCoordinator.TAB_LIBRARY);
             coordinator.switchLibrarySection(2);
         });
@@ -261,7 +468,7 @@ public final class HomeTabView {
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
         tile.setBackground(theme.cardDrawable());
-        tile.setPadding(theme.dp(8), theme.dp(12), theme.dp(8), theme.dp(12));
+        tile.setPadding(theme.dp(6), theme.dp(12), theme.dp(6), theme.dp(12));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         if (quickGrid.getChildCount() > 0) {
@@ -285,9 +492,10 @@ public final class HomeTabView {
 
         TextView tv = new TextView(context);
         tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        tv.setSingleLine(true);
         tile.addView(tv);
 
         tile.setOnClickListener(v -> onClick.run());
@@ -338,9 +546,11 @@ public final class HomeTabView {
         tile.addView(textCol);
 
         if (isBle) {
+            tvBleTitle = tvTitle;
             bleStatusDot = dot;
             tvBleStatusText = tvState;
         } else {
+            tvModelTitle = tvTitle;
             modelStatusDot = dot;
             tvModelStatusText = tvState;
         }
@@ -348,9 +558,14 @@ public final class HomeTabView {
     }
 
     private void showQuickOcrPicker() {
-        String[] options = {"拍照识别检验报告单", "拍照识别影像检查报告", "从相册选择报告图片"};
+        String lang = coordinator.getAppLanguage();
+        String[] options = {
+                UiI18n.pick(lang, "拍照识别检验报告单", "Camera: Lab Panel"),
+                UiI18n.pick(lang, "拍照识别影像检查报告", "Camera: Imaging Report"),
+                UiI18n.pick(lang, "从相册选择报告图片", "Gallery: Pick Report Image")
+        };
         new AlertDialog.Builder(context)
-                .setTitle("拍报告 OCR")
+                .setTitle(UiI18n.pick(lang, "拍报告 OCR", "Report OCR"))
                 .setItems(options, (d, which) -> {
                     AppCoordinator.PhotoOcrCallback cb = new AppCoordinator.PhotoOcrCallback() {
                         @Override
@@ -358,7 +573,7 @@ public final class HomeTabView {
                             coordinator.getSession().addPendingOcrText(extractedText);
                             coordinator.switchTab(AppCoordinator.TAB_DOC);
                             coordinator.refreshAllTabs();
-                            coordinator.toast("报告识别完成，已加入文书素材");
+                            coordinator.toast(UiI18n.pick(lang, "报告识别完成，已加入文书素材", "OCR extract added"));
                         }
 
                         @Override
@@ -366,47 +581,53 @@ public final class HomeTabView {
                             coordinator.toast(message);
                         }
                     };
-                    if (which == 0) {
-                        coordinator.launchCameraOcr("数值检验单", cb);
-                    } else if (which == 1) {
-                        coordinator.launchCameraOcr("图文检查报告", cb);
-                    } else {
-                        coordinator.launchGalleryOcr("数值检验单", cb);
-                    }
+                    if (which == 0) coordinator.launchCameraOcr("数值检验单", cb);
+                    else if (which == 1) coordinator.launchCameraOcr("图文检查报告", cb);
+                    else coordinator.launchGalleryOcr("数值检验单", cb);
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
                 .show();
     }
 
     public void refresh() {
+        String lang = coordinator.getAppLanguage();
         long nowMs = System.currentTimeMillis();
         coordinator.getStore().refreshDischargeRetention(nowMs);
 
-        // Greeting
         String docName = coordinator.getPrefs().getString("doctor_name", "").trim();
         String docDept = coordinator.getPrefs().getString("doctor_dept", "").trim();
+        String defaultGreet = UiI18n.pick(lang, "今日查房", "Ward Rounds");
         if (!docName.isEmpty() && !docDept.isEmpty()) {
             tvGreeting.setText(docName + " · " + docDept);
         } else if (!docName.isEmpty()) {
-            tvGreeting.setText(docName + " · 今日查房");
+            tvGreeting.setText(docName + " · " + defaultGreet);
         } else if (!docDept.isEmpty()) {
-            tvGreeting.setText(docDept + " · 今日查房");
+            tvGreeting.setText(docDept + " · " + defaultGreet);
         } else {
-            tvGreeting.setText("今日查房");
+            tvGreeting.setText(defaultGreet);
         }
-        tvDate.setText(PatientStore.todayDateLabel());
+        tvDate.setText(UiI18n.isEn(lang)
+                ? (PatientStore.todayIsoDate() + " · Inpatient Clinical Workbench")
+                : (PatientStore.todayDateLabel() + " · 住院临床工作台"));
 
-        // Statistics via YellowMarkEngine
+        tvStatAdmittedLbl.setText(UiI18n.pick(lang, "在院患者", "Admitted"));
+        tvStatPendingDocsLbl.setText(UiI18n.pick(lang, "待核文书", "Pending Notes"));
+        tvStatPendingMarksLbl.setText(UiI18n.pick(lang, "标黄待核", "To Verify"));
+        tvBleTitle.setText(UiI18n.pick(lang, "硬件打字机", "HID Typer"));
+        tvModelTitle.setText(UiI18n.pick(lang, "大模型", "AI Model"));
+        etSearch.setHint(UiI18n.pick(lang,
+                "搜索床号、姓名、住院号或诊断",
+                "Search bed, name, admission ID, or diagnosis"));
+
         List<PatientRecord> records = coordinator.getStore().getPatientRecords();
         YellowMarkEngine.Statistics stats = YellowMarkEngine.aggregateStatistics(records);
         tvStatAdmitted.setText(String.valueOf(stats.admittedTotal));
         tvStatPendingDocs.setText(String.valueOf(stats.docsWithPendingMarks));
         tvStatPendingMarks.setText(String.valueOf(stats.totalPendingYellowMarks));
 
-        // Quick actions re-tint for theme accent switches
+        renderDeadlines(records, nowMs);
         rebuildQuickGrid();
 
-        // Status strip
         refreshBleSnapshot(coordinator.getBleSession().getSnapshot());
         AppCoordinator.ApiConfig api = coordinator.getApiConfig();
         boolean keyReady = !api.apiKey.trim().isEmpty();
@@ -420,38 +641,42 @@ public final class HomeTabView {
 
     public void refreshBleSnapshot(BleSessionManager.SessionSnapshot snapshot) {
         if (tvBleStatusText == null || bleStatusDot == null) return;
+        String lang = coordinator.getAppLanguage();
         switch (snapshot.state) {
             case TYPING:
-                tvBleStatusText.setText("打字中 " + snapshot.getTypingProgressPercent() + "%");
+                tvBleStatusText.setText(UiI18n.pick(lang,
+                        "打字中 " + snapshot.getTypingProgressPercent() + "%",
+                        "Typing " + snapshot.getTypingProgressPercent() + "%"));
                 bleStatusDot.setBackground(theme.rounded(theme.accentColor(), 999));
                 break;
             case CONNECTED:
-                tvBleStatusText.setText("已连待命");
+                tvBleStatusText.setText(UiI18n.pick(lang, "已连待命", "Connected"));
                 bleStatusDot.setBackground(theme.rounded(UiTheme.COLOR_GREEN_DOT, 999));
                 break;
             case CONNECTING:
-                tvBleStatusText.setText("搜索连接中");
+                tvBleStatusText.setText(UiI18n.pick(lang, "搜索连接中", "Scanning..."));
                 bleStatusDot.setBackground(theme.rounded(UiTheme.COLOR_AMBER_TEXT, 999));
                 break;
             case ERROR:
-                tvBleStatusText.setText("连接异常");
+                tvBleStatusText.setText(UiI18n.pick(lang, "连接异常", "Error"));
                 bleStatusDot.setBackground(theme.rounded(UiTheme.COLOR_RED_SOLID, 999));
                 break;
             case DISCONNECTED:
             default:
-                tvBleStatusText.setText("未连接");
+                tvBleStatusText.setText(UiI18n.pick(lang, "未连接", "Offline"));
                 bleStatusDot.setBackground(theme.rounded(UiTheme.COLOR_TEXT_MUTED, 999));
                 break;
         }
     }
 
     private void renderFilters() {
+        String lang = coordinator.getAppLanguage();
         filterRow.removeAllViews();
         String[][] filters = {
-                {FILTER_ALL, "全部"},
-                {FILTER_ADMITTED, "在院"},
-                {FILTER_PENDING, "待核"},
-                {FILTER_DISCHARGED, "已出院"}
+                {FILTER_ALL, UiI18n.pick(lang, "全部", "All")},
+                {FILTER_ADMITTED, UiI18n.pick(lang, "在院", "Admitted")},
+                {FILTER_PENDING, UiI18n.pick(lang, "待核", "To Verify")},
+                {FILTER_DISCHARGED, UiI18n.pick(lang, "已出院", "Discharged")}
         };
         for (int i = 0; i < filters.length; i++) {
             final String key = filters[i][0];
@@ -471,6 +696,7 @@ public final class HomeTabView {
     }
 
     private void renderPatientList() {
+        String lang = coordinator.getAppLanguage();
         patientListContainer.removeAllViews();
         long nowMs = System.currentTimeMillis();
         List<PatientRecord> records = coordinator.getStore().getPatientRecords();
@@ -489,15 +715,16 @@ public final class HomeTabView {
                 if (!hay.contains(kw)) continue;
             }
             shown++;
-            patientListContainer.addView(buildPatientCard(record, pendingTotal, nowMs));
+            patientListContainer.addView(buildPatientCard(record, pendingTotal, nowMs, lang));
         }
 
         if (shown == 0) {
             LinearLayout empty = theme.makeCard();
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(theme.dp(16), theme.dp(28), theme.dp(16), theme.dp(28));
-            TextView tv = theme.makeMutedLabel("当前筛选条件下暂无患者记录");
-            empty.addView(tv);
+            empty.addView(theme.makeMutedLabel(UiI18n.pick(lang,
+                    "当前筛选条件下暂无患者记录",
+                    "No patient records match this filter")));
             patientListContainer.addView(empty);
         }
     }
@@ -517,7 +744,7 @@ public final class HomeTabView {
         return total;
     }
 
-    private View buildPatientCard(PatientRecord record, int pendingTotal, long nowMs) {
+    private View buildPatientCard(PatientRecord record, int pendingTotal, long nowMs, String lang) {
         LinearLayout card = theme.makeCard();
         boolean isDischarged = record.isDischarged();
         PatientStore.Patient active = coordinator.getActivePatient();
@@ -527,7 +754,6 @@ public final class HomeTabView {
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Bed number block (large tabular-nums)
         TextView tvBed = new TextView(context);
         tvBed.setText(record.bedNo.isEmpty() ? "--" : record.bedNo);
         tvBed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
@@ -540,12 +766,12 @@ public final class HomeTabView {
         tvBed.setLayoutParams(bedLp);
         topRow.addView(tvBed);
 
-        // Name / gender / age
         LinearLayout infoCol = new LinearLayout(context);
         infoCol.setOrientation(LinearLayout.VERTICAL);
         infoCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        StringBuilder nameLine = new StringBuilder(record.name.isEmpty() ? "未命名患者" : record.name);
+        StringBuilder nameLine = new StringBuilder(
+                record.name.isEmpty() ? UiI18n.pick(lang, "未命名患者", "Unnamed") : record.name);
         if (!record.gender.isEmpty() || !record.age.isEmpty()) {
             nameLine.append("  ");
             if (!record.gender.isEmpty()) nameLine.append(record.gender);
@@ -560,7 +786,7 @@ public final class HomeTabView {
         theme.applyTabularNums(tvName);
         infoCol.addView(tvName);
 
-        String diagText = record.diagnosis.isEmpty() ? "待明确诊断" : record.diagnosis;
+        String diagText = record.diagnosis.isEmpty() ? UiI18n.pick(lang, "待明确诊断", "Pending Dx") : record.diagnosis;
         String meta = record.admNo.isEmpty() ? diagText : (diagText + " · " + record.admNo);
         TextView tvMeta = theme.makeSecondaryLabel(meta);
         tvMeta.setPadding(0, theme.dp(2), 0, 0);
@@ -568,7 +794,6 @@ public final class HomeTabView {
         infoCol.addView(tvMeta);
         topRow.addView(infoCol);
 
-        // Right action: Quick Mic for admitted, or Recall for discharged
         if (!isDischarged) {
             LinearLayout micBtn = new LinearLayout(context);
             micBtn.setGravity(Gravity.CENTER);
@@ -580,30 +805,36 @@ public final class HomeTabView {
             micBtn.addView(ivMic, new LinearLayout.LayoutParams(theme.dp(17), theme.dp(17)));
             micBtn.setOnClickListener(v -> {
                 coordinator.setActivePatientById(record.id);
-                coordinator.openRecorderModal(record.bedNo + " " + record.name + " · 快捷录音",
+                coordinator.openRecorderModal(
+                        record.bedNo + " " + record.name + " · " + UiI18n.pick(lang, "快捷录音", "Quick Record"),
+                        "daily_progress",
                         (segments, formattedText) -> {
                             coordinator.getSession().addPendingTranscriptSegments(segments);
                             coordinator.getSession().appendTranscriptText(formattedText);
                             coordinator.switchTab(AppCoordinator.TAB_DOC);
                             coordinator.refreshAllTabs();
-                            coordinator.toast("录音转写已写入 " + record.name + " 文书素材");
+                            coordinator.toast(UiI18n.pick(lang,
+                                    "录音转写已写入 " + record.name + " 文书素材",
+                                    "Transcript added for " + record.name));
                         });
             });
             topRow.addView(micBtn);
         } else {
-            Button btnRecall = theme.makeCompactButton("召回住院", theme.accentSoftBg(), theme.accentColor());
+            Button btnRecall = theme.makeCompactButton(
+                    UiI18n.pick(lang, "召回住院", "Recall"),
+                    theme.accentSoftBg(), theme.accentColor());
             btnRecall.setOnClickListener(v -> {
                 DischargePurgePolicy.recallPatient(record);
                 coordinator.getStore().upsertPatientRecord(record);
                 coordinator.setActivePatientById(record.id);
                 coordinator.refreshAllTabs();
-                coordinator.toast("已召回至在院列表：" + record.bedNo + " " + record.name);
+                coordinator.toast(UiI18n.pick(lang, "已召回至在院列表：", "Recalled: ") + record.bedNo + " " + record.name);
             });
             topRow.addView(btnRecall);
         }
         card.addView(topRow);
 
-        // Bottom badges row
+        // Bottom badges row: doc count, pending yellow marks, red/amber reminder badges, severity
         LinearLayout footRow = new LinearLayout(context);
         footRow.setOrientation(LinearLayout.HORIZONTAL);
         footRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -613,22 +844,48 @@ public final class HomeTabView {
         footRow.setLayoutParams(fLp);
 
         int docCount = record.records != null ? record.records.size() : 0;
-        TextView docBadge = theme.makeBadge(docCount + " 份文书", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY);
-        footRow.addView(docBadge);
+        footRow.addView(theme.makeBadge(
+                UiI18n.pick(lang, docCount + " 份文书", docCount + " Notes"),
+                UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_SECONDARY));
 
         if (pendingTotal > 0) {
-            TextView pendingBadge = theme.makeBadge(pendingTotal + " 处待核",
+            TextView pendingBadge = theme.makeBadge(
+                    UiI18n.pick(lang, pendingTotal + " 处待核", pendingTotal + " Verify"),
                     UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pLp.leftMargin = theme.dp(8);
+            pLp.leftMargin = theme.dp(6);
             pendingBadge.setLayoutParams(pLp);
             footRow.addView(pendingBadge);
         }
 
+        int[] remCounts = patientReminderCounts.get(record.id);
+        if (remCounts != null && remCounts[0] > 0) {
+            TextView redBadge = theme.makeBadge(
+                    UiI18n.pick(lang, remCounts[0] + " 红线", remCounts[0] + " Veto"),
+                    UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.leftMargin = theme.dp(6);
+            redBadge.setLayoutParams(rLp);
+            footRow.addView(redBadge);
+        }
+        if (remCounts != null && remCounts[1] > 0) {
+            TextView amberBadge = theme.makeBadge(
+                    UiI18n.pick(lang, remCounts[1] + " 提醒", remCounts[1] + " QC"),
+                    UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            aLp.leftMargin = theme.dp(6);
+            amberBadge.setLayoutParams(aLp);
+            footRow.addView(amberBadge);
+        }
+
         if (isDischarged) {
             int remDays = DischargePurgePolicy.remainingDays(record, nowMs);
-            TextView tvRem = theme.makeMutedLabel("已出院 · " + remDays + " 天后自动清理");
+            TextView tvRem = theme.makeMutedLabel(UiI18n.pick(lang,
+                    "已出院 · " + remDays + " 天后自动清理",
+                    "Discharged · purges in " + remDays + "d"));
             theme.applyTabularNums(tvRem);
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
