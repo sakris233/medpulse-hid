@@ -76,6 +76,6 @@ python -B ble-hid-typer/scripts/verify_medical_kb.py
 # 3. 校验 preview_data.js 语法合法性
 node --check ble-hid-typer/android-app/preview_data.js
 
-# 4. 运行全部纯 Java 单元测试（83/83）
+# 4. 运行全部纯 Java 单元测试（85/85）
 powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1
 ```
