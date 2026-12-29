@@ -39,14 +39,14 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * BLE HID typer protocol controller synchronized with {@link BleSessionManager}.
- * Supports multi-board medpulse～HID hardware (ESP32-S3, Pico W, nRF52840, etc.) via
- * shared primary service UUID or legacy NUS GATT protocol (CMD_BEGIN..CMD_SET_MODE).
+ * Discovers the compile-verified ESP32-S3 medpulse～HID hardware families (color TFT,
+ * headless mini, XIAO ESP32S3, and OLED). The Android encoder uses only legacy NUS
+ * opcodes, so NUS is bound preferentially whenever both NUS and the v0.6 shared service
+ * are present; shared-only v0.6 devices are rejected without writing NUS opcodes.
  */
 public final class BleHidController {
 
     private static final UUID SHARED_SERVICE_UUID = UUID.fromString(BleDeviceMatcher.SHARED_SERVICE_UUID);
-    private static final UUID SHARED_RX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.SHARED_RX_CHAR_UUID);
-    private static final UUID SHARED_TX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.SHARED_TX_CHAR_UUID);
     private static final UUID LEGACY_SERVICE_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_SERVICE_UUID);
     private static final UUID LEGACY_RX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_RX_CHAR_UUID);
     private static final UUID LEGACY_TX_CHAR_UUID = UUID.fromString(BleDeviceMatcher.LEGACY_NUS_TX_CHAR_UUID);
@@ -109,6 +109,7 @@ public final class BleHidController {
     private BluetoothLeScanner scanner;
     private BluetoothGattCharacteristic rxChar;
     private BluetoothGattCharacteristic txChar;
+    private volatile boolean legacyNusBound = false;
 
     private volatile boolean scanning = false;
     private volatile boolean sending = false;
@@ -173,7 +174,7 @@ public final class BleHidController {
     }
 
     private boolean hasLiveBleTransport() {
-        return session.getGatt() != null && rxChar != null && session.isConnected();
+        return session.getGatt() != null && rxChar != null && legacyNusBound && session.isConnected();
     }
 
     private void restoreConnectedIfAlive() {
@@ -404,6 +405,7 @@ public final class BleHidController {
         sending = false;
         rxChar = null;
         txChar = null;
+        legacyNusBound = false;
         CountDownLatch l = writeLatch;
         if (l != null) l.countDown();
         session.disconnectAndClose();
@@ -508,6 +510,7 @@ public final class BleHidController {
                 sending = false;
                 rxChar = null;
                 txChar = null;
+                legacyNusBound = false;
                 CountDownLatch l = writeLatch;
                 if (l != null) l.countDown();
                 session.disconnectAndClose();
@@ -529,11 +532,7 @@ public final class BleHidController {
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             if (status != BluetoothGatt.GATT_SUCCESS) return;
-            BluetoothGattService srv = resolvePrimaryService(g);
-            if (srv == null) return;
-            rxChar = resolveRxCharacteristic(srv);
-            txChar = resolveTxCharacteristic(srv, rxChar);
-            if (rxChar == null || txChar == null) return;
+            if (!bindLegacyNusGatt(g)) return;
             try {
                 g.setCharacteristicNotification(txChar, true);
                 BluetoothGattDescriptor cccd = txChar.getDescriptor(CCCD_UUID);
@@ -555,66 +554,30 @@ public final class BleHidController {
             }, "BleConnectSync").start(), 250);
         }
 
-        private BluetoothGattService resolvePrimaryService(BluetoothGatt g) {
-            BluetoothGattService srv = g.getService(SHARED_SERVICE_UUID);
-            if (srv != null) return srv;
-            srv = g.getService(LEGACY_SERVICE_UUID);
-            if (srv != null) return srv;
-            List<BluetoothGattService> services = g.getServices();
-            if (services != null) {
-                for (BluetoothGattService candidate : services) {
-                    if (candidate != null && candidate.getUuid() != null
-                            && BleDeviceMatcher.isSupportedServiceUuid(candidate.getUuid().toString())) {
-                        return candidate;
-                    }
-                }
+        private boolean bindLegacyNusGatt(BluetoothGatt g) {
+            BluetoothGattService legacyService = g.getService(LEGACY_SERVICE_UUID);
+            BluetoothGattCharacteristic legacyRx = legacyService != null
+                    ? legacyService.getCharacteristic(LEGACY_RX_CHAR_UUID) : null;
+            BluetoothGattCharacteristic legacyTx = legacyService != null
+                    ? legacyService.getCharacteristic(LEGACY_TX_CHAR_UUID) : null;
+            BluetoothGattService sharedService = g.getService(SHARED_SERVICE_UUID);
+            BleDeviceMatcher.GattBindingDecision binding = BleDeviceMatcher.selectGattBinding(
+                    legacyService != null, legacyRx != null, legacyTx != null, sharedService != null);
+            if (!binding.allowsLegacyOpcodeWrites()) {
+                rxChar = null;
+                txChar = null;
+                legacyNusBound = false;
+                String message = binding == BleDeviceMatcher.GattBindingDecision.INCOMPATIBLE_SHARED_ONLY
+                        ? "该硬件仅提供 v0.6 新协议 GATT 服务，当前 Android 端只支持 NUS 指令编码，未发送任何指令"
+                        : "未找到可用的 NUS 服务或 RX/TX 特征值，未发送任何指令";
+                session.disconnectAndClose();
+                session.updateError(message);
+                return false;
             }
-            return null;
-        }
-
-        private BluetoothGattCharacteristic resolveRxCharacteristic(BluetoothGattService srv) {
-            BluetoothGattCharacteristic c = srv.getCharacteristic(LEGACY_RX_CHAR_UUID);
-            if (c != null) return c;
-            c = srv.getCharacteristic(SHARED_RX_CHAR_UUID);
-            if (c != null) return c;
-            List<BluetoothGattCharacteristic> chars = srv.getCharacteristics();
-            if (chars != null) {
-                for (BluetoothGattCharacteristic cand : chars) {
-                    int props = cand.getProperties();
-                    if ((props & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
-                            || (props & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
-                        return cand;
-                    }
-                }
-            }
-            return null;
-        }
-
-        private BluetoothGattCharacteristic resolveTxCharacteristic(
-                BluetoothGattService srv, BluetoothGattCharacteristic rx) {
-            BluetoothGattCharacteristic c = srv.getCharacteristic(LEGACY_TX_CHAR_UUID);
-            if (c != null) return c;
-            c = srv.getCharacteristic(SHARED_TX_CHAR_UUID);
-            if (c != null) return c;
-            List<BluetoothGattCharacteristic> chars = srv.getCharacteristics();
-            if (chars != null) {
-                for (BluetoothGattCharacteristic cand : chars) {
-                    if (rx != null && cand.getUuid().equals(rx.getUuid())) continue;
-                    int props = cand.getProperties();
-                    if ((props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
-                            || (props & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-                        return cand;
-                    }
-                }
-                for (BluetoothGattCharacteristic cand : chars) {
-                    int props = cand.getProperties();
-                    if ((props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
-                            || (props & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-                        return cand;
-                    }
-                }
-            }
-            return null;
+            rxChar = legacyRx;
+            txChar = legacyTx;
+            legacyNusBound = true;
+            return true;
         }
 
         @Override
@@ -638,7 +601,7 @@ public final class BleHidController {
     private boolean writePacketSync(byte[] data) {
         synchronized (writeLock) {
             BluetoothGatt g = session.getGatt();
-            if (!isConnected() || g == null || rxChar == null) return false;
+            if (!isConnected() || g == null || rxChar == null || !legacyNusBound) return false;
             writeLatch = new CountDownLatch(1);
             boolean ok;
             try {

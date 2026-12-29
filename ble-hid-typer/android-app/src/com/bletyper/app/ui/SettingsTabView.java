@@ -988,7 +988,7 @@ public final class SettingsTabView {
         head.addView(btnBleConnect);
         card.addView(head);
 
-        TextView tvCompat = theme.makeMutedLabel("兼容 ESP32-S3 / Pico W / nRF52840 等 medpulse～HID 硬件打字机");
+        TextView tvCompat = theme.makeMutedLabel("兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机");
         tvCompat.setPadding(0, theme.dp(4), 0, theme.dp(2));
         card.addView(tvCompat);
 

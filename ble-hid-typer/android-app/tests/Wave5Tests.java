@@ -7,6 +7,7 @@ import com.bletyper.app.ai.OcrResult;
 import com.bletyper.app.ai.PatientInfoExtractor.ExtractedPatientInfo;
 import com.bletyper.app.ai.SimpleJson;
 import com.bletyper.app.ble.BleDeviceMatcher;
+import com.bletyper.app.ble.BleDeviceMatcher.GattBindingDecision;
 import com.bletyper.app.media.WavSplitter;
 import com.bletyper.app.model.ApiProviderPreset;
 import com.bletyper.app.model.HisSectionEngine;
@@ -21,11 +22,15 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,12 +78,14 @@ public final class Wave5Tests {
         runner.accept("Wave5 API protocol default dispatch for four unified providers", checked(Wave5Tests::testProtocolDefaultDispatch));
         runner.accept("Wave5 API overrides custom endpoint and capability guards", checked(Wave5Tests::testProtocolOverridesAndCustom));
         runner.accept("Wave5 API client loopback uses effective chat ASR OCR models", checked(Wave5Tests::testClientLoopbackDispatch));
-        runner.accept("Wave6 BLE matcher prioritizes shared multi-board service UUID", checked(Wave5Tests::testBleMatcherSharedServiceUuidPriority));
+        runner.accept("Wave6 BLE matcher recognizes shared v0.6 service UUID across ESP32-S3 boards", checked(Wave5Tests::testBleMatcherSharedServiceUuidRecognition));
         runner.accept("Wave6 BLE matcher supports legacy NUS service UUID case-insensitively", checked(Wave5Tests::testBleMatcherLegacyNusServiceUuid));
         runner.accept("Wave6 BLE matcher falls back to case-insensitive device names", checked(Wave5Tests::testBleMatcherDeviceNameFallback));
         runner.accept("Wave6 BLE matcher rejects unrelated devices and handles nulls safely", checked(Wave5Tests::testBleMatcherRejectsUnrelatedAndNulls));
         runner.accept("Wave6 BLE matcher formats broadcast display names cleanly", checked(Wave5Tests::testBleMatcherDisplayNameFormatting));
         runner.accept("Wave6 unified brand name uses full-width tilde U+FF5E", checked(Wave5Tests::testBrandNameContract));
+        runner.accept("Wave6 BLE GATT binding prefers legacy NUS and rejects shared-only legacy writes", checked(Wave5Tests::testGattBindingPriorityAndSharedOnlyContract));
+        runner.accept("Wave6 supported hardware copy lists only compile-verified ESP32-S3 families", checked(Wave5Tests::testHonestSupportedHardwareCopy));
     }
 
     private static void testBracketSections() {
@@ -1185,12 +1192,12 @@ public final class Wave5Tests {
         return expectedChatUrl(preset);
     }
 
-    private static void testBleMatcherSharedServiceUuidPriority() {
+    private static void testBleMatcherSharedServiceUuidRecognition() {
         List<String> sharedOnly = Collections.singletonList("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
         List<String> sharedUpper = Collections.singletonList("  4FAFC201-1FB5-459E-8FCC-C5C9C331914B ");
-        assertTrue(BleDeviceMatcher.matches("PicoW-Board", sharedOnly),
-                "shared UUID must match Pico W regardless of custom name");
-        assertTrue(BleDeviceMatcher.matches("XIAO-nRF52840", sharedUpper),
+        assertTrue(BleDeviceMatcher.matches("XIAO-ESP32S3", sharedOnly),
+                "shared UUID must match XIAO ESP32S3 regardless of advertised name");
+        assertTrue(BleDeviceMatcher.matches("ESP32-S3-OLED", sharedUpper),
                 "shared UUID matching must be case-insensitive and trim whitespace");
         assertTrue(BleDeviceMatcher.matches(null, sharedOnly),
                 "shared UUID must match even when broadcast name is null");
@@ -1214,11 +1221,11 @@ public final class Wave5Tests {
         List<String> emptyUuids = Collections.emptyList();
         assertTrue(BleDeviceMatcher.matches("MedPulse-HID-S3", emptyUuids),
                 "medpulse prefix must match without advertised UUID");
-        assertTrue(BleDeviceMatcher.matches("medpulse～HID-PicoW", null),
+        assertTrue(BleDeviceMatcher.matches("medpulse～HID-OLED", null),
                 "medpulse lowercase/full-width tilde name must match");
         assertTrue(BleDeviceMatcher.matches("BLE-Typer-S3", emptyUuids),
                 "legacy BLE-Typer name must match");
-        assertTrue(BleDeviceMatcher.matches("ble_typer_nrf52840", emptyUuids),
+        assertTrue(BleDeviceMatcher.matches("ble_typer_headless", emptyUuids),
                 "ble_typer underscore variant must match case-insensitively");
         assertTrue(BleDeviceMatcher.matches("Ward-01-MEDPULSE", emptyUuids),
                 "contains fallback must match embedded medpulse token");
@@ -1236,7 +1243,7 @@ public final class Wave5Tests {
     }
 
     private static void testBleMatcherDisplayNameFormatting() {
-        assertEquals("MedPulse-PicoW", BleDeviceMatcher.formatDisplayName("  MedPulse-PicoW ", "AA:BB:CC:DD:EE:FF"));
+        assertEquals("MedPulse-OLED", BleDeviceMatcher.formatDisplayName("  MedPulse-OLED ", "AA:BB:CC:DD:EE:FF"));
         assertEquals("medpulse～HID (AA:BB:CC:DD:EE:FF)", BleDeviceMatcher.formatDisplayName("", "AA:BB:CC:DD:EE:FF"));
         assertEquals("medpulse～HID 硬件打字机", BleDeviceMatcher.formatDisplayName(null, null));
     }
@@ -1246,6 +1253,112 @@ public final class Wave5Tests {
                 "brand name must use full-width tilde U+FF5E");
         assertFalse(BleDeviceMatcher.APP_BRAND_NAME.contains("~"),
                 "brand name must not use ASCII half-width tilde");
+    }
+
+    private static void testGattBindingPriorityAndSharedOnlyContract() throws IOException {
+        assertEquals(GattBindingDecision.LEGACY_NUS_READY,
+                BleDeviceMatcher.selectGattBinding(true, true, true, true),
+                "both legacy NUS and v0.6 shared services must bind legacy NUS");
+        assertTrue(GattBindingDecision.LEGACY_NUS_READY.allowsLegacyOpcodeWrites(),
+                "legacy NUS binding is the only mode allowed to emit deployed NUS opcodes");
+        assertEquals(GattBindingDecision.LEGACY_NUS_READY,
+                BleDeviceMatcher.selectGattBinding(true, true, true, false),
+                "NUS-only hardware remains compatible with the deployed opcode map");
+
+        List<String> sharedOnlyUuids = Collections.singletonList(BleDeviceMatcher.SHARED_SERVICE_UUID);
+        assertTrue(BleDeviceMatcher.matches("Custom-ESP32S3-OLED", sharedOnlyUuids),
+                "discovery must still match a v0.6 shared-only UUID regardless of device name");
+        assertTrue(BleDeviceMatcher.matches("medpulse-HID", Collections.emptyList()),
+                "medpulse name fragment must remain discoverable");
+        assertTrue(BleDeviceMatcher.matches("BLE-Typer-S3", Collections.emptyList()),
+                "ble-typer legacy name fragment must remain discoverable");
+
+        assertEquals(GattBindingDecision.INCOMPATIBLE_SHARED_ONLY,
+                BleDeviceMatcher.selectGattBinding(false, false, false, true),
+                "shared-only discovery must not bind the v0.6 service to the NUS opcode encoder");
+        assertFalse(GattBindingDecision.INCOMPATIBLE_SHARED_ONLY.allowsLegacyOpcodeWrites(),
+                "shared-only v0.6 service must never receive legacy NUS opcodes");
+        assertEquals(GattBindingDecision.INCOMPATIBLE_SHARED_ONLY,
+                BleDeviceMatcher.selectGattBinding(true, false, true, true),
+                "NUS missing RX must fall back to explicit shared-only incompatibility");
+        assertEquals(GattBindingDecision.INCOMPATIBLE_SHARED_ONLY,
+                BleDeviceMatcher.selectGattBinding(true, true, false, true),
+                "NUS missing TX must fall back to explicit shared-only incompatibility");
+        assertEquals(GattBindingDecision.NO_SUPPORTED_SERVICE,
+                BleDeviceMatcher.selectGattBinding(true, false, true, false),
+                "incomplete NUS without a shared service has no usable binding");
+
+        String controller = readRepoText(
+                "android-app/src/com/bletyper/app/ui/BleHidController.java",
+                "src/com/bletyper/app/ui/BleHidController.java");
+        int helperStart = controller.indexOf("private boolean bindLegacyNusGatt(BluetoothGatt g)");
+        int legacyLookup = controller.indexOf("g.getService(LEGACY_SERVICE_UUID)", helperStart);
+        int sharedLookup = controller.indexOf("g.getService(SHARED_SERVICE_UUID)", helperStart);
+        assertTrue(helperStart >= 0, "controller must centralize GATT binding in the NUS-first helper");
+        assertTrue(legacyLookup > helperStart && sharedLookup > legacyLookup,
+                "controller must inspect legacy NUS before the shared v0.6 service");
+        assertTrue(controller.contains("BleDeviceMatcher.selectGattBinding("),
+                "controller must use the tested GATT binding decision helper");
+        assertTrue(controller.contains("if (!binding.allowsLegacyOpcodeWrites()) {"),
+                "controller must reject any binding that does not allow legacy opcode writes");
+        assertTrue(controller.contains("legacyService.getCharacteristic(LEGACY_RX_CHAR_UUID)"),
+                "RX must be resolved only from the legacy NUS service");
+        assertTrue(controller.contains("legacyService.getCharacteristic(LEGACY_TX_CHAR_UUID)"),
+                "TX must be resolved only from the legacy NUS service");
+        assertTrue(controller.contains("session.updateError(message);"),
+                "shared-only incompatibility must surface an explicit error");
+        assertTrue(controller.contains("rxChar != null && legacyNusBound && session.isConnected()"),
+                "transport must stay unavailable unless legacy NUS is bound");
+        assertTrue(controller.contains("rxChar == null || !legacyNusBound"),
+                "write path must reject any non-NUS binding");
+        assertFalse(controller.contains("SHARED_RX_CHAR_UUID"),
+                "controller must not bind RX to shared v0.6 characteristics");
+        assertFalse(controller.contains("SHARED_TX_CHAR_UUID"),
+                "controller must not bind TX to shared v0.6 characteristics");
+    }
+
+    private static void testHonestSupportedHardwareCopy() throws IOException {
+        String expectedCopy = "兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机";
+        String settings = readRepoText(
+                "android-app/src/com/bletyper/app/ui/SettingsTabView.java",
+                "src/com/bletyper/app/ui/SettingsTabView.java");
+        String preview = readRepoText("android-app/preview.html", "preview.html");
+        String controller = readRepoText(
+                "android-app/src/com/bletyper/app/ui/BleHidController.java",
+                "src/com/bletyper/app/ui/BleHidController.java");
+        String matcher = readRepoText(
+                "android-app/src/com/bletyper/app/ble/BleDeviceMatcher.java",
+                "src/com/bletyper/app/ble/BleDeviceMatcher.java");
+        assertTrue(settings.contains(expectedCopy),
+                "Settings must describe only compile-verified ESP32-S3 hardware families");
+        assertTrue(preview.contains(expectedCopy),
+                "preview hardware copy must mirror the Settings hardware matrix");
+
+        List<String> unsupportedFamilies = Arrays.asList("pico w", "picow", "nrf52840", "rp2040", "rp2350");
+        String settingsLower = settings.toLowerCase(Locale.ROOT);
+        String previewLower = preview.toLowerCase(Locale.ROOT);
+        String controllerLower = controller.toLowerCase(Locale.ROOT);
+        String matcherLower = matcher.toLowerCase(Locale.ROOT);
+        for (String family : unsupportedFamilies) {
+            assertFalse(settingsLower.contains(family),
+                    "Settings must not promote unverified hardware: " + family);
+            assertFalse(previewLower.contains(family),
+                    "preview must not promote unverified hardware: " + family);
+            assertFalse(controllerLower.contains(family),
+                    "BleHidController copy/comments must not promote unverified hardware: " + family);
+            assertFalse(matcherLower.contains(family),
+                    "BleDeviceMatcher copy/comments must not promote unverified hardware: " + family);
+        }
+    }
+
+    private static String readRepoText(String... candidates) throws IOException {
+        for (String candidate : candidates) {
+            Path path = Paths.get(candidate);
+            if (Files.isRegularFile(path)) {
+                return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+            }
+        }
+        throw new AssertionError("Required repository file not found: " + Arrays.toString(candidates));
     }
 
     private static void assertUnsupported(ThrowingRunnable action) {

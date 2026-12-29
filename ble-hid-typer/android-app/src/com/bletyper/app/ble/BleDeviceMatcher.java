@@ -4,10 +4,15 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Pure Java BLE device discovery and service-UUID matching helper (zero Android dependencies).
- * Supports multi-board medpulse～HID hardware typers (ESP32-S3, Pico W, nRF52840, etc.) via:
- * 1. Shared primary service UUID (v0.6 multi-board or v0.5 legacy NUS UUID) — highest priority.
+ * Pure Java BLE discovery, service matching, and GATT binding priority helper (zero Android dependencies).
+ * Discovery recognizes the compile-verified ESP32-S3 medpulse～HID hardware families
+ * (color TFT, headless mini, XIAO ESP32S3, and OLED) via:
+ * 1. Advertised v0.6 shared service UUID or v0.5 legacy NUS service UUID.
  * 2. Case-insensitive broadcast device name fallback containing medpulse / ble-typer / ble_typer.
+ *
+ * <p>Discovery is deliberately inclusive. Binding is not: the Android controller currently
+ * emits only legacy NUS opcodes, so {@link #selectGattBinding} must prefer NUS whenever its
+ * service and RX/TX characteristics are available.
  */
 public final class BleDeviceMatcher {
 
@@ -29,6 +34,21 @@ public final class BleDeviceMatcher {
             "ble-typer",
             "ble_typer"
     };
+
+    /** Binding decision for the Android controller's legacy NUS opcode encoder. */
+    public enum GattBindingDecision {
+        /** Legacy NUS service and both RX/TX characteristics are available. */
+        LEGACY_NUS_READY,
+        /** Only the v0.6 shared service is available; NUS opcodes must not be sent. */
+        INCOMPATIBLE_SHARED_ONLY,
+        /** No usable NUS or supported shared service was discovered. */
+        NO_SUPPORTED_SERVICE;
+
+        /** Returns true only when legacy NUS opcodes may be written to the bound RX characteristic. */
+        public boolean allowsLegacyOpcodeWrites() {
+            return this == LEGACY_NUS_READY;
+        }
+    }
 
     private BleDeviceMatcher() {
     }
@@ -55,6 +75,27 @@ public final class BleDeviceMatcher {
             }
         }
         return false;
+    }
+
+    /**
+     * Selects the GATT binding for the current Android controller.
+     *
+     * <p>When both the v0.6 shared service and the legacy NUS service are present, NUS wins
+     * because the controller encodes NUS opcodes 0x01..0x07. A shared-only device is reported
+     * as incompatible rather than binding the v0.6 service with the wrong opcode map.
+     */
+    public static GattBindingDecision selectGattBinding(
+            boolean hasLegacyNusService,
+            boolean hasLegacyNusRxCharacteristic,
+            boolean hasLegacyNusTxCharacteristic,
+            boolean hasSharedService) {
+        if (hasLegacyNusService && hasLegacyNusRxCharacteristic && hasLegacyNusTxCharacteristic) {
+            return GattBindingDecision.LEGACY_NUS_READY;
+        }
+        if (hasSharedService) {
+            return GattBindingDecision.INCOMPATIBLE_SHARED_ONLY;
+        }
+        return GattBindingDecision.NO_SUPPORTED_SERVICE;
     }
 
     /**
