@@ -103,6 +103,8 @@ public interface AppCoordinator {
     void launchBackupImport();
 
     void applyThemeAccent(ThemePalette.Accent accent);
+    String getAppIconStyle();
+    void applyAppIconStyle(String iconStyle);
     void setMaskPhoneAndId(boolean enabled);
 
     void sendTextWithYellowGuard(String text, boolean isSection, Runnable onConfirmedCleanTextApplied);

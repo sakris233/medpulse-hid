@@ -26,8 +26,8 @@ import java.util.List;
 
 /**
  * Tab 3: Clinical Reference Library.
- * 4 sections: 药品库 (19,900 drugs) / 范文库 (5 categories x 6 essays = 30 all selectable)
- * / 病种库 (23 depts, 1,113 diseases) / 自定义模板 (full create/edit/delete + AI/photo extract).
+ * 4 sections: 药品库 (20,031 drugs) / 范文库 (5 categories x 6 essays = 30 all selectable)
+ * / 病种库 (23 depts, 1,178 diseases) / 自定义模板 (full create/edit/delete + AI/photo extract).
  */
 public final class LibraryTabView {
 
@@ -237,7 +237,7 @@ public final class LibraryTabView {
             tvDrugStat.setTextColor(UiTheme.COLOR_TEXT_MUTED);
             drugListContainer.addView(buildStatusMessageCard(
                     "正在加载离线药品库",
-                    "正在后台读取 19,900 种离线药品说明书索引，请稍候...",
+                    "正在后台读取 20,031 种离线药品说明书索引，请稍候...",
                     false,
                     null));
             return;
@@ -425,7 +425,7 @@ public final class LibraryTabView {
         }
     }
 
-    // ==================== Section 2: Diseases (23 Depts / 1,113 Diseases) ====================
+    // ==================== Section 2: Diseases (23 Depts / 1,178 Diseases) ====================
     private View buildDiseasesPane() {
         LinearLayout pane = new LinearLayout(context);
         pane.setOrientation(LinearLayout.VERTICAL);

@@ -5,6 +5,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -14,6 +15,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -26,7 +28,10 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import com.bletyper.app.AiMedicalClient;
+import com.bletyper.app.MainActivity;
+import com.bletyper.app.R;
 import com.bletyper.app.ai.AiProtocol;
+import com.bletyper.app.ble.BleDeviceMatcher;
 import com.bletyper.app.ble.BleSessionManager;
 import com.bletyper.app.model.ApiProviderPreset;
 import com.bletyper.app.model.ThemePalette;
@@ -52,8 +57,9 @@ public final class SettingsTabView {
     private EditText etDoctorName;
     private EditText etDoctorDept;
 
-    // Theme accents
+    // Theme accents & App Icon
     private LinearLayout accentRow;
+    private LinearLayout iconPickerRow;
 
     // API config (Minimal Single-Key + Collapsible Advanced)
     private TextView tvPasteKey;
@@ -89,9 +95,10 @@ public final class SettingsTabView {
     private Switch swMaskPrivacy;
     private TextView tvPurgeResult;
 
-    // ESP32 BLE
+    // Multi-board BLE
     private Button btnBleConnect;
     private TextView tvBleStatus;
+    private LinearLayout llBleDeviceList;
     private TextView tvUsbBadge;
     private TextView tvNumBadge;
     private final TextView[] speedPills = new TextView[3];
@@ -126,7 +133,7 @@ public final class SettingsTabView {
         col.addView(buildPrivacyAndBackupCard());
         col.addView(buildBleCard());
 
-        TextView tvVersion = theme.makeMutedLabel("病历打字通 v0.5（v0.5.0） · 纯本地离线病历与蓝牙打字助手");
+        TextView tvVersion = theme.makeMutedLabel("medpulse～HID v0.6（v0.6.0） · 纯本地离线病历与蓝牙打字助手");
         tvVersion.setGravity(Gravity.CENTER);
         tvVersion.setPadding(0, theme.dp(8), 0, theme.dp(8));
         theme.applyTabularNums(tvVersion);
@@ -176,7 +183,7 @@ public final class SettingsTabView {
 
     private LinearLayout buildThemeAccentCard() {
         LinearLayout card = theme.makeCard();
-        card.addView(theme.makeSectionTitle("主题主色"));
+        card.addView(theme.makeSectionTitle("外观"));
         TextView sub = theme.makeMutedLabel("纯中性浅色画布搭配单主色，即时生效并本地持久化");
         sub.setPadding(0, theme.dp(4), 0, theme.dp(10));
         card.addView(sub);
@@ -184,7 +191,98 @@ public final class SettingsTabView {
         accentRow = new LinearLayout(context);
         accentRow.setOrientation(LinearLayout.HORIZONTAL);
         card.addView(accentRow);
+
+        View div = theme.makeDivider();
+        ((LinearLayout.LayoutParams) div.getLayoutParams()).topMargin = theme.dp(14);
+        ((LinearLayout.LayoutParams) div.getLayoutParams()).bottomMargin = theme.dp(12);
+        card.addView(div);
+
+        TextView iconTitle = new TextView(context);
+        iconTitle.setText("应用图标");
+        iconTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        iconTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        iconTitle.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        card.addView(iconTitle);
+
+        TextView iconSub = theme.makeMutedLabel("切换桌面启动图标，保留全部本地病历草稿");
+        iconSub.setPadding(0, theme.dp(2), 0, theme.dp(10));
+        card.addView(iconSub);
+
+        iconPickerRow = new LinearLayout(context);
+        iconPickerRow.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(iconPickerRow);
         return card;
+    }
+
+    private void renderAppIconPicker() {
+        if (iconPickerRow == null) return;
+        iconPickerRow.removeAllViews();
+        String activeStyle = coordinator.getAppIconStyle();
+        String[][] options = {
+                {MainActivity.ICON_STYLE_FORMAL, "正式临床版", "默认桌面图标"},
+                {MainActivity.ICON_STYLE_MAID, "累趴下的女仆", "硬件同款趣味图标"}
+        };
+        int[] drawables = {
+                R.drawable.ic_icon_preview_formal,
+                R.drawable.ic_icon_preview_maid
+        };
+
+        for (int i = 0; i < options.length; i++) {
+            final String styleKey = options[i][0];
+            final boolean selected = styleKey.equals(activeStyle);
+
+            LinearLayout tile = new LinearLayout(context);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            tile.setBackground(selected
+                    ? theme.rounded(UiTheme.COLOR_CARD, UiTheme.RADIUS_CONTROL, theme.accentColor(), 2)
+                    : theme.rounded(UiTheme.COLOR_CARD, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_BORDER_SUBTLE, 1));
+            tile.setPadding(theme.dp(12), theme.dp(12), theme.dp(12), theme.dp(12));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = theme.dp(8);
+            tile.setLayoutParams(lp);
+
+            ImageView iv = new ImageView(context);
+            iv.setImageResource(drawables[i]);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setClipToOutline(true);
+            iv.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), theme.dp(12));
+                }
+            });
+            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(theme.dp(56), theme.dp(56));
+            ivLp.bottomMargin = theme.dp(8);
+            iv.setLayoutParams(ivLp);
+            tile.addView(iv);
+
+            TextView tvTitle = new TextView(context);
+            tvTitle.setText(options[i][1]);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvTitle.setTextColor(selected ? theme.accentColor() : UiTheme.COLOR_TEXT_PRIMARY);
+            tvTitle.setGravity(Gravity.CENTER);
+            tile.addView(tvTitle);
+
+            TextView tvSub = theme.makeMutedLabel(options[i][2]);
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tvSub.setGravity(Gravity.CENTER);
+            tvSub.setPadding(0, theme.dp(2), 0, 0);
+            tile.addView(tvSub);
+
+            if (selected) {
+                TextView badge = theme.makeBadge("当前使用", theme.accentSoftBg(), theme.accentColor());
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                bLp.topMargin = theme.dp(6);
+                badge.setLayoutParams(bLp);
+                tile.addView(badge);
+            }
+
+            tile.setOnClickListener(v -> coordinator.applyAppIconStyle(styleKey));
+            iconPickerRow.addView(tile);
+        }
     }
 
     private void renderAccentSwatches() {
@@ -874,7 +972,7 @@ public final class SettingsTabView {
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = theme.makeSectionTitle("ESP32-S3 蓝牙打字机");
+        TextView title = theme.makeSectionTitle("medpulse～HID 硬件打字机");
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         head.addView(title);
 
@@ -890,10 +988,24 @@ public final class SettingsTabView {
         head.addView(btnBleConnect);
         card.addView(head);
 
-        tvBleStatus = theme.makeMutedLabel("未连接 · 点击右上角搜索 BLE-Typer-S3");
-        tvBleStatus.setPadding(0, theme.dp(6), 0, theme.dp(8));
+        TextView tvCompat = theme.makeMutedLabel("兼容 ESP32-S3 / Pico W / nRF52840 等 medpulse～HID 硬件打字机");
+        tvCompat.setPadding(0, theme.dp(4), 0, theme.dp(2));
+        card.addView(tvCompat);
+
+        tvBleStatus = theme.makeMutedLabel("未连接 · 点击右上角扫描兼容开发板");
+        tvBleStatus.setPadding(0, theme.dp(2), 0, theme.dp(8));
         theme.applyTabularNums(tvBleStatus);
         card.addView(tvBleStatus);
+
+        llBleDeviceList = new LinearLayout(context);
+        llBleDeviceList.setOrientation(LinearLayout.VERTICAL);
+        llBleDeviceList.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlLp.bottomMargin = theme.dp(8);
+        llBleDeviceList.setLayoutParams(dlLp);
+        card.addView(llBleDeviceList);
+        coordinator.getBle().setScanDeviceListener(this::renderDiscoveredDevices);
 
         LinearLayout badges = new LinearLayout(context);
         badges.setOrientation(LinearLayout.HORIZONTAL);
@@ -1008,8 +1120,57 @@ public final class SettingsTabView {
         return card;
     }
 
+    private void renderDiscoveredDevices(List<BleHidController.DiscoveredDevice> devices) {
+        if (llBleDeviceList == null) return;
+        llBleDeviceList.removeAllViews();
+        if (devices == null || devices.isEmpty() || coordinator.getBle().isConnected()) {
+            llBleDeviceList.setVisibility(View.GONE);
+            return;
+        }
+        llBleDeviceList.setVisibility(View.VISIBLE);
+        for (int i = 0; i < devices.size(); i++) {
+            final BleHidController.DiscoveredDevice dev = devices.get(i);
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(theme.subtleSurfaceDrawable(8));
+            row.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rLp.topMargin = theme.dp(6);
+            row.setLayoutParams(rLp);
+
+            LinearLayout info = new LinearLayout(context);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvName = new TextView(context);
+            tvName.setText(dev.displayName);
+            tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            tvName.setTypeface(Typeface.DEFAULT_BOLD);
+            tvName.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+            info.addView(tvName);
+
+            String meta = (dev.address.isEmpty() ? "" : dev.address + " · ")
+                    + (dev.matchedByUuid ? "UUID 识别" : "名称识别")
+                    + " · " + dev.rssi + " dBm";
+            TextView tvMeta = theme.makeMutedLabel(meta);
+            tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            theme.applyTabularNums(tvMeta);
+            info.addView(tvMeta);
+            row.addView(info);
+
+            Button btnPick = theme.makeCompactButton("连接", theme.accentSoftBg(), theme.accentColor());
+            btnPick.setOnClickListener(v -> coordinator.getBle().connectToDiscoveredDevice(dev));
+            row.addView(btnPick);
+
+            llBleDeviceList.addView(row);
+        }
+    }
+
     public void refresh() {
         renderAccentSwatches();
+        renderAppIconPicker();
 
         // Sync API config fields
         AppCoordinator.ApiConfig cfg = coordinator.getApiConfig();
@@ -1061,13 +1222,15 @@ public final class SettingsTabView {
         btnBleConnect.setTextColor(connected ? UiTheme.COLOR_TEXT_PRIMARY : Color.WHITE);
 
         if (connected) {
-            tvBleStatus.setText("已连接 " + (snapshot.deviceName.isEmpty() ? "BLE-Typer-S3" : snapshot.deviceName)
+            String connectedLabel = BleDeviceMatcher.formatDisplayName(snapshot.deviceName, snapshot.deviceAddress);
+            tvBleStatus.setText("已连接 " + connectedLabel
                     + " · 单包 " + coordinator.getBle().getChunkPayloadSize() + " B");
         } else if (connecting) {
-            tvBleStatus.setText("正在扫描附近 BLE-Typer-S3 设备...");
+            tvBleStatus.setText("正在扫描附近 medpulse～HID 硬件打字机...");
         } else {
-            tvBleStatus.setText("未连接 · 点击右上角扫描连接 BLE-Typer-S3");
+            tvBleStatus.setText("未连接 · 点击右上角扫描兼容开发板");
         }
+        renderDiscoveredDevices(coordinator.getBle().getDiscoveredDevices());
 
         int usb = coordinator.getBle().getUsbStatus();
         int num = coordinator.getBle().getNumLockStatus();

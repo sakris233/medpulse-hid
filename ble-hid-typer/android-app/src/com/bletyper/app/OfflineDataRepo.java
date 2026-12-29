@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Offline clinical templates, disease KB, and 19,900-drug sharded package-insert repository.
+ * Offline clinical templates, disease KB, and 20,031-drug sharded package-insert repository.
  *
  * Uses independent per-dataset state machines and immutable snapshots so UI reads never block
  * or race with background loading, and any failure surfaces a clear Chinese reason with retry.

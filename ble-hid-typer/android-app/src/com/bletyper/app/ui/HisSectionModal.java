@@ -742,7 +742,7 @@ public final class HisSectionModal {
 
         if (!ensureBleConnected()) return;
         if (coordinator.getBle().isBusyTyping()) {
-            coordinator.toast("ESP32 正在打字中，请稍候");
+            coordinator.toast("硬件打字机正在打字中，请稍候");
             return;
         }
 
@@ -811,7 +811,7 @@ public final class HisSectionModal {
         }
         if (!ensureBleConnected()) return;
         if (coordinator.getBle().isBusyTyping()) {
-            coordinator.toast("ESP32 正在打字中，请稍候");
+            coordinator.toast("硬件打字机正在打字中，请稍候");
             return;
         }
 
@@ -967,7 +967,7 @@ public final class HisSectionModal {
         if (!coordinator.getBle().isConnected()) {
             dismiss();
             coordinator.switchTab(AppCoordinator.TAB_SETTINGS);
-            coordinator.toast("请先在设置中连接 ESP32 蓝牙打字机");
+            coordinator.toast("请先在设置中连接 medpulse～HID 蓝牙打字机");
             return false;
         }
         return true;
