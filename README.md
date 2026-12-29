@@ -1,209 +1,225 @@
+<div align="center">
+
 English | [简体中文](./README.zh-CN.md)
 
-# MedPulse-HID (`v0.4`)
+# medpulse～HID
 
-**MedPulse-HID** (**医脉智敲**) is a clinical documentation and air-gapped EMR input system combining a zero-dependency native Android app with an ESP32-S3 BLE-to-USB HID keyboard dongle. It enables **zero-install, zero-driver, zero-Bluetooth-on-host** medical record entry into physically isolated hospital intranet workstations (HIS/EMR).
+**MedPulse-HID (医脉智敲)**
 
----
+![Version](https://img.shields.io/badge/Version-v0.6-2563EB?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Android_8.0%2B_%C2%B7_ESP32--S3-0D9488?style=flat-square)
+![Hospital PC](https://img.shields.io/badge/Hospital_PC-Zero_Software_Setup-16A34A?style=flat-square)
+![Privacy](https://img.shields.io/badge/Data-Local_First-4F46E5?style=flat-square)
 
-## System Architecture & Workflow
+<table>
+  <tr>
+    <td align="center" width="180">
+      <img src="./ble-hid-typer/android-app/res/drawable/ic_icon_preview_formal.png" width="96" alt="Clinical Formal Icon" /><br />
+      <strong>Clinical Formal</strong><br />
+      <sub>Default clean ward look</sub>
+    </td>
+    <td align="center" width="180">
+      <img src="./ble-hid-typer/android-app/res/drawable/ic_icon_preview_maid.png" width="96" alt="Tired Maid Fun Icon" /><br />
+      <strong>"Tired Maid" Fun Mode</strong><br />
+      <sub>Switchable anytime in Settings</sub>
+    </td>
+  </tr>
+</table>
+
+**Speak your ward notes or snap lab sheets on your phone → AI drafts a structured clinical note → a tiny USB dongle plugged into the hospital PC types it straight into the hospital system for you.**
+
+No software to install on the hospital computer. No hospital intranet connection needed. It works just like an **invisible USB keyboard** wired to your phone.
+
+</div>
 
 ```mermaid
 flowchart LR
-    A["16kHz WAV and Photo Capture"]
-    B["Cloud LLM API - DeepSeek Default"]
-    C["Yellow-Mark Review and Guard"]
-    D["BLE NUS - MTU 247 Opcodes 0x01-0x06"]
-    E["ESP32-S3 USB HID and 0.96-inch LCD"]
-    F["Air-Gapped Hospital HIS and EMR"]
-
-    A --> B --> C --> D --> E --> F
-```
-
-1. **Capture on Phone**: Dictate clinical notes via local 16kHz PCM WAV recording or capture full-resolution lab sheets, imaging reports, and outside records with the camera.
-2. **Draft via Cloud AI**: The phone uses its own mobile network (5G/Wi-Fi) to call the configured LLM provider—defaulting to DeepSeek Official (`/v1/tools/asr`, `/v1/tools/ocr`, `/v1/chat/completions`) and supporting SiliconFlow, Zhipu AI (GLM), Alibaba Cloud DashScope (Qwen), and custom OpenAI-compatible endpoints.
-3. **Verify Before Input**: Uncertain or AI-inferred details are highlighted inline as `{{待核:...}}`. Clinicians review, edit, and confirm each item before transmission; a pre-typing guard blocks accidental output of unverified markers.
-4. **Type Over Hardware HID**: Approved plain text is streamed over BLE Nordic UART Service (NUS) to the ESP32-S3 dongle plugged into the intranet PC's USB port. The dongle enumerates strictly as a standard driver-free USB HID keyboard (no CDC/MSC/DFU at runtime), emitting Chinese and ASCII text with switchable **GBK / Unicode dual encoding** (`GBK` for hospital HIS / Windows 10 and `Unicode` decimal Alt input for Word / Windows 11) while displaying live status, progress, and the active `GBK` or `UNI` mode indicator on its 0.96" ST7735S LCD.
-
----
-
-## Key Features (`v0.4`)
-
-- **v0.4 Highlights**:
-  - **GBK / Unicode Dual Encoding with LCD Mode Indicator**: Switch between `GBK` (hospital HIS / Windows 10) and `Unicode` decimal Alt input (Word / Windows 11) in Settings. The dongle persists the selected mode and shows `GBK` or `UNI` on its 0.96" LCD alongside live typing status and progress.
-  - **Automatic Speech Extraction & Fill for New Admissions (`AdmissionModal`, `PatientInfoExtractor`)**: In the new-admission flow, dictate the patient introduction to transcribe the speech and automatically extract patient basics—bed number, name, sex, age, admission number, and preliminary diagnosis—into the form for clinician review; a matching custom template can also be preselected.
-  - **Confirmed-Record Submenu & Per-Document-Type Draft Isolation (`DocTabView`, `PatientRecord`)**: Confirmed and archived records are organized in a dedicated confirmed-record submenu for viewing, loading, or sending. Drafts are isolated per document type through `docTypeDrafts` (with safe legacy draft migration), so editing one document type no longer overwrites another.
-  - **Pre-Typing Clinical-Safe Markdown Sanitizer (`TypingTextSanitizer`)**: Before BLE HID output, Markdown decoration such as headings, emphasis, inline code, code fences, horizontal rules, lists, and blockquotes is normalized to plain typing text while line-start clinical inequalities such as `>50ml`, `>38.5C`, `>38.5℃`, and `>140/90mmHg` retain their exact `>` operator. The same sanitizer rules are mirrored in `preview.html`.
-- **4-Tab Clinical Workflow**:
-  - **Ward Dashboard (`HomeTabView`)**: Active inpatient overview, pending yellow-mark counters, quick patient switching, and discharge/recall management.
-  - **Document Workbench & Typing (`DocTabView`)**: Voice dictation, camera/gallery OCR, multi-mode AI drafting, section-by-section or full-text BLE HID typing, 3-second countdown, and safe abort.
-  - **Offline Clinical Library (`LibraryTabView`)**: Instant local lookup across drug monographs, disease knowledge base, sample documents, and custom templates.
-  - **Settings (`SettingsTabView`)**: BLE dongle pairing and LCD display name customization, GBK / Unicode input encoding selection, AI provider presets and connection testing, theme accent selection, privacy toggle, and local JSON backup.
-- **One-Stop New Admission Onboarding (`AdmissionModal`)**: Create a new patient chart, capture initial admission details via dictation or photo OCR, and jump directly into drafting the admission record.
-- **16kHz WAV Recording & Role Diarization (`WavAudioRecorder`, `WavSplitter`, `RecorderModal`)**:
-  - Records 16kHz / 16-bit / Mono PCM WAV locally to `cacheDir/audio/`.
-  - Pure-Java `WavSplitter` validates RIFF/WAVE headers and automatically splits long recordings at **≤ 110 seconds** and **≤ 7.5 MiB** (aligned to 2-byte PCM frames) to stay safely within DeepSeek `/v1/tools/asr` limits (120s / 8 MiB).
-  - Supports LLM-assisted doctor/patient speaker diarization (`DiarizedSegment`).
-- **Full-Resolution Camera OCR (`LocalPhotoProvider`, `PhotoCaptureHelper`)**:
-  - Zero-AndroidX native `ContentProvider` (`com.bletyper.app.photos`, `exported="false"`) with canonical path boundary validation under `cacheDir/photos/`.
-  - Captures full-resolution images via `MediaStore.EXTRA_OUTPUT`, decodes safely with `inSampleSize`, corrects EXIF orientation, scales proportionally to long edge **≤ 1600 px**, and compresses to JPEG (85%).
-- **Yellow-Mark Verification & Pre-Typing Guard (`YellowMarkEngine`)**:
-  - Parses `{{待核:...}}` markers safely (including unclosed/nested edge cases).
-  - Supports single-item confirm, one-tap confirm all, and pre-typing checks (`checkBeforeTyping`) that strip marker wrappers before BLE HID output.
-- **Offline Clinical Resources (`OfflineDataRepo`, `TemplateCatalogLogic`)**:
-  - **19,900 drugs** (`assets/drugdb/drug-index.json` + 20 gzipped detail shards `.json.gz`) with instant local search.
-  - **1,113 Western diseases** across **23 departments** (`assets/kb/disease_kb.json`, also containing 248 TCM diseases, 930 syndromes, 308 order sets, and 176 clinical pathways).
-  - **30 sample clinical documents** across 5 record types (`assets/kb/fanwen.json`, 6 each for Admission, Initial Progress, Daily Progress, Chief Physician Ward Round, and Discharge).
-  - **Custom Template CRUD**: Create, edit, delete, or extract structured templates from pasted text and photographed forms.
-- **Neutral Light Clinical UI (`ThemePalette`, `UiTheme`) & Desktop Preview**:
-  - Restrained clinical light tokens (`#F5F5F7` canvas, `#FFFFFF` cards, `#111827` primary text, `#4B5563` secondary text, `rgba(15,23,42,0.07)` subtle borders).
-  - Four switchable single-accent themes: `CLINICAL_BLUE` (`#2563EB`), `TEAL` (`#0D9488`), `INDIGO` (`#4F46E5`), and `GRAPHITE` (`#27272A`).
-  - 1:1 interactive browser mockup in [preview.html](./ble-hid-typer/android-app/preview.html) with synchronized 0.96" LCD simulation.
-
----
-
-## Privacy & Local-First Design
-
-- **Local-Only Clinical Storage**: All patient records, drafts, and custom templates remain on the device. No telemetry or backend server is used; only explicit outbound HTTPS requests to the user-configured LLM/ASR/OCR endpoint leave the phone.
-- **Backup Hardening**: [AndroidManifest.xml](./ble-hid-typer/android-app/AndroidManifest.xml) sets `android:allowBackup="false"` to prevent unencrypted system/cloud backups of clinical records.
-- **14-Day Discharged Patient Auto-Purge (`DischargePurgePolicy`)**: Discharged patients and their associated documents and drafts are automatically purged 14 days after discharge. Recalling a discharged patient restores active status and clears the expiry timer.
-- **Local JSON Backup Without Secrets (`LocalBackupCodec`)**: Schema v1 JSON export/import supports `MERGE` and `REPLACE` modes with strict validation and deep-copy atomic commits. API keys are intentionally outside the backup schema and are never exported.
-- **Configurable PII Redaction (`TextRedactor`)**: Patient name, bed number, and admission number are preserved verbatim to avoid clinical misidentification; an optional toggle masks 11-digit mainland China mobile numbers (`138****5678`) and 18-digit resident ID card numbers (`110101********123X`) before outbound API calls.
-
----
-
-## Repository Structure
-
-```text
-medpulse-hid/
-├── README.md                                  # English documentation (this file)
-├── README.zh-CN.md                            # Simplified Chinese documentation
-├── .gitignore                                 # Ignores .android-sdk/, .pio/, build/, *.apk, *.keystore
-└── ble-hid-typer/
-    ├── PROJECT_HANDOFF.md                     # Hardware bring-up notes & BLE protocol reference
-    ├── android-app/                           # Zero-Gradle, zero-AndroidX native Android app (minSdk 26 / targetSdk 34)
-    │   ├── AndroidManifest.xml                # Permissions (INTERNET, RECORD_AUDIO, BLE), allowBackup="false", LocalPhotoProvider
-    │   ├── build_apk.ps1                      # 6-step native build script (aapt2 -> javac -> d8 -> zipalign -> apksigner)
-    │   ├── test_runner.ps1                    # Zero-Android-SDK pure Java unit test runner
-    │   ├── preview.html                       # 1:1 interactive desktop preview with 0.96" LCD simulator
-    │   ├── preview_data.js                    # Offline dataset snapshot for preview.html
-    │   ├── assets/
-    │   │   ├── drugdb/                        # drug-index.json + 20 .json.gz detail shards (19,900 drugs)
-    │   │   └── kb/                            # disease_kb.json (23 depts, 1,113 diseases) & fanwen.json (30 sample docs)
-    │   ├── res/                               # App icon, strings, styles
-    │   ├── src/com/bletyper/app/              # MainActivity, PatientStore, OfflineDataRepo, AiMedicalClient
-    │   │   ├── ai/                            # AiProtocol, MedicalPromptBuilder, PatientInfoExtractor, ASR/OCR/diarization models, SimpleJson
-    │   │   ├── ble/                           # BleSessionManager, WorkSessionState
-    │   │   ├── media/                         # LocalPhotoProvider, PhotoCaptureHelper, WavAudioRecorder, WavSplitter
-    │   │   ├── model/                         # ApiProviderPreset, PatientRecord, ClinicalDoc, YellowMarkEngine, TypingTextSanitizer, TextRedactor, ThemePalette
-    │   │   ├── store/                         # LocalBackupCodec, BackupPayload, DischargePurgePolicy, TemplateCatalogLogic, StoreJson
-    │   │   └── ui/                            # 4 tab views, AdmissionModal, RecorderModal, BleHidController, AppCoordinator, UiTheme
-    │   └── tests/                             # AllTests, Wave1ATests, Wave1BTests, Wave4Tests, TestAssert (47 pure Java unit tests)
-    ├── firmware/                              # ESP32-S3 PlatformIO firmware (env: dongle_s3_ble)
-    │   ├── platformio.ini                     # espressif32@6.12.0, esp32-s3-devkitc-1, 16MB dio, TinyUSB HID only
-    │   ├── scripts/                           # Pre-build Unicode->GBK table generator (generate_gbk_table.py, gbk_web.py)
-    │   └── src/                               # main.cpp, alt_encoding.h, lcd_display.h/.cpp, maid_anim.h
-    ├── assets/                                # Source icon and LCD sprite animation assets
-    └── miniprogram/                           # Legacy WeChat Mini Program BLE prototype (superseded by Android app)
+    A["Speak or Snap Lab Sheets on Phone"] --> B["AI Drafts Clinical Note"]
+    B --> C["Tap Yellow Highlights to Confirm"]
+    C --> D["Bluetooth to Tiny USB Dongle"]
+    D --> E["Auto-Types into Hospital PC"]
 ```
 
 ---
 
 ## Quick Start
 
-### 1. Pre-built APK Download
+### Option A: One-Step Setup with an AI Agent (Recommended)
 
-If you prefer not to set up a JDK or Android SDK to compile from source, download the latest pre-built, signed Android APK directly from **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases/tag/v0.4)** (for example, `BLE-Typer-S3.apk` / display name `MedPulse-HID-v0.4-Android.apk` under `v0.4`) and install it on any **Android 8.0+ (API 26+)** phone.
+Already using **Antigravity**, **Claude Code**, **Cursor**, **Codex**, or another AI coding agent? Copy and paste the prompt below—your agent will walk you through picking your board, flashing the firmware, and getting the Android app ready.
 
-### 2. Run Pure Java Unit Tests (No Android SDK Required)
+```text
+Please help me set up MedPulse-HID (https://github.com/sakris233/medpulse-hid.git) end-to-end:
+1. Clone the repository and read README.md along with ble-hid-typer/firmware/BOARDS.md first.
+2. Ask me which ESP32-S3 mini board I bought before choosing a firmware build environment.
+3. Automatically prepare the firmware build tools, compile the matching firmware, and flash it to my board. When my board needs to enter BOOT download mode, pause and guide me step-by-step.
+4. Help me either download the latest Android APK from GitHub Releases or build and sign the APK locally if I prefer building from source.
+5. Once both the phone app and dongle are ready, remind me to open Settings in the app and paste one AI model API Key (such as DeepSeek) so I can start using it immediately.
+```
 
-Requires **JDK 11+** (`javac` and `java` on `PATH`). From the repository root:
+### Option B: Zero-Code 3-Step Setup
+
+1. **Install the Android App**: Download the latest `medpulse～HID v0.6` APK from **[GitHub Releases](https://github.com/sakris233/medpulse-hid/releases)** and install it on your phone (**Android 8.0+**).
+2. **Prepare a Tiny ESP32-S3 Board**: Pick any affordable compatible ESP32-S3 board below (~$2–18), plug it into your personal computer, and flash its firmware once (see the board picker and flashing guide below).
+3. **Add One API Key & Plug In**: Paste a single AI API Key in the app's **Settings** (DeepSeek works out of the box with one key for voice dictation, lab-sheet photo reading, and note drafting), plug the tiny board into the hospital computer's USB port, connect over Bluetooth from your phone, and start typing!
+
+---
+
+## Which Mini Board Should I Buy?
+
+Every board below has been **compiled and verified** in our v0.6 firmware matrix. Plug it into a Windows hospital computer and it is recognized immediately as a standard driver-free USB keyboard.
+
+| Common Board / Look | Best For | Soldering Needed? | Approx. Price | Firmware Env |
+| --- | --- | --- | --- | --- |
+| **Pocket-Dongle-S3-0.96** (USB stick with built-in 0.96" color screen) | Doctors who want live typing progress, custom name, and cute animated maid screen out of the box | **No** (ready to use) | ~$10–18 (¥70–130) | `esp32s3-st7735` *(default)* |
+| **ESP32-S3-Zero / SuperMini / DevKitC-1** (bare mini board, no screen) | Best bang-for-buck, ultra-simple plug-and-go without needing a screen | **No** (zero wiring) | ~$2–6 (¥15–45) | `esp32s3-headless` |
+| **Seeed Studio XIAO ESP32S3** (thumb-sized 8 MB board, no screen) | Fans of tiny, polished keychain-sized hardware | **No** (for basic use) | ~$8–13 (¥55–90) | `esp32s3-xiao` |
+| **Generic ESP32-S3 + 0.96" B&W OLED** (board + tiny black-and-white screen) | Budget-friendly DIYers who still want a clear status screen | **No** (with pre-soldered pins, just 4 jumper wires) | ~$5–10 (¥30–70) | `esp32s3-oled` |
+
+> **Compatibility & Future Boards**:
+> - The legacy environment name `dongle_s3_ble` is kept as an exact alias for `esp32s3-st7735` (all 5 environments are verified in [BOARDS.md](./ble-hid-typer/firmware/BOARDS.md)).
+> - The firmware cleanly separates core typing logic from board-specific hardware code. Other chips with Bluetooth and native USB keyboard capability (such as Raspberry Pi Pico W or nRF52840) are **not** in the verified matrix yet, but can be added cleanly later—community PRs are warmly welcome!
+
+---
+
+## Daily Ward Workflow
+
+### 3 Simple Steps on Rounds
+
+1. **Create a Chart, Speak, or Snap Lab Sheets**
+   - Speak naturally while rounding—even long ward recordings are automatically split into pieces, transcribed, and labeled by **Doctor** vs. **Patient** voice.
+   - Snap crisp, high-resolution photos of lab reports, imaging summaries, or outside hospital records for instant text extraction.
+   - During new admission, a quick spoken intro can auto-fill bed number, name, sex, age, admission number, and initial diagnosis right into the form.
+2. **Tap Yellow Highlights to Confirm**
+   - Anything the AI fills in based on typical clinical phrasing is **highlighted in yellow** so nothing slips past your eyes.
+   - Tap individual yellow items to approve, or tap **Confirm All** after reading through. A built-in guard checks before typing so unverified yellow text never gets sent by accident.
+3. **One Tap to Type into the Hospital PC**
+   - Send the **entire note in one click**, or use **Box-by-Box Typing** for hospital systems with separate input boxes: tap section by section, or turn on **3-second auto-advance** so you simply click the next box while the dongle types in order. Section headers (like "Chief Complaint" / "【主诉】") are stripped automatically so they don't overwrite the box's built-in title.
+   - Toggle in one tap between **Hospital System Mode** and **Word / Win11 Notepad Mode**—no more garbled Korean characters!
+   - Quick tip: keep **Num Lock** turned on on the Windows PC (the dongle watches it and alerts you if it is off).
+
+### Thoughtful Extras & Local Privacy
+
+- **Patient Data Stays on Your Phone**: Apart from the clinical text, voice clips, or lab photos you explicitly send to your chosen AI model for drafting, all patient charts, drafts, and templates stay strictly on your phone—no cloud sync and no third-party server.
+- **14-Day Auto-Cleanup & Safe Local Backup**: Discharged patients and their drafts are automatically cleared **14 days** after discharge (recall a patient before then to restore). You can also export/import local JSON backups—and your **API Key is never exported**.
+- **Practical Privacy Masking**: Patient name, bed number, and admission number are kept intact so charts never get mixed up; an optional privacy toggle masks 11-digit mobile numbers and 18-digit ID numbers before outbound AI requests.
+- **Built-In Offline Medical Library**: Search **20,031 drugs**, **1,178 common diseases across 23 departments**, and **30 inpatient sample notes** offline in milliseconds (public open data sources are listed in [DATA_SOURCES.md](./ble-hid-typer/android-app/assets/DATA_SOURCES.md)), plus full create/edit/delete support for your own custom templates.
+- **Dual Switchable App Icons**: Switch between the clean **Clinical Formal** icon and the **"Tired Maid"** fun icon right in Settings whenever you need a smile on night shift.
+
+---
+
+## Advanced & Custom Deployment
+
+Everything technical is folded neatly below—expand only what you need.
+
+<details>
+<summary><strong>1. Manually Build & Flash Any Board Firmware (PlatformIO)</strong></summary>
+
+Verified firmware environments live in [ble-hid-typer/firmware/platformio.ini](./ble-hid-typer/firmware/platformio.ini) (`PlatformIO 6.2.0`, `espressif32@6.12.0`). Full wiring tables, dual BLE protocol specs (legacy v0.5 NUS + v0.6 service), and GBK/Unicode encoding details are documented in [ble-hid-typer/firmware/BOARDS.md](./ble-hid-typer/firmware/BOARDS.md).
+
+```powershell
+cd ble-hid-typer/firmware
+
+# Build & flash default color-screen dongle (esp32s3-st7735)
+pio run -e esp32s3-st7735 --target upload
+
+# Or flash another verified board environment:
+# esp32s3-headless | esp32s3-xiao | esp32s3-oled | dongle_s3_ble
+pio run -e esp32s3-headless --target upload --upload-port COM5
+```
+
+**Entering BOOT Download Mode**: At runtime, the firmware disables USB CDC/MSC/DFU (`-DARDUINO_USB_CDC_ON_BOOT=0`) so hospital PCs see strictly a standard driver-free USB HID keyboard. Before re-flashing:
+1. Unplug the ESP32-S3 board from USB.
+2. Press and hold the **`BOOT`** button.
+3. Plug it back into your computer and release **`BOOT`** after 2–3 seconds.
+4. Confirm a download COM port appears, then run the `pio run ... --target upload` command above.
+
+**Optional Pin & Status LED Macros**: Override ST7735 SPI pins, SSD1306 I2C OLED pins (`SSD1306_SDA=8`, `SSD1306_SCL=9`, `SSD1306_I2C_ADDR=0x3C`), single-color LED (`STATUS_LED_GPIO`), or WS2812 RGB LED (`STATUS_RGB_GPIO`) via `-D` build flags. See [BOARDS.md](./ble-hid-typer/firmware/BOARDS.md) for all defaults and examples.
+
+</details>
+
+<details>
+<summary><strong>2. Build Signed Android APK from Source & Run Pure-Java Unit Tests</strong></summary>
+
+The Android app uses a zero-Gradle, zero-AndroidX native toolchain (`minSdk 26` / `targetSdk 34`, `android:allowBackup="false"` in [AndroidManifest.xml](./ble-hid-typer/android-app/AndroidManifest.xml)).
+
+**Run Pure-Java Automated Tests (JDK 11+ only, no Android SDK required)**:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1
 ```
 
-This compiles the pure-Java `model`, `ai`, `store`, `WavSplitter`, and `WorkSessionState` modules with `javac --release 11` and runs all **47 unit tests** via `com.bletyper.app.tests.AllTests`.
-
-### 3. Build the Android APK (Zero Gradle)
-
-Prerequisites:
-- **JDK 11+** (`javac`, `jar`, `keytool`)
-- Local minimal Android SDK at `ble-hid-typer/.android-sdk/` containing:
-  - `platforms/android-34/android.jar`
-  - `build-tools/35.0.0/` (`aapt2.exe`, `d8.bat`, `zipalign.exe`, `apksigner.bat`) — `35.0.0` is required for modern JDK (e.g., JDK 21/25) compatibility with `d8`.
-
-> Note: `ble-hid-typer/.android-sdk/` and `ble-hid-typer/android-app/debug.keystore` are gitignored. If `debug.keystore` does not exist, [build_apk.ps1](./ble-hid-typer/android-app/build_apk.ps1) automatically generates a local debug keystore via `keytool`.
-
-From the repository root:
+**Build & Sign the APK Locally** (requires JDK 11+ and a minimal Android SDK at `ble-hid-typer/.android-sdk/` with `platforms/android-34/android.jar` and `build-tools/35.0.0/` containing `aapt2`, `d8`, `zipalign`, and `apksigner`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/build_apk.ps1
 ```
 
-The signed APK is output to `ble-hid-typer/BLE-Typer-S3.apk`.
+If `ble-hid-typer/android-app/debug.keystore` does not exist, [build_apk.ps1](./ble-hid-typer/android-app/build_apk.ps1) generates a local debug keystore automatically and outputs the signed APK to `ble-hid-typer/BLE-Typer-S3.apk`. See [test_runner.ps1](./ble-hid-typer/android-app/test_runner.ps1) for test runner details.
 
-### 4. Build & Flash the ESP32-S3 Firmware
+</details>
 
-Target configuration in [platformio.ini](./ble-hid-typer/firmware/platformio.ini):
-- Environment: `dongle_s3_ble` (`espressif32@6.12.0`, `esp32-s3-devkitc-1`, 16 MB Flash, `dio`)
-- Tested hardware: Spotpear Pocket-Dongle-S3-0.96 with 0.96" ST7735S 160×80 LCD (`SCLK=10, MOSI=11, CS=12, DC=13, RST=14, BL=21`)
-- Pre-build script `scripts/generate_gbk_table.py` automatically generates the Unicode→GBK lookup header under `.pio/`.
+<details>
+<summary><strong>3. Try the Full Interface on Desktop (No Phone Needed)</strong></summary>
 
-```powershell
-cd ble-hid-typer/firmware
-# Compile only
-pio run
-# Flash to board (replace COM4 with your detected port)
-pio run --target upload --upload-port COM4
+Open [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html) directly in any modern browser to explore the 4-tab clinical interface, theme accents, yellow-mark confirmation flow, offline medical library preview, and synchronized 0.96" dongle screen simulator—no Android phone or compilation required.
+
+</details>
+
+<details>
+<summary><strong>4. Switch AI Model Providers or Connect a Self-Hosted Local Model</strong></summary>
+
+Open **Settings** in the phone app to switch between built-in presets or configure your own endpoint:
+- **DeepSeek Official** *(default)*: One API key handles voice transcription (`/v1/tools/asr`), photo recognition (`/v1/tools/ocr`), and clinical note drafting (`/v1/chat/completions`).
+- **SiliconFlow (硅基流动)**: OpenAI-compatible chat, audio transcription, and vision models.
+- **Zhipu AI / GLM (智谱 AI)**: Built-in preset for GLM models.
+- **Alibaba Cloud DashScope / Qwen (阿里云百炼)**: Built-in preset for Qwen models.
+- **Custom OpenAI-Compatible Endpoint**: Point directly to any private gateway, hospital-approved proxy, or self-hosted model server (such as vLLM or Ollama).
+
+</details>
+
+<details>
+<summary><strong>5. Repository Structure & Technical References</strong></summary>
+
+```text
+medpulse-hid/
+├── README.md                                        # English documentation (this file)
+├── README.zh-CN.md                                  # Simplified Chinese documentation
+└── ble-hid-typer/
+    ├── PROJECT_HANDOFF.md                           # Hardware bring-up notes & protocol reference
+    ├── firmware/                                    # Multi-board ESP32-S3 PlatformIO firmware
+    │   ├── BOARDS.md                                # Verified board matrix, pins & BLE protocols
+    │   ├── platformio.ini                           # 5 verified environments (4 profiles + 1 alias)
+    │   ├── scripts/                                 # GBK table generator & firmware contract checks
+    │   └── src/                                     # core/, display/, hal/, platform/esp32s3/
+    ├── android-app/                                 # Zero-Gradle native Android app
+    │   ├── AndroidManifest.xml                      # Permissions & allowBackup="false"
+    │   ├── build_apk.ps1                            # Native signed APK build script
+    │   ├── test_runner.ps1                          # Zero-SDK pure-Java unit test runner
+    │   ├── preview.html                             # 1:1 interactive desktop UI preview
+    │   ├── assets/
+    │   │   ├── DATA_SOURCES.md                      # Public data sources & compliance record
+    │   │   ├── drugdb/                              # 20,031 drugs (index + 20 .json.gz shards)
+    │   │   └── kb/                                  # 23 depts / 1,178 diseases & 30 sample notes
+    │   ├── res/                                     # App icons, strings & styles
+    │   ├── src/                                     # Java sources (ai, ble, media, model, store, ui)
+    │   └── tests/                                   # Pure-Java unit test suites
+    ├── scripts/                                     # Reproducible offline KB update & check scripts
+    ├── assets/                                      # Icon sources & LCD sprite animation frames
+    └── miniprogram/                                 # Legacy WeChat Mini Program prototype
 ```
 
-**Entering BOOT Download Mode**: At runtime, the firmware disables USB CDC/MSC/DFU (`-DARDUINO_USB_CDC_ON_BOOT=0`) so hospital PCs see only a standard USB HID keyboard and no serial COM port. Before re-flashing:
-1. Unplug the ESP32-S3 dongle from USB.
-2. Press and hold the **`BOOT`** button.
-3. Plug the dongle back into the computer's USB port and release **`BOOT`** after 2–3 seconds.
-4. Confirm the USB Serial download port (e.g., `COM4`) appears, then run `pio run --target upload`.
+**Key Technical Docs**:
+- [ble-hid-typer/firmware/BOARDS.md](./ble-hid-typer/firmware/BOARDS.md) — Verified ESP32-S3 board matrix, wiring macros, and BLE/USB HID contract
+- [ble-hid-typer/PROJECT_HANDOFF.md](./ble-hid-typer/PROJECT_HANDOFF.md) — Project architecture, bring-up history, and handoff notes
+- [ble-hid-typer/android-app/assets/DATA_SOURCES.md](./ble-hid-typer/android-app/assets/DATA_SOURCES.md) — Offline medical knowledge base public data sources and compliance notes
 
-**Host PC Note**: Ensure **Num Lock** is enabled on the target Windows computer for `Alt` numpad input in both `GBK` and Unicode modes. The dongle monitors USB HID keyboard LEDs and warns on its LCD and over BLE if Num Lock is off.
+**Repository License Status**: No standalone `LICENSE` file is currently present in the repository root. Public-domain and open-source attributions for the bundled offline medical datasets are documented in [DATA_SOURCES.md](./ble-hid-typer/android-app/assets/DATA_SOURCES.md).
 
-### 5. Desktop 1:1 UI Preview
-
-Open [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html) directly in any modern browser to explore the 4-tab clinical UI, theme accent switcher, offline knowledge preview, and synchronized 0.96" LCD simulator without building the APK.
+</details>
 
 ---
 
-## Using with AI Coding Agents
+## Safety & Clinical Disclaimer
 
-MedPulse-HID has a zero-Gradle, zero-AndroidX codebase that is friendly to AI coding agents such as **Claude Code**, **Cursor**, **Codex**, **Antigravity**, and **Orca**.
-
-### Onboarding Context
-
-After cloning the repository, ask your agent to read [README.md](./README.md) (or [README.zh-CN.md](./README.zh-CN.md)) and [ble-hid-typer/PROJECT_HANDOFF.md](./ble-hid-typer/PROJECT_HANDOFF.md) first so it understands the zero-Gradle build pipeline, BLE NUS framing protocol, and clinical workflow constraints.
-
-### Ready-to-Copy Prompt Examples
-
-1. **Customize Specialty Clinical Templates**:
-   ```text
-   Read README.md and ble-hid-typer/PROJECT_HANDOFF.md first. Add a Cardiology Pre-PCI Consultation Note template with structured sections to the built-in template catalog, preserve yellow-mark ({{待核:...}}) guard behavior, and keep preview.html synced.
-   ```
-2. **Adjust UI / Interactions or Add a Feature**:
-   ```text
-   Read README.md and ble-hid-typer/PROJECT_HANDOFF.md first. Add a one-tap "Copy Clean Text" button next to the BLE Send button in DocTabView that runs YellowMarkEngine.checkBeforeTyping before copying, and mirror the change in preview.html.
-   ```
-3. **Inspect Firmware Protocol or Build the APK**:
-   ```text
-   Read README.md, ble-hid-typer/PROJECT_HANDOFF.md, ble-hid-typer/firmware/src/main.cpp, and BleHidController.java. Verify BLE NUS opcode framing and MTU chunking alignment, then run unit tests and build the signed APK.
-   ```
-
-### Standard Verification After Agent Edits
-
-Ask the agent to verify its changes with the standard checks before finishing:
-- **Pure Java unit tests**: `powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/test_runner.ps1` ([test_runner.ps1](./ble-hid-typer/android-app/test_runner.ps1))
-- **Signed APK build**: `powershell -ExecutionPolicy Bypass -File ble-hid-typer/android-app/build_apk.ps1` ([build_apk.ps1](./ble-hid-typer/android-app/build_apk.ps1))
-- **1:1 UI visual check**: Open [ble-hid-typer/android-app/preview.html](./ble-hid-typer/android-app/preview.html) in a browser to verify layout, themes, and interactive flows.
-
----
-
-## Clinical Disclaimer
-
-MedPulse-HID is strictly an **auxiliary documentation drafting and hardware keyboard input tool**. It is **not** a medical device and does not provide medical advice, clinical diagnosis, or treatment decisions. AI-generated drafts, ASR transcripts, and OCR extractions may contain omissions, hallucinations, or transcription errors. **All clinical content—especially items flagged with `{{待核:...}}`—must be reviewed, verified, and confirmed item-by-item by a licensed clinician before entry into any HIS/EMR system or use in patient care.**
+MedPulse-HID (`medpulse～HID`) is strictly an **auxiliary clinical documentation drafting and USB keyboard input tool**. It is **not** a medical device and does **not** provide medical diagnosis, clinical judgment, or treatment advice. AI-drafted notes, voice transcripts, and photo text extractions may contain omissions, inaccuracies, or hallucinations. **All clinical content—especially yellow-highlighted items awaiting confirmation—must be reviewed, verified, and confirmed item-by-item by a licensed clinician before formal entry into any hospital HIS/EMR system or use in patient care.**
