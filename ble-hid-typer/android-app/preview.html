@@ -3773,7 +3773,7 @@
 
       $('btnSetBleConn').textContent = state.bleConnected ? '断开连接' : '连接设备';
       $('btnSetBleConn').className = 'btn-compact ' + (state.bleConnected ? '' : 'accent');
-      $('setBleSub').textContent = state.bleConnected ? '已连接 MedPulse-HID · 单包 180 B' : '未连接 · 点击右上角扫描兼容开发板';
+      $('setBleSub').textContent = state.bleConnected ? '已连接 medpulse～HID · 单包 180 B' : '未连接 · 点击右上角扫描兼容开发板';
     }
 
     $('sendMetaLeft').onclick = () => setTypingMode(state.typingMode === 2 ? 1 : 2, true);

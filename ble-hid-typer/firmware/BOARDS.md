@@ -42,14 +42,14 @@ USB-OTG HID；代码通过 `ARDUINO_USB_MODE=0` 和关闭 CDC/MSC/DFU
 `ble-hid-typer/firmware`，需要时把 `-e` 后面的环境换成上表任一项：
 
 ```powershell
-& "<CONDA_ENV_PATH>\Scripts\pio.exe" run -e esp32s3-st7735 -t upload
+pio run -e esp32s3-st7735 -t upload
 ```
 
 没有自动认出串口时，加 `--upload-port COM5`（把 COM5 换成设备管理器中的端口）。
 默认彩屏板可继续明确写旧别名：
 
 ```powershell
-& "<CONDA_ENV_PATH>\Scripts\pio.exe" run -e dongle_s3_ble -t upload
+pio run -e dongle_s3_ble -t upload
 ```
 
 XIAO ESP32S3 首次烧录按 Seeed 的 BOOT/RESET 方法进入下载模式；Pico 等其他芯片
@@ -87,7 +87,7 @@ LED/WS2812 的无屏编译分支已在本次额外编译检查中通过（它不
 
 ```powershell
 $env:PLATFORMIO_BUILD_FLAGS = '-DSTATUS_LED_GPIO=2 -DSTATUS_RGB_GPIO=48 -DSTATUS_RGB_BRIGHTNESS=32'
-& "<CONDA_ENV_PATH>\Scripts\pio.exe" run -e esp32s3-headless
+pio run -e esp32s3-headless
 Remove-Item Env:PLATFORMIO_BUILD_FLAGS
 ```
 
@@ -211,7 +211,7 @@ PASS: legacy/v0.6 UUIDs and opcodes, 3-byte frame, NVS keys, 21791 strict GBK ma
 
 ## 本次构建记录
 
-本机工具：`<CONDA_ENV_PATH>\Scripts\pio.exe`，
+构建工具：PlatformIO CLI（`pio`），
 PlatformIO Core 6.2.0；每个环境先执行 `pio run -t clean -e <env>`，再执行题目要求的
 `pio run -e <env>`。下表是清理后最终一轮的结果：
 
