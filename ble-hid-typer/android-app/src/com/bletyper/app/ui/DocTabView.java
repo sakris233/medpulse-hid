@@ -1,7 +1,9 @@
 package com.bletyper.app.ui;
 
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.Dialog;
+import android.app.TimePickerDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -43,13 +45,19 @@ import com.bletyper.app.ble.BleSessionManager;
 import com.bletyper.app.ble.WorkSessionState;
 import com.bletyper.app.model.ClinicalDocCatalog;
 import com.bletyper.app.model.ClinicalDocCatalog.ClinicalDocumentSpec;
+import com.bletyper.app.model.ClinicalReminderEngine;
+import com.bletyper.app.model.ClinicalReminderEngine.PatientFilter;
+import com.bletyper.app.model.ClinicalReminderEngine.SortOrder;
 import com.bletyper.app.model.PatientRecord;
+import com.bletyper.app.model.PatientReminderSummary;
+import com.bletyper.app.model.RecordTimeValidator;
 import com.bletyper.app.model.YellowMarkEngine;
 import com.bletyper.app.store.DischargePurgePolicy;
 
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -67,15 +75,33 @@ public final class DocTabView {
     private final UiTheme theme;
 
     private final LinearLayout rootView;
+
+    // Sticky 1-line patient switcher bar
+    private TextView tvStickyPatient;
+    private LinearLayout stickyPendingBox;
+    private TextView tvStickyRedBadge;
+    private TextView tvStickyYellowBadge;
+    private TextView btnPrevBed;
+    private TextView btnNextBed;
+    private TextView btnStickySwitch;
+
+    // Patient context card
     private TextView tvPatientTitle;
     private TextView tvPatientSub;
-    private Button btnSwitch;
     private Button btnEdit;
     private Button btnDischarge;
     private TextView tvCourseHint;
     private LinearLayout courseChipRow;
     private TextView tvConfirmedEntryLabel;
     private TextView tvConfirmedEntryMeta;
+
+    // Record Time & Backfill Control Card
+    private TextView tvRecordTimeTitle;
+    private TextView tvRecordTimeValue;
+    private TextView btnRecordTimeCustom;
+    private LinearLayout recordTimePresetsRow;
+    private CheckBox cbBackfill;
+    private LinearLayout recordTimeAlertsBox;
 
     // Materials & Generate Card
     private TextView tvMaterialsTitle;
@@ -133,9 +159,14 @@ public final class DocTabView {
     private boolean delay3sEnabled = true;
     private boolean aiBusy = false;
     private boolean syncingText = false;
+    private boolean syncingRecordTimeUi = false;
     private boolean editorForceExpanded = false;
     private String editingDocId = null;
     private String countdownLabel = null;
+    private long selectedRecordTimeMillis = 0L;
+    private boolean backfillChecked = false;
+    private boolean enteredFromHistoricalPending = false;
+    private PatientReminderSummary activePatientSummary = null;
 
     public DocTabView(Context context, AppCoordinator coordinator) {
         this.context = context;
@@ -169,12 +200,23 @@ public final class DocTabView {
     }
 
     public void onActivePatientChanged(PatientStore.Patient p) {
+        enteredFromHistoricalPending = false;
         if (etNotes != null && etNotes.length() > 0) {
             syncingText = true;
             etNotes.setText("");
             syncingText = false;
         }
         loadActiveCourseContent(p);
+    }
+
+    private long getEffectiveRecordTimeMillis() {
+        return selectedRecordTimeMillis > 0L ? selectedRecordTimeMillis : System.currentTimeMillis();
+    }
+
+    private void persistDraftRecordMeta(PatientStore.Patient p, String canonical) {
+        if (p == null || canonical == null || canonical.isEmpty()) return;
+        p.setDraftRecordTime(canonical, selectedRecordTimeMillis);
+        p.setDraftBackfill(canonical, backfillChecked);
     }
 
     private void migrateLegacyDraftIfNeeded(PatientStore.Patient p, boolean persist) {
@@ -205,19 +247,35 @@ public final class DocTabView {
         migrateLegacyDraftIfNeeded(p, true);
 
         String nextText = "";
+        selectedRecordTimeMillis = 0L;
+        backfillChecked = false;
         if (p != null) {
+            long savedDraftTime = p.getDraftRecordTimeMillis(canonical);
+            boolean savedDraftBackfill = p.isDraftBackfill(canonical);
             String typeDraft = readDraftForDocType(p, canonical);
             if (!typeDraft.trim().isEmpty()) {
                 nextText = typeDraft;
+                selectedRecordTimeMillis = savedDraftTime;
+                backfillChecked = savedDraftBackfill;
             } else if (p.docs != null) {
                 for (PatientStore.DocRecord doc : p.docs) {
                     if (doc != null && docMatchesType(doc.type, canonical)
                             && YellowMarkEngine.hasPending(doc.text)) {
                         editingDocId = doc.id;
                         nextText = doc.text != null ? doc.text : "";
+                        selectedRecordTimeMillis = doc.hasExplicitRecordTime()
+                                ? doc.getEffectiveRecordTimeMillis() : savedDraftTime;
+                        backfillChecked = doc.isBackfill() || savedDraftBackfill;
                         break;
                     }
                 }
+                if (editingDocId == null) {
+                    selectedRecordTimeMillis = savedDraftTime;
+                    backfillChecked = savedDraftBackfill;
+                }
+            } else {
+                selectedRecordTimeMillis = savedDraftTime;
+                backfillChecked = savedDraftBackfill;
             }
         }
 
@@ -229,6 +287,7 @@ public final class DocTabView {
         coordinator.getSession().setDraftTextClean(nextText);
         reviewMode = YellowMarkEngine.hasPending(nextText) || !nextText.trim().isEmpty();
         renderYellowReview();
+        refreshRecordTimeCard();
         updateEditorCardVisibility();
         updateEditorModeUi();
         updateByteCounter();
@@ -245,12 +304,17 @@ public final class DocTabView {
                     d.text = cur;
                     d.updatedAtMs = System.currentTimeMillis();
                     d.pendingYellowCount = YellowMarkEngine.countPending(cur);
+                    if (selectedRecordTimeMillis > 0L) {
+                        d.setRecordTime(selectedRecordTimeMillis);
+                    }
+                    d.setBackfill(backfillChecked);
                     clearDraftKeysForRecordType(p, d.type, canonical);
                     return;
                 }
             }
         }
         AppCoordinator.setCanonicalDraft(p, canonical, cur);
+        persistDraftRecordMeta(p, canonical);
     }
 
     private void clearDraftKeysForRecordType(PatientStore.Patient p, String recordType, String activeType) {
@@ -306,6 +370,9 @@ public final class DocTabView {
         syncTemplateForDocType(activeDocType);
         editingDocId = doc.id;
         editorForceExpanded = true;
+        enteredFromHistoricalPending = false;
+        selectedRecordTimeMillis = doc.getEffectiveRecordTimeMillis();
+        backfillChecked = doc.isBackfill();
         String docText = doc.text != null ? doc.text : "";
         syncingText = true;
         etSourceBody.setText(docText);
@@ -332,6 +399,10 @@ public final class DocTabView {
     }
 
     public void selectCourseDocType(String docType) {
+        selectCourseDocType(docType, false);
+    }
+
+    public void selectCourseDocType(String docType, boolean fromHistoricalPending) {
         String lang = coordinator.getAppLanguage();
         if (aiBusy) {
             coordinator.toast(UiI18n.pick(lang,
@@ -351,6 +422,7 @@ public final class DocTabView {
         editingDocId = null;
         editorForceExpanded = false;
         activeDocType = canonical;
+        enteredFromHistoricalPending = fromHistoricalPending;
         syncTemplateForDocType(canonical);
         coordinator.getSession().setGenerationMode(
                 "admission_record".equals(canonical)
@@ -452,6 +524,10 @@ public final class DocTabView {
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setBackgroundColor(UiTheme.COLOR_CANVAS);
 
+        // 0. Sticky 1-Line Patient Switcher Bar (for 30+ ward beds)
+        outer.addView(buildStickyPatientBar());
+        outer.addView(theme.makeDivider());
+
         ScrollView sv = new ScrollView(context);
         sv.setVerticalScrollBarEnabled(false);
         sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -461,26 +537,440 @@ public final class DocTabView {
         col.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(16));
         sv.addView(col);
 
-        // 1. Current Patient Switcher + 20-Template Quick Strip + Confirmed Archive Menu
+        // 1. Compact Patient Context + 20-Template Quick Strip + Confirmed Archive Menu
         col.addView(buildPatientHeaderCard());
 
-        // 2. Clinical Materials + Batch Rounds + Generation Card
+        // 2. Record Time & Backfill Control Card + Live Clinical Order Validation
+        col.addView(buildRecordTimeCard());
+
+        // 3. Clinical Materials + Batch Rounds + Generation Card
         col.addView(buildMaterialsAndGenerateCard());
 
-        // 3. Collapsible QC Redlines & Time Rule Strip (2025 Clinical Documentation Standard)
+        // 4. Collapsible QC Redlines & Time Rule Strip (2025 Clinical Documentation Standard)
         qcCard = buildQcChecklistCard();
         col.addView(qcCard);
 
-        // 4. Yellow Pending Verification & Document Body Card
+        // 5. Yellow Pending Verification & Document Body Card
         yellowReviewCard = buildYellowReviewCard();
         yellowReviewCard.setVisibility(View.GONE);
         col.addView(yellowReviewCard);
 
         outer.addView(sv);
 
-        // 5. Sticky ESP32 Send Bar
+        // 6. Sticky ESP32 Send Bar
         outer.addView(buildStickySendBar());
         return outer;
+    }
+
+    private LinearLayout buildStickyPatientBar() {
+        LinearLayout bar = new LinearLayout(context);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(UiTheme.COLOR_CARD);
+        bar.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
+
+        tvStickyPatient = new TextView(context);
+        tvStickyPatient.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tvStickyPatient.setTypeface(Typeface.DEFAULT_BOLD);
+        tvStickyPatient.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        tvStickyPatient.setSingleLine(true);
+        tvStickyPatient.setEllipsize(TextUtils.TruncateAt.END);
+        theme.applyTabularNums(tvStickyPatient);
+        tvStickyPatient.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvStickyPatient.setOnClickListener(v -> showPatientSwitcherDialog());
+        bar.addView(tvStickyPatient);
+
+        stickyPendingBox = new LinearLayout(context);
+        stickyPendingBox.setOrientation(LinearLayout.HORIZONTAL);
+        stickyPendingBox.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.leftMargin = theme.dp(4);
+        spLp.rightMargin = theme.dp(6);
+        stickyPendingBox.setLayoutParams(spLp);
+        stickyPendingBox.setOnClickListener(v -> {
+            if (activePatientSummary != null) {
+                PatientPendingDialog.show(context, coordinator, activePatientSummary);
+            }
+        });
+
+        tvStickyRedBadge = theme.makeBadge("", UiTheme.COLOR_RED_BG, UiTheme.COLOR_RED_TEXT);
+        tvStickyRedBadge.setPadding(theme.dp(5), theme.dp(2), theme.dp(5), theme.dp(2));
+        tvStickyRedBadge.setVisibility(View.GONE);
+        stickyPendingBox.addView(tvStickyRedBadge);
+
+        tvStickyYellowBadge = theme.makeBadge("", UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_TEXT);
+        tvStickyYellowBadge.setPadding(theme.dp(5), theme.dp(2), theme.dp(5), theme.dp(2));
+        LinearLayout.LayoutParams ybLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ybLp.leftMargin = theme.dp(3);
+        tvStickyYellowBadge.setLayoutParams(ybLp);
+        tvStickyYellowBadge.setVisibility(View.GONE);
+        stickyPendingBox.addView(tvStickyYellowBadge);
+        bar.addView(stickyPendingBox);
+
+        btnPrevBed = new TextView(context);
+        btnPrevBed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnPrevBed.setTypeface(Typeface.DEFAULT_BOLD);
+        btnPrevBed.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
+        btnPrevBed.setBackground(theme.subtleSurfaceDrawable(7));
+        btnPrevBed.setPadding(theme.dp(7), theme.dp(5), theme.dp(7), theme.dp(5));
+        btnPrevBed.setSingleLine(true);
+        btnPrevBed.setOnClickListener(v -> stepPatientBed(-1));
+        bar.addView(btnPrevBed);
+
+        btnNextBed = new TextView(context);
+        btnNextBed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnNextBed.setTypeface(Typeface.DEFAULT_BOLD);
+        btnNextBed.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
+        btnNextBed.setBackground(theme.subtleSurfaceDrawable(7));
+        btnNextBed.setPadding(theme.dp(7), theme.dp(5), theme.dp(7), theme.dp(5));
+        btnNextBed.setSingleLine(true);
+        LinearLayout.LayoutParams nbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nbLp.leftMargin = theme.dp(4);
+        btnNextBed.setLayoutParams(nbLp);
+        btnNextBed.setOnClickListener(v -> stepPatientBed(1));
+        bar.addView(btnNextBed);
+
+        btnStickySwitch = new TextView(context);
+        btnStickySwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnStickySwitch.setTypeface(Typeface.DEFAULT_BOLD);
+        btnStickySwitch.setTextColor(theme.accentColor());
+        btnStickySwitch.setBackground(theme.rounded(theme.accentSoftBg(), 7));
+        btnStickySwitch.setPadding(theme.dp(8), theme.dp(5), theme.dp(8), theme.dp(5));
+        btnStickySwitch.setSingleLine(true);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.leftMargin = theme.dp(4);
+        btnStickySwitch.setLayoutParams(swLp);
+        btnStickySwitch.setOnClickListener(v -> showPatientSwitcherDialog());
+        bar.addView(btnStickySwitch);
+
+        return bar;
+    }
+
+    private void refreshStickyPatientBar() {
+        String lang = coordinator.getAppLanguage();
+        PatientStore.Patient p = coordinator.getActivePatient();
+        long nowMs = System.currentTimeMillis();
+        activePatientSummary = null;
+        if (p != null) {
+            PatientRecord rec = PatientStore.toPatientRecord(p);
+            List<PatientReminderSummary> list = ClinicalReminderEngine.summarizePatients(
+                    java.util.Collections.singletonList(rec), nowMs);
+            if (!list.isEmpty()) {
+                activePatientSummary = list.get(0);
+            }
+            String bedAndName = ((p.bed != null && !p.bed.isEmpty()) ? (p.bed + " ") : "")
+                    + (p.name != null ? p.name : "");
+            tvStickyPatient.setText(UiI18n.pick(lang, "当前：", "") + bedAndName.trim());
+        } else {
+            tvStickyPatient.setText(UiI18n.pick(lang, "未选择患者", "No Patient"));
+        }
+
+        if (activePatientSummary != null && activePatientSummary.totalPendingCount > 0) {
+            stickyPendingBox.setVisibility(View.VISIBLE);
+            if (activePatientSummary.redCount > 0) {
+                tvStickyRedBadge.setVisibility(View.VISIBLE);
+                tvStickyRedBadge.setText(UiI18n.pick(lang,
+                        "红" + activePatientSummary.redCount, "R" + activePatientSummary.redCount));
+            } else {
+                tvStickyRedBadge.setVisibility(View.GONE);
+            }
+            if (activePatientSummary.yellowCount > 0) {
+                tvStickyYellowBadge.setVisibility(View.VISIBLE);
+                tvStickyYellowBadge.setText(UiI18n.pick(lang,
+                        "黄" + activePatientSummary.yellowCount, "Y" + activePatientSummary.yellowCount));
+            } else {
+                tvStickyYellowBadge.setVisibility(View.GONE);
+            }
+        } else {
+            stickyPendingBox.setVisibility(View.GONE);
+        }
+
+        btnPrevBed.setText(UiI18n.pick(lang, "‹ 上一床", "‹ Prev"));
+        btnNextBed.setText(UiI18n.pick(lang, "下一床 ›", "Next ›"));
+        btnStickySwitch.setText(UiI18n.pick(lang, "▾ 切换", "▾ Switch"));
+        btnStickySwitch.setBackground(theme.rounded(theme.accentSoftBg(), 7));
+        btnStickySwitch.setTextColor(theme.accentColor());
+
+        int count = coordinator.getStore().patients.size();
+        boolean canStep = count > 1;
+        btnPrevBed.setAlpha(canStep ? 1.0f : 0.45f);
+        btnNextBed.setAlpha(canStep ? 1.0f : 0.45f);
+    }
+
+    private void stepPatientBed(int delta) {
+        String lang = coordinator.getAppLanguage();
+        if (aiBusy) {
+            coordinator.toast(UiI18n.pick(lang,
+                    "文书正在流式生成，请等待完成后再切换床位",
+                    "Wait for generation to complete before switching bed"));
+            return;
+        }
+        List<PatientRecord> records = coordinator.getStore().getPatientRecords();
+        if (records.size() <= 1) return;
+        List<PatientReminderSummary> ordered = ClinicalReminderEngine.queryPatients(
+                records, PatientFilter.ALL, "", SortOrder.BED, true, System.currentTimeMillis());
+        if (ordered.size() <= 1) return;
+
+        PatientStore.Patient active = coordinator.getActivePatient();
+        int curIdx = 0;
+        if (active != null) {
+            for (int i = 0; i < ordered.size(); i++) {
+                if (active.id.equals(ordered.get(i).patientId)) {
+                    curIdx = i;
+                    break;
+                }
+            }
+        }
+        int nextIdx = (curIdx + delta + ordered.size()) % ordered.size();
+        PatientReminderSummary target = ordered.get(nextIdx);
+        coordinator.setActivePatientById(target.patientId);
+        coordinator.refreshAllTabs();
+        coordinator.toast(UiI18n.pick(lang, "已切换至 ", "Switched to ") + target.bed + " " + target.name);
+    }
+
+    private LinearLayout buildRecordTimeCard() {
+        LinearLayout card = theme.makeCard();
+        card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
+
+        // Top Row: Calendar Icon + Label + Selected Timestamp Pill + Custom Trigger
+        LinearLayout top = new LinearLayout(context);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView ivCal = UiIcons.makeIconView(context, UiIcons.Icon.CALENDAR, 15, theme.accentColor());
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15));
+        icLp.rightMargin = theme.dp(6);
+        ivCal.setLayoutParams(icLp);
+        top.addView(ivCal);
+
+        tvRecordTimeTitle = theme.makeSectionTitle("病历时间");
+        tvRecordTimeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ttLp.rightMargin = theme.dp(8);
+        tvRecordTimeTitle.setLayoutParams(ttLp);
+        top.addView(tvRecordTimeTitle);
+
+        tvRecordTimeValue = theme.makeBadge("", theme.accentSoftBg(), theme.accentColor());
+        tvRecordTimeValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvRecordTimeValue.setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(4));
+        theme.applyTabularNums(tvRecordTimeValue);
+        tvRecordTimeValue.setOnClickListener(v -> showRecordTimeOptionsDialog());
+        top.addView(tvRecordTimeValue);
+
+        View spacer = new View(context);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        top.addView(spacer);
+
+        btnRecordTimeCustom = new TextView(context);
+        btnRecordTimeCustom.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        btnRecordTimeCustom.setTypeface(Typeface.DEFAULT_BOLD);
+        btnRecordTimeCustom.setTextColor(theme.accentColor());
+        btnRecordTimeCustom.setPadding(theme.dp(6), theme.dp(4), theme.dp(2), theme.dp(4));
+        btnRecordTimeCustom.setOnClickListener(v -> openCustomDateTimePicker());
+        top.addView(btnRecordTimeCustom);
+        card.addView(top);
+
+        // Quick Preset Chips Row
+        recordTimePresetsRow = new LinearLayout(context);
+        recordTimePresetsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.topMargin = theme.dp(8);
+        recordTimePresetsRow.setLayoutParams(prLp);
+        card.addView(recordTimePresetsRow);
+
+        // Backfill Toggle Row
+        cbBackfill = new CheckBox(context);
+        cbBackfill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        cbBackfill.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbLp.topMargin = theme.dp(6);
+        cbBackfill.setLayoutParams(cbLp);
+        cbBackfill.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (syncingRecordTimeUi) return;
+            backfillChecked = isChecked;
+            PatientStore.Patient p = coordinator.getActivePatient();
+            if (p != null) {
+                persistDraftRecordMeta(p, getActiveDocTypeId());
+                coordinator.getStore().save();
+            }
+            refreshRecordTimeCard();
+        });
+        card.addView(cbBackfill);
+
+        // Real-time Validation & Backfill Reminder Banner Container
+        recordTimeAlertsBox = new LinearLayout(context);
+        recordTimeAlertsBox.setOrientation(LinearLayout.VERTICAL);
+        recordTimeAlertsBox.setVisibility(View.GONE);
+        card.addView(recordTimeAlertsBox);
+
+        return card;
+    }
+
+    private void showRecordTimeOptionsDialog() {
+        String lang = coordinator.getAppLanguage();
+        String[] opts = {
+                UiI18n.pick(lang, "当前时间", "Current Time"),
+                UiI18n.pick(lang, "1 小时前", "1 Hour Ago"),
+                UiI18n.pick(lang, "昨日此时", "Yesterday Same Time"),
+                UiI18n.pick(lang, "自定义日期时间...", "Custom Date & Time...")
+        };
+        new AlertDialog.Builder(context)
+                .setTitle(UiI18n.pick(lang, "选择病历书写时间", "Select Clinical Record Time"))
+                .setItems(opts, (d, which) -> {
+                    long now = System.currentTimeMillis();
+                    if (which == 0) applyRecordTimeSelection(now, false);
+                    else if (which == 1) applyRecordTimeSelection(now - 3_600_000L, true);
+                    else if (which == 2) applyRecordTimeSelection(now - 24L * 3_600_000L, true);
+                    else openCustomDateTimePicker();
+                })
+                .setNegativeButton(UiI18n.t(lang, "cancel"), null)
+                .show();
+    }
+
+    private void openCustomDateTimePicker() {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(getEffectiveRecordTimeMillis());
+        new DatePickerDialog(context, (view, year, month, dayOfMonth) -> {
+            Calendar picked = Calendar.getInstance();
+            picked.setTimeInMillis(getEffectiveRecordTimeMillis());
+            picked.set(Calendar.YEAR, year);
+            picked.set(Calendar.MONTH, month);
+            picked.set(Calendar.DAY_OF_MONTH, dayOfMonth);
+            new TimePickerDialog(context, (tp, hourOfDay, minute) -> {
+                picked.set(Calendar.HOUR_OF_DAY, hourOfDay);
+                picked.set(Calendar.MINUTE, minute);
+                picked.set(Calendar.SECOND, 0);
+                picked.set(Calendar.MILLISECOND, 0);
+                long chosenMs = picked.getTimeInMillis();
+                long now = System.currentTimeMillis();
+                boolean suggestBackfill = (now - chosenMs) > RecordTimeValidator.BACKFILL_AFTER_MS;
+                applyRecordTimeSelection(chosenMs, suggestBackfill);
+            }, picked.get(Calendar.HOUR_OF_DAY), picked.get(Calendar.MINUTE), true).show();
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    private void applyRecordTimeSelection(long millis, boolean autoSuggestBackfill) {
+        selectedRecordTimeMillis = millis;
+        if (autoSuggestBackfill) {
+            backfillChecked = true;
+        }
+        PatientStore.Patient p = coordinator.getActivePatient();
+        if (p != null) {
+            persistDraftRecordMeta(p, getActiveDocTypeId());
+            if (editingDocId != null) {
+                for (PatientStore.DocRecord d : p.docs) {
+                    if (editingDocId.equals(d.id)) {
+                        d.setRecordTime(millis);
+                        d.setBackfill(backfillChecked);
+                        break;
+                    }
+                }
+            }
+            coordinator.getStore().save();
+        }
+        refreshRecordTimeCard();
+    }
+
+    private void refreshRecordTimeCard() {
+        if (tvRecordTimeValue == null) return;
+        String lang = coordinator.getAppLanguage();
+        long nowMs = System.currentTimeMillis();
+        long effectiveMs = getEffectiveRecordTimeMillis();
+
+        tvRecordTimeTitle.setText(UiI18n.pick(lang, "病历时间", "Record Time"));
+        tvRecordTimeValue.setText(RecordTimeValidator.format(effectiveMs));
+        tvRecordTimeValue.setBackground(theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_BADGE));
+        tvRecordTimeValue.setTextColor(theme.accentColor());
+        btnRecordTimeCustom.setText(UiI18n.pick(lang, "自定义", "Custom"));
+        btnRecordTimeCustom.setTextColor(theme.accentColor());
+
+        syncingRecordTimeUi = true;
+        cbBackfill.setText(UiI18n.pick(lang,
+                "回补历史病历（按本患者本文书独立保存）",
+                "Backfill historical record (isolated per patient & note)"));
+        cbBackfill.setChecked(backfillChecked);
+        syncingRecordTimeUi = false;
+
+        // Render preset chips
+        recordTimePresetsRow.removeAllViews();
+        String[] presetLabels = {
+                UiI18n.pick(lang, "当前时间", "Now"),
+                UiI18n.pick(lang, "1小时前", "1h Ago"),
+                UiI18n.pick(lang, "昨日此时", "Yesterday"),
+                UiI18n.pick(lang, "自定义日期", "Pick Date")
+        };
+        for (int i = 0; i < presetLabels.length; i++) {
+            final int idx = i;
+            TextView chip = new TextView(context);
+            chip.setText(presetLabels[i]);
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+            chip.setTextColor(UiTheme.COLOR_TEXT_SECONDARY);
+            chip.setBackground(theme.subtleSurfaceDrawable(7));
+            chip.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
+            chip.setSingleLine(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = theme.dp(6);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                long now = System.currentTimeMillis();
+                if (idx == 0) applyRecordTimeSelection(now, false);
+                else if (idx == 1) applyRecordTimeSelection(now - 3_600_000L, true);
+                else if (idx == 2) applyRecordTimeSelection(now - 24L * 3_600_000L, true);
+                else openCustomDateTimePicker();
+            });
+            recordTimePresetsRow.addView(chip);
+        }
+
+        // Real-time validation via RecordTimeValidator
+        PatientStore.Patient p = coordinator.getActivePatient();
+        PatientRecord rec = p != null ? PatientStore.toPatientRecord(p) : null;
+        RecordTimeValidator.ValidationResult vr = RecordTimeValidator.validate(
+                rec, getActiveDocTypeId(), effectiveMs, backfillChecked, enteredFromHistoricalPending, nowMs);
+
+        recordTimeAlertsBox.removeAllViews();
+        int alertCount = 0;
+        if (vr.backfillReminderRequired) {
+            alertCount++;
+            addValidationAlertRow(
+                    UiI18n.pick(lang, vr.backfillReminderZh, vr.backfillReminderEn),
+                    UiTheme.COLOR_AMBER_BG, UiTheme.COLOR_AMBER_BORDER, UiTheme.COLOR_AMBER_TEXT, true);
+        }
+        for (RecordTimeValidator.Issue issue : vr.issues) {
+            alertCount++;
+            boolean isWarn = issue.level == RecordTimeValidator.Level.WARNING;
+            addValidationAlertRow(
+                    UiI18n.pick(lang, issue.messageZh, issue.messageEn),
+                    isWarn ? UiTheme.COLOR_RED_BG : UiTheme.COLOR_SURFACE,
+                    isWarn ? Color.parseColor("#FECACA") : UiTheme.COLOR_BORDER_SUBTLE,
+                    isWarn ? UiTheme.COLOR_RED_TEXT : UiTheme.COLOR_TEXT_SECONDARY,
+                    isWarn);
+        }
+        recordTimeAlertsBox.setVisibility(alertCount > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void addValidationAlertRow(String message, int bg, int border, int fg, boolean bold) {
+        TextView tv = new TextView(context);
+        tv.setText(message);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setTextColor(fg);
+        tv.setLineSpacing(theme.dp(2), 1.0f);
+        tv.setBackground(theme.rounded(bg, 8, border, 1));
+        tv.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = theme.dp(6);
+        tv.setLayoutParams(lp);
+        recordTimeAlertsBox.addView(tv);
     }
 
     private LinearLayout buildPatientHeaderCard() {
@@ -505,15 +995,7 @@ public final class DocTabView {
         infoCol.addView(tvPatientSub);
         topRow.addView(infoCol);
 
-        btnSwitch = theme.makeCompactButton("切换", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
-        btnSwitch.setOnClickListener(v -> showPatientSwitcherDialog());
-        topRow.addView(btnSwitch);
-
         btnEdit = theme.makeCompactButton("编辑", UiTheme.COLOR_SURFACE, UiTheme.COLOR_TEXT_PRIMARY);
-        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        eLp.leftMargin = theme.dp(6);
-        btnEdit.setLayoutParams(eLp);
         btnEdit.setOnClickListener(v -> showEditPatientDialog());
         topRow.addView(btnEdit);
 
@@ -1163,6 +1645,7 @@ public final class DocTabView {
 
     public void refresh() {
         String lang = coordinator.getAppLanguage();
+        refreshStickyPatientBar();
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
             tvPatientTitle.setText(p.displayLabel()
@@ -1180,7 +1663,6 @@ public final class DocTabView {
             }
             tvPatientSub.setText(sub.toString());
 
-            btnSwitch.setText(UiI18n.pick(lang, "切换", "Switch"));
             btnEdit.setText(UiI18n.t(lang, "edit"));
             if (p.discharged) {
                 btnDischarge.setText(UiI18n.pick(lang, "召回", "Recall"));
@@ -1238,6 +1720,7 @@ public final class DocTabView {
         btnGenerate.setBackground(theme.rounded(theme.accentColor(), UiTheme.RADIUS_BUTTON));
 
         refreshCourseChips();
+        refreshRecordTimeCard();
         refreshQcChecklist();
         refreshConfirmedMenuEntry();
         refreshOcrTypes();
@@ -1389,14 +1872,27 @@ public final class DocTabView {
                 top.setOrientation(LinearLayout.HORIZONTAL);
                 top.setGravity(Gravity.CENTER_VERTICAL);
 
+                String recTimeLabel = doc.getRecordTime();
+                String timeDisplay = !recTimeLabel.isEmpty() ? recTimeLabel : (doc.date + " " + doc.time);
                 TextView t1 = new TextView(context);
-                t1.setText(formatDocRecordTitle(doc.type, lang) + " · " + doc.date + " " + doc.time);
+                t1.setText(formatDocRecordTitle(doc.type, lang) + " · " + timeDisplay);
                 t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                 t1.setTypeface(Typeface.DEFAULT_BOLD);
                 t1.setTextColor(UiTheme.COLOR_TEXT_PRIMARY);
                 theme.applyTabularNums(t1);
                 t1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 top.addView(t1);
+
+                if (doc.isBackfill()) {
+                    TextView bfBadge = theme.makeBadge(
+                            UiI18n.pick(lang, "回补", "Backfill"),
+                            theme.accentSoftBg(), theme.accentColor());
+                    LinearLayout.LayoutParams bfLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    bfLp.rightMargin = theme.dp(4);
+                    bfBadge.setLayoutParams(bfLp);
+                    top.addView(bfBadge);
+                }
 
                 if (pending > 0) {
                     top.addView(theme.makeBadge(
@@ -1514,8 +2010,10 @@ public final class DocTabView {
         hisWrap.addView(btnDetailHis);
         box.addView(hisWrap);
 
+        String recTimeStr = doc.getRecordTime();
+        String titleTime = !recTimeStr.isEmpty() ? recTimeStr : (doc.date + " " + doc.time);
         AlertDialog detailDlg = new AlertDialog.Builder(context)
-                .setTitle(formatDocRecordTitle(doc.type, lang) + " · " + doc.date + " " + doc.time)
+                .setTitle(formatDocRecordTitle(doc.type, lang) + " · " + titleTime)
                 .setView(box)
                 .setNeutralButton(UiI18n.t(lang, "delete"), (d, w) -> {
                     PatientStore.Patient p = coordinator.getActivePatient();
@@ -1889,6 +2387,8 @@ public final class DocTabView {
             return;
         }
         String clean = YellowMarkEngine.confirmAll(cur).trim();
+        long recordTimeMs = getEffectiveRecordTimeMillis();
+        boolean isBackfill = backfillChecked;
         PatientStore.Patient p = coordinator.getActivePatient();
         if (p != null) {
             boolean updatedExisting = false;
@@ -1896,32 +2396,39 @@ public final class DocTabView {
             if (editingDocId != null) {
                 for (PatientStore.DocRecord d : p.docs) {
                     if (editingDocId.equals(d.id)) {
-                        d.text = clean;
+                        d.text = MedicalPromptBuilder.applyRecordTimeToDocumentHeader(clean, recordTimeMs);
                         d.updatedAtMs = now;
                         d.pendingYellowCount = 0;
-                        d.time = PatientStore.nowTimeLabel();
+                        d.setRecordTime(recordTimeMs);
+                        d.setBackfill(isBackfill);
+                        d.date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date(recordTimeMs));
+                        d.time = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(recordTimeMs));
                         clearDraftKeysForRecordType(p, d.type, activeDocType);
+                        p.clearDraftForDocType(getActiveDocTypeId());
                         updatedExisting = true;
+                        coordinator.getStore().save();
                         break;
                     }
                 }
             }
             if (!updatedExisting) {
-                PatientStore.DocRecord rec = new PatientStore.DocRecord(
-                        null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(),
-                        getActiveDocTypeId(), clean, now, now);
-                p.docs.add(0, rec);
+                coordinator.getStore().archiveDocument(p, getActiveDocTypeId(), clean, recordTimeMs, isBackfill);
+                clearDraftKeysForDocType(p, activeDocType);
+                p.clearDraftForDocType(getActiveDocTypeId());
+                coordinator.getStore().save();
             }
-            clearDraftKeysForDocType(p, activeDocType);
-            coordinator.getStore().save();
         }
         editingDocId = null;
         editorForceExpanded = false;
+        selectedRecordTimeMillis = 0L;
+        backfillChecked = false;
+        enteredFromHistoricalPending = false;
         syncingText = true;
         etSourceBody.setText("");
         syncingText = false;
         coordinator.getSession().setDraftTextClean("");
         renderYellowReview();
+        refreshRecordTimeCard();
         updateEditorCardVisibility();
         updateByteCounter();
         coordinator.refreshAllTabs();
@@ -2354,6 +2861,7 @@ public final class DocTabView {
             }
         };
 
+        final long requestRecordTimeMs = getEffectiveRecordTimeMillis();
         if (englishPolish) {
             CatalogStreamClient.generateCatalogRecordStream(
                     api.preset,
@@ -2365,6 +2873,7 @@ public final class DocTabView {
                     combined.toString(),
                     historyContext,
                     maskEnabled,
+                    requestRecordTimeMs,
                     streamCb);
         } else if ((catalogSpec != null || englishMode) && !polishMode) {
             CatalogStreamClient.generateCatalogRecordStream(
@@ -2377,6 +2886,7 @@ public final class DocTabView {
                     combined.toString(),
                     historyContext,
                     maskEnabled,
+                    requestRecordTimeMs,
                     streamCb);
         } else {
             PatientStore.CustomTemplate tpl = coordinator.getActiveTemplate();
@@ -2397,6 +2907,7 @@ public final class DocTabView {
                     combined.toString(),
                     historyContext,
                     maskEnabled,
+                    requestRecordTimeMs,
                     streamCb);
         }
     }
@@ -2530,11 +3041,16 @@ public final class DocTabView {
                                     "Editing archived " + archivedTitle + ". Overwrite or save as a new record?"))
                             .setNegativeButton(UiI18n.pick(lang, "另存为新文书", "Save as New"), (dlg, w) -> saveNewDoc(p, txt))
                             .setPositiveButton(UiI18n.pick(lang, "覆盖原记录", "Overwrite"), (dlg, w) -> {
-                                d.text = txt;
+                                long recordTimeMs = getEffectiveRecordTimeMillis();
+                                d.text = MedicalPromptBuilder.applyRecordTimeToDocumentHeader(txt, recordTimeMs);
                                 d.updatedAtMs = System.currentTimeMillis();
-                                d.pendingYellowCount = YellowMarkEngine.countPending(txt);
-                                d.time = PatientStore.nowTimeLabel() + UiI18n.pick(lang, "(改)", "(ed)");
+                                d.pendingYellowCount = YellowMarkEngine.countPending(d.text);
+                                d.setRecordTime(recordTimeMs);
+                                d.setBackfill(backfillChecked);
+                                d.date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date(recordTimeMs));
+                                d.time = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(recordTimeMs));
                                 clearDraftKeysForRecordType(p, d.type, activeDocType);
+                                p.clearDraftForDocType(getActiveDocTypeId());
                                 coordinator.getStore().save();
                                 finishArchiveCollapseIfConfirmed(d.pendingYellowCount,
                                         UiI18n.pick(lang, "已覆盖更新原记录", "Updated existing record"));
@@ -2550,11 +3066,11 @@ public final class DocTabView {
     private void saveNewDoc(PatientStore.Patient p, String txt) {
         String lang = coordinator.getAppLanguage();
         String typeKey = getActiveDocTypeId();
-        long now = System.currentTimeMillis();
-        PatientStore.DocRecord rec = new PatientStore.DocRecord(
-                null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), typeKey, txt, now, now);
-        p.docs.add(0, rec);
+        long recordTimeMs = getEffectiveRecordTimeMillis();
+        PatientStore.DocRecord rec = coordinator.getStore().archiveDocument(
+                p, typeKey, txt, recordTimeMs, backfillChecked);
         clearDraftKeysForDocType(p, activeDocType);
+        p.clearDraftForDocType(typeKey);
         editingDocId = rec.id;
         coordinator.getStore().save();
         finishArchiveCollapseIfConfirmed(rec.pendingYellowCount,
@@ -2566,11 +3082,15 @@ public final class DocTabView {
         if (pendingCount == 0) {
             editingDocId = null;
             editorForceExpanded = false;
+            selectedRecordTimeMillis = 0L;
+            backfillChecked = false;
+            enteredFromHistoricalPending = false;
             syncingText = true;
             etSourceBody.setText("");
             syncingText = false;
             coordinator.getSession().setDraftTextClean("");
             renderYellowReview();
+            refreshRecordTimeCard();
             updateEditorCardVisibility();
             updateByteCounter();
             coordinator.refreshAllTabs();
@@ -2632,27 +3152,10 @@ public final class DocTabView {
                     "Wait for generation to complete before switching patient"));
             return;
         }
-        List<PatientStore.Patient> list = coordinator.getStore().patients;
-        if (list.isEmpty()) return;
-        String[] labels = new String[list.size()];
-        PatientStore.Patient active = coordinator.getActivePatient();
-        int checked = 0;
-        for (int i = 0; i < list.size(); i++) {
-            PatientStore.Patient p = list.get(i);
-            labels[i] = p.displayLabel()
-                    + (p.discharged ? UiI18n.pick(lang, " [已出院]", " [Discharged]") : "")
-                    + " · " + p.diag;
-            if (active != null && p.id.equals(active.id)) checked = i;
-        }
-        new AlertDialog.Builder(context)
-                .setTitle(UiI18n.pick(lang, "切换当前患者", "Switch Patient"))
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    coordinator.setActivePatientById(list.get(which).id);
-                    coordinator.refreshAllTabs();
-                    d.dismiss();
-                })
-                .setNeutralButton(UiI18n.pick(lang, "新入院建档", "New Admission"), (d, w) -> coordinator.openAdmissionModal())
-                .show();
+        new PatientPickerDrawerDialog(context, coordinator, patientId -> {
+            coordinator.setActivePatientById(patientId);
+            coordinator.refreshAllTabs();
+        }).show();
     }
 
     private void showEditPatientDialog() {

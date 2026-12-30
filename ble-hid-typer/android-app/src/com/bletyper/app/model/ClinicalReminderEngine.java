@@ -1,9 +1,12 @@
 package com.bletyper.app.model;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Pure-Java deadline and quality-control reminder engine. All methods accept an injected
@@ -31,6 +34,23 @@ public final class ClinicalReminderEngine {
         VETO_RED,
         QC_AMBER
     }
+
+    /** Dashboard filters shared by the core query helper and Wave 2 controls. */
+    public enum PatientFilter {
+        ALL,
+        PENDING,
+        TODAY_ADMITTED,
+        CRITICAL,
+        DISCHARGED
+    }
+
+    public enum SortOrder {
+        URGENCY,
+        BED
+    }
+
+    public static final SortOrder SORT_URGENCY = SortOrder.URGENCY;
+    public static final SortOrder SORT_BED = SortOrder.BED;
 
     /** Immutable reminder row suitable for a dashboard, notification, or catalog deep link. */
     public static final class ReminderItem {
@@ -256,6 +276,214 @@ public final class ClinicalReminderEngine {
         return Collections.unmodifiableList(out);
     }
 
+    /**
+     * Aggregates reminders per patient. The supplied collection may contain admitted and
+     * discharged records; use {@link PatientFilter#DISCHARGED} or a dedicated store list when only
+     * one lifecycle state is wanted.
+     */
+    public static List<PatientReminderSummary> summarizePatients(
+            Collection<PatientRecord> patients, long nowMs) {
+        if (patients == null || patients.isEmpty()) return Collections.emptyList();
+        List<PatientReminderSummary> out = new ArrayList<>(patients.size());
+        for (PatientRecord patient : patients) {
+            if (patient == null) continue;
+            List<ReminderItem> items = new ArrayList<>(evaluate(patient, nowMs));
+            items.sort(reminderUrgencyComparator());
+            out.add(new PatientReminderSummary(patient, items,
+                    isAdmittedOnDay(patient, nowMs)));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /** Alias with an explicit aggregation name for non-dashboard callers. */
+    public static List<PatientReminderSummary> aggregateByPatient(
+            Collection<PatientRecord> patients, long nowMs) {
+        return summarizePatients(patients, nowMs);
+    }
+
+    /** Applies a filter, bed/name search, and deterministic sort in one dashboard query. */
+    public static List<PatientReminderSummary> queryPatients(
+            Collection<PatientRecord> patients, PatientFilter filter, String keyword,
+            SortOrder sortOrder, boolean starredFirst, long nowMs) {
+        List<PatientReminderSummary> all = summarizePatients(patients, nowMs);
+        List<PatientReminderSummary> filtered = new ArrayList<>();
+        for (PatientReminderSummary summary : all) {
+            if (matchesFilter(summary, filter) && matchesKeyword(summary, keyword)) {
+                filtered.add(summary);
+            }
+        }
+        return sortedSummaries(filtered, sortOrder, starredFirst);
+    }
+
+    public static boolean matchesFilter(PatientReminderSummary summary, PatientFilter filter) {
+        if (summary == null) return false;
+        PatientFilter effective = filter != null ? filter : PatientFilter.ALL;
+        switch (effective) {
+            case PENDING:
+                return summary.totalPendingCount > 0;
+            case TODAY_ADMITTED:
+                return summary.admittedToday;
+            case CRITICAL:
+                return summary.critical;
+            case DISCHARGED:
+                return summary.discharged;
+            case ALL:
+            default:
+                return true;
+        }
+    }
+
+    public static List<PatientReminderSummary> filterSummaries(
+            Collection<PatientReminderSummary> summaries, PatientFilter filter, String keyword) {
+        if (summaries == null || summaries.isEmpty()) return Collections.emptyList();
+        List<PatientReminderSummary> result = new ArrayList<>();
+        for (PatientReminderSummary summary : summaries) {
+            if (matchesFilter(summary, filter) && matchesKeyword(summary, keyword)) {
+                result.add(summary);
+            }
+        }
+        return result;
+    }
+
+    /** Case-insensitive bed-number or name search; a blank keyword matches every patient. */
+    public static boolean matchesKeyword(PatientReminderSummary summary, String keyword) {
+        return summary != null && matchesKeyword(summary.bed, summary.name, keyword);
+    }
+
+    public static boolean matchesKeyword(PatientRecord patient, String keyword) {
+        if (patient == null) return false;
+        return matchesKeyword(patient.bedNo, patient.name, keyword);
+    }
+
+    private static boolean matchesKeyword(String bed, String name, String keyword) {
+        String needle = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) return true;
+        String safeBed = bed == null ? "" : bed.toLowerCase(Locale.ROOT);
+        String safeName = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return safeBed.contains(needle) || safeName.contains(needle);
+    }
+
+    public static Comparator<PatientReminderSummary> comparator(
+            SortOrder sortOrder, boolean starredFirst) {
+        final SortOrder mode = sortOrder != null ? sortOrder : SortOrder.URGENCY;
+        return (left, right) -> {
+            if (left == right) return 0;
+            if (left == null) return 1;
+            if (right == null) return -1;
+            if (starredFirst && left.starred != right.starred) return left.starred ? -1 : 1;
+            int compared;
+            if (mode == SortOrder.BED) {
+                compared = compareBedNatural(left.bed, right.bed);
+            } else {
+                compared = Integer.compare(left.highestSeverity.ordinal(),
+                        right.highestSeverity.ordinal());
+                if (compared == 0) compared = compareBedNatural(left.bed, right.bed);
+            }
+            if (compared != 0) return compared;
+            compared = left.patientId.compareTo(right.patientId);
+            if (compared != 0) return compared;
+            return compareBedNatural(left.bed, right.bed);
+        };
+    }
+
+    /** Sorts {@code summaries} in place and returns the same list for fluent call sites. */
+    public static List<PatientReminderSummary> sortSummaries(
+            List<PatientReminderSummary> summaries, SortOrder sortOrder, boolean starredFirst) {
+        if (summaries == null || summaries.isEmpty()) return summaries;
+        summaries.sort(comparator(sortOrder, starredFirst));
+        return summaries;
+    }
+
+    public static List<PatientReminderSummary> sortedSummaries(
+            Collection<PatientReminderSummary> summaries, SortOrder sortOrder,
+            boolean starredFirst) {
+        if (summaries == null || summaries.isEmpty()) return Collections.emptyList();
+        List<PatientReminderSummary> copy = new ArrayList<>(summaries);
+        copy.sort(comparator(sortOrder, starredFirst));
+        return copy;
+    }
+
+    /**
+     * Natural bed order: plain numeric beds first ({@code 2 < 10 < 12}), then add-on beds such
+     * as {@code +1床}, followed by non-numeric labels. Equal labels compare as zero.
+     */
+    public static int compareBedNatural(String left, String right) {
+        String a = left == null ? "" : left.trim();
+        String b = right == null ? "" : right.trim();
+        if (a.equals(b)) return 0;
+        int rankA = bedRank(a);
+        int rankB = bedRank(b);
+        if (rankA != rankB) return Integer.compare(rankA, rankB);
+        int natural = compareNaturalText(a.toLowerCase(Locale.ROOT), b.toLowerCase(Locale.ROOT));
+        return natural != 0 ? natural : a.compareTo(b);
+    }
+
+    private static int bedRank(String bed) {
+        if (bed.isEmpty()) return 3;
+        char first = bed.charAt(0);
+        if (Character.isDigit(first)) return 0;
+        if (first == '+' || first == '＋' || first == '加') return 1;
+        return 2;
+    }
+
+    private static int compareNaturalText(String left, String right) {
+        int i = 0;
+        int j = 0;
+        while (i < left.length() && j < right.length()) {
+            char a = left.charAt(i);
+            char b = right.charAt(j);
+            if (Character.isDigit(a) && Character.isDigit(b)) {
+                int endA = i;
+                while (endA < left.length() && Character.isDigit(left.charAt(endA))) endA++;
+                int endB = j;
+                while (endB < right.length() && Character.isDigit(right.charAt(endB))) endB++;
+                String numberA = stripLeadingZeros(left.substring(i, endA));
+                String numberB = stripLeadingZeros(right.substring(j, endB));
+                int lengthCompare = Integer.compare(numberA.length(), numberB.length());
+                if (lengthCompare != 0) return lengthCompare;
+                int valueCompare = numberA.compareTo(numberB);
+                if (valueCompare != 0) return valueCompare;
+                i = endA;
+                j = endB;
+                continue;
+            }
+            if (a != b) return Character.compare(a, b);
+            i++;
+            j++;
+        }
+        return Integer.compare(left.length() - i, right.length() - j);
+    }
+
+    private static String stripLeadingZeros(String value) {
+        int index = 0;
+        while (index < value.length() - 1 && value.charAt(index) == '0') index++;
+        return value.substring(index);
+    }
+
+    private static Comparator<ReminderItem> reminderUrgencyComparator() {
+        return (left, right) -> {
+            int severity = Integer.compare(left.severity == Severity.VETO_RED ? 0 : 1,
+                    right.severity == Severity.VETO_RED ? 0 : 1);
+            if (severity != 0) return severity;
+            int remaining = Double.compare(left.remainingHours, right.remainingHours);
+            if (remaining != 0) return remaining;
+            int rule = left.ruleId.compareTo(right.ruleId);
+            return rule != 0 ? rule : left.targetDocTypeId.compareTo(right.targetDocTypeId);
+        };
+    }
+
+    private static boolean isAdmittedOnDay(PatientRecord patient, long nowMs) {
+        long admittedAt = patient.getEffectiveAdmissionAtMs();
+        if (admittedAt <= 0L) return false;
+        Calendar admitted = Calendar.getInstance();
+        admitted.setTimeInMillis(admittedAt);
+        Calendar current = Calendar.getInstance();
+        current.setTimeInMillis(nowMs);
+        return admitted.get(Calendar.ERA) == current.get(Calendar.ERA)
+                && admitted.get(Calendar.YEAR) == current.get(Calendar.YEAR)
+                && admitted.get(Calendar.DAY_OF_YEAR) == current.get(Calendar.DAY_OF_YEAR);
+    }
+
     public static List<ReminderItem> evaluatePatient(PatientRecord patient, long nowMs) {
         return evaluate(patient, nowMs);
     }
@@ -299,7 +527,9 @@ public final class ClinicalReminderEngine {
             if (YellowMarkEngine.hasPending(doc.content)) continue;
             List<String> ids = resolveDocIds(doc);
             if (ids.isEmpty()) continue;
-            long timestamp = Math.max(doc.updatedAtMs, doc.createdAtMs);
+            // The selected clinical time is the timeline anchor. updatedAtMs only describes a
+            // later edit/save and must not postpone reminders or rewrite the clinical timeline.
+            long timestamp = doc.getEffectiveRecordTimeMillis();
             if (timestamp <= 0L) timestamp = nowMs;
             for (String id : ids) {
                 result.add(new Evidence(id, timestamp));

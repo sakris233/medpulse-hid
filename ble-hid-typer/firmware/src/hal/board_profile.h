@@ -86,10 +86,10 @@
 #define MEDPULSE_BOARD_ID "esp32s3-headless"
 #endif
 #ifndef BLE_ADVERTISED_NAME
-#define BLE_ADVERTISED_NAME "medpulse-HID"
+#define BLE_ADVERTISED_NAME "MedPulse-HID"
 #endif
 #ifndef MEDPULSE_USB_PRODUCT
-#define MEDPULSE_USB_PRODUCT "MedPulse HID Headless"
+#define MEDPULSE_USB_PRODUCT "MedPulse-HID Headless"
 #endif
 #ifndef MEDPULSE_USB_SERIAL
 #define MEDPULSE_USB_SERIAL "MEDPULSE-S3-HL-01"
@@ -99,10 +99,10 @@
 #define MEDPULSE_BOARD_ID "esp32s3-xiao"
 #endif
 #ifndef BLE_ADVERTISED_NAME
-#define BLE_ADVERTISED_NAME "medpulse-HID"
+#define BLE_ADVERTISED_NAME "MedPulse-HID"
 #endif
 #ifndef MEDPULSE_USB_PRODUCT
-#define MEDPULSE_USB_PRODUCT "MedPulse HID XIAO-S3"
+#define MEDPULSE_USB_PRODUCT "MedPulse-HID XIAO-S3"
 #endif
 #ifndef MEDPULSE_USB_SERIAL
 #define MEDPULSE_USB_SERIAL "MEDPULSE-XIAO-S3-01"
@@ -112,10 +112,10 @@
 #define MEDPULSE_BOARD_ID "esp32s3-oled"
 #endif
 #ifndef BLE_ADVERTISED_NAME
-#define BLE_ADVERTISED_NAME "medpulse-HID"
+#define BLE_ADVERTISED_NAME "MedPulse-HID"
 #endif
 #ifndef MEDPULSE_USB_PRODUCT
-#define MEDPULSE_USB_PRODUCT "MedPulse HID OLED-S3"
+#define MEDPULSE_USB_PRODUCT "MedPulse-HID OLED-S3"
 #endif
 #ifndef MEDPULSE_USB_SERIAL
 #define MEDPULSE_USB_SERIAL "MEDPULSE-OLED-S3-01"

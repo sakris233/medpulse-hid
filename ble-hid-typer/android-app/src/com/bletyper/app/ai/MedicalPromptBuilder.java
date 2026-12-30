@@ -131,6 +131,33 @@ public final class MedicalPromptBuilder {
             String combinedNotes,
             String historyContext,
             boolean maskPhoneAndId) {
+        return buildUserPrompt(templateName, templateFormat, mode, includeFirstCourse,
+                combinedNotes, historyContext, maskPhoneAndId, 0L);
+    }
+
+    public static String buildUserPrompt(
+            String templateName,
+            String templateFormat,
+            GenerationMode mode,
+            boolean includeFirstCourse,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId,
+            String recordTime) {
+        return buildUserPrompt(templateName, templateFormat, mode, includeFirstCourse,
+                combinedNotes, historyContext, maskPhoneAndId,
+                com.bletyper.app.model.RecordTimeValidator.parse(recordTime));
+    }
+
+    public static String buildUserPrompt(
+            String templateName,
+            String templateFormat,
+            GenerationMode mode,
+            boolean includeFirstCourse,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId,
+            long recordTimeMillis) {
         GenerationMode effectiveMode = mode != null ? mode : GenerationMode.ADMISSION_RECORD;
         String safeTplName = (templateName == null || templateName.trim().isEmpty())
                 ? effectiveMode.label
@@ -154,6 +181,12 @@ public final class MedicalPromptBuilder {
         if (!safeHistory.isEmpty()) {
             sb.append("【患者历史归档病历参考】\n").append(safeHistory).append("\n\n");
         }
+        String selectedRecordTime = com.bletyper.app.model.RecordTimeValidator
+                .format(recordTimeMillis);
+        if (!selectedRecordTime.isEmpty()) {
+            sb.append("【病历书写时间】文书头时间统一写为 ").append(selectedRecordTime)
+                    .append("；不得覆盖或改写正文中的其他合法临床内容。\n\n");
+        }
         sb.append("【本次临床素材】\n").append(safeNotes);
         return sb.toString();
     }
@@ -167,9 +200,32 @@ public final class MedicalPromptBuilder {
             String genMode,
             String combinedNotes,
             boolean maskPhoneAndId) {
+        return buildCustomPrompt(templateName, templateFormat, genMode, combinedNotes,
+                maskPhoneAndId, 0L);
+    }
+
+    public static String buildCustomPrompt(
+            String templateName,
+            String templateFormat,
+            String genMode,
+            String combinedNotes,
+            boolean maskPhoneAndId,
+            long recordTimeMillis) {
         GenerationMode mode = GenerationMode.fromLegacy(genMode, templateName);
         return buildSystemPrompt(mode, false) + "\n"
-                + buildUserPrompt(templateName, templateFormat, mode, false, combinedNotes, null, maskPhoneAndId);
+                + buildUserPrompt(templateName, templateFormat, mode, false, combinedNotes, null,
+                maskPhoneAndId, recordTimeMillis);
+    }
+
+    public static String buildCustomPrompt(
+            String templateName,
+            String templateFormat,
+            String genMode,
+            String combinedNotes,
+            boolean maskPhoneAndId,
+            String recordTime) {
+        return buildCustomPrompt(templateName, templateFormat, genMode, combinedNotes,
+                maskPhoneAndId, com.bletyper.app.model.RecordTimeValidator.parse(recordTime));
     }
 
     /** Immutable pair returned by the bilingual catalog prompt builder. */
@@ -238,8 +294,22 @@ public final class MedicalPromptBuilder {
             String combinedNotes,
             String historyContext,
             boolean maskPhoneAndId) {
+        return buildUserPrompt(docTypeId, lang, combinedNotes, historyContext,
+                maskPhoneAndId, 0L);
+    }
+
+    /** Adds the clinician-selected record time to the prompt without rewriting source facts. */
+    public static String buildUserPrompt(
+            String docTypeId,
+            String lang,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId,
+            long recordTimeMillis) {
         ClinicalDocumentSpec spec = requireCatalogSpec(docTypeId);
         boolean english = isEnglish(lang);
+        String selectedRecordTime = com.bletyper.app.model.RecordTimeValidator
+                .format(recordTimeMillis);
         String safeNotes = TextRedactor.redact(combinedNotes == null ? "" : combinedNotes, maskPhoneAndId);
         String safeHistory = historyContext == null ? "" : historyContext.trim();
         if (!safeHistory.isEmpty()) {
@@ -250,6 +320,10 @@ public final class MedicalPromptBuilder {
             sb.append("Write the standard English clinical record ").append(spec.titleEn)
                     .append(". Follow this catalog skeleton exactly and use plain text only:\n")
                     .append(spec.skeletonEn).append("\n\n");
+            if (!selectedRecordTime.isEmpty()) {
+                sb.append("RECORD TIME: Use ").append(selectedRecordTime)
+                        .append(" consistently as the document header/record time. Preserve every other supplied clinical fact.\n\n");
+            }
             sb.append("Before drafting, check every required evidence item below. Mark any needed unconfirmed item with {{VERIFY:...}}; never invent facts absent from the supplied recording or materials.\n");
             for (String line : spec.inquiryPromptsEn) sb.append("- ").append(line).append('\n');
             sb.append("\nTime rule: ").append(spec.timeRuleEn).append("\n\n");
@@ -260,6 +334,10 @@ public final class MedicalPromptBuilder {
         } else {
             sb.append("请书写标准中文病历《").append(spec.titleZh).append("》。严格采用以下目录骨架和纯文本格式：\n")
                     .append(spec.skeletonZh).append("\n\n");
+            if (!selectedRecordTime.isEmpty()) {
+                sb.append("【病历书写时间】文书头时间统一写为 ").append(selectedRecordTime)
+                        .append("；不得覆盖或改写正文中的其他合法临床内容。\n\n");
+            }
             sb.append("动笔前逐项核对以下询问/记录要求；确需书写但材料未证实的内容使用 {{待核:...}}，绝不可虚构本次录音或材料之外的事实。\n");
             for (String line : spec.inquiryPromptsZh) sb.append("- ").append(line).append('\n');
             sb.append("\n时限规则：").append(spec.timeRuleZh).append("\n\n");
@@ -272,6 +350,13 @@ public final class MedicalPromptBuilder {
     }
 
     public static String buildUserPrompt(String docTypeId, String lang,
+                                         String combinedNotes, String historyContext,
+                                         boolean maskPhoneAndId, String recordTime) {
+        return buildUserPrompt(docTypeId, lang, combinedNotes, historyContext,
+                maskPhoneAndId, com.bletyper.app.model.RecordTimeValidator.parse(recordTime));
+    }
+
+    public static String buildUserPrompt(String docTypeId, String lang,
                                          String combinedNotes, boolean maskPhoneAndId) {
         return buildUserPrompt(docTypeId, lang, combinedNotes, null, maskPhoneAndId);
     }
@@ -279,8 +364,23 @@ public final class MedicalPromptBuilder {
     /** Convenience pair builder for server/API call sites that need system and user prompts together. */
     public static BuiltPrompt buildPrompt(String docTypeId, String lang, String combinedNotes,
                                           String historyContext, boolean maskPhoneAndId) {
+        return buildPrompt(docTypeId, lang, combinedNotes, historyContext,
+                maskPhoneAndId, 0L);
+    }
+
+    public static BuiltPrompt buildPrompt(String docTypeId, String lang, String combinedNotes,
+                                          String historyContext, boolean maskPhoneAndId,
+                                          long recordTimeMillis) {
         return new BuiltPrompt(buildSystemPrompt(docTypeId, lang),
-                buildUserPrompt(docTypeId, lang, combinedNotes, historyContext, maskPhoneAndId));
+                buildUserPrompt(docTypeId, lang, combinedNotes, historyContext,
+                        maskPhoneAndId, recordTimeMillis));
+    }
+
+    public static BuiltPrompt buildPrompt(String docTypeId, String lang, String combinedNotes,
+                                          String historyContext, boolean maskPhoneAndId,
+                                          String recordTime) {
+        return buildPrompt(docTypeId, lang, combinedNotes, historyContext, maskPhoneAndId,
+                com.bletyper.app.model.RecordTimeValidator.parse(recordTime));
     }
 
     public static BuiltPrompt buildPrompt(String docTypeId, String lang, String combinedNotes,
@@ -291,8 +391,60 @@ public final class MedicalPromptBuilder {
     /** Catalog-based unified prompt string; kept separate from the legacy five-argument overload. */
     public static String buildCustomPrompt(String docTypeId, String lang, String combinedNotes,
                                            boolean maskPhoneAndId) {
-        BuiltPrompt prompt = buildPrompt(docTypeId, lang, combinedNotes, maskPhoneAndId);
+        return buildCustomPrompt(docTypeId, lang, combinedNotes, maskPhoneAndId, 0L);
+    }
+
+    public static String buildCustomPrompt(String docTypeId, String lang, String combinedNotes,
+                                           boolean maskPhoneAndId, long recordTimeMillis) {
+        BuiltPrompt prompt = buildPrompt(docTypeId, lang, combinedNotes, null,
+                maskPhoneAndId, recordTimeMillis);
         return prompt.systemPrompt + "\n" + prompt.userPrompt;
+    }
+
+    public static String buildCustomPrompt(String docTypeId, String lang, String combinedNotes,
+                                           boolean maskPhoneAndId, String recordTime) {
+        return buildCustomPrompt(docTypeId, lang, combinedNotes, maskPhoneAndId,
+                com.bletyper.app.model.RecordTimeValidator.parse(recordTime));
+    }
+
+    /**
+     * Aligns only an explicit record-time header line. When none exists, a new header is prepended;
+     * body text, clinical event times, and existing line endings are otherwise preserved.
+     */
+    public static String applyRecordTimeToDocumentHeader(String content, long recordTimeMillis) {
+        String body = content != null ? content : "";
+        String selected = com.bletyper.app.model.RecordTimeValidator.format(recordTimeMillis);
+        if (selected.isEmpty()) return body;
+        java.util.regex.Pattern headerTime = java.util.regex.Pattern.compile(
+                "(?m)^([ \\t]*(?:病历书写时间|病历时间|记录时间|书写时间|Record time|Document time)[ \\t]*[:：][ \\t]*)[^\\r\\n]*");
+        // Inspect only the top document header (at most eight lines). Clinical event times in
+        // the narrative stay untouched even if they use a similar label.
+        int headerEnd = 0;
+        int lines = 0;
+        while (headerEnd < body.length() && lines < 8) {
+            int nextBreak = body.indexOf('\n', headerEnd);
+            headerEnd = nextBreak < 0 ? body.length() : nextBreak + 1;
+            lines++;
+        }
+        String headerRegion = body.substring(0, headerEnd);
+        java.util.regex.Matcher matcher = headerTime.matcher(headerRegion);
+        if (matcher.find()) {
+            String line = matcher.group(1) + selected;
+            return headerRegion.substring(0, matcher.start()) + line
+                    + headerRegion.substring(matcher.end()) + body.substring(headerEnd);
+        }
+        String lineEnding = body.contains("\r\n") ? "\r\n" : "\n";
+        String header = (isEnglishByContent(body) ? "Record time: " : "病历书写时间：") + selected;
+        return body.isEmpty() ? header : header + lineEnding + body;
+    }
+
+    private static boolean isEnglishByContent(String content) {
+        if (content == null) return false;
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (!Character.isWhitespace(c)) return c <= 127;
+        }
+        return false;
     }
 
     private static ClinicalDocumentSpec requireCatalogSpec(String docTypeId) {

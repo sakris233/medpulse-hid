@@ -39,6 +39,22 @@ final class CatalogStreamClient {
             String historyContext,
             boolean maskPhoneAndId,
             AiMedicalClient.StreamCallback cb) {
+        generateCatalogRecordStream(preset, overrideBaseUrl, overrideChatModel, apiKey,
+                docTypeId, lang, combinedNotes, historyContext, maskPhoneAndId, 0L, cb);
+    }
+
+    static void generateCatalogRecordStream(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String docTypeId,
+            String lang,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId,
+            long recordTimeMillis,
+            AiMedicalClient.StreamCallback cb) {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -62,7 +78,7 @@ final class CatalogStreamClient {
                 ClinicalDocCatalog.ClinicalDocumentSpec spec = ClinicalDocCatalog.resolve(docTypeId);
                 String targetId = spec != null ? spec.id : "admission_record";
                 MedicalPromptBuilder.BuiltPrompt built = MedicalPromptBuilder.buildPrompt(
-                        targetId, lang, combinedNotes, historyContext, maskPhoneAndId);
+                        targetId, lang, combinedNotes, historyContext, maskPhoneAndId, recordTimeMillis);
 
                 String bodyJson = AiProtocol.buildChatRequestBody(
                         model, built.systemPrompt, built.userPrompt, true, 0.25, null);

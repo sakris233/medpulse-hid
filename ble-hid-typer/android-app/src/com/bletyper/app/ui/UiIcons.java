@@ -54,7 +54,13 @@ public final class UiIcons {
         IMAGE,
         SPLIT,
         COPY,
-        PULSE
+        PULSE,
+        STAR,
+        STAR_FILLED,
+        GRID,
+        LIST,
+        CHEVRON_LEFT,
+        CALENDAR
     }
 
     private UiIcons() {
@@ -416,6 +422,54 @@ public final class UiIcons {
                     path.lineTo(18, 12.5f);
                     path.lineTo(21, 12.5f);
                     c.drawPath(path, p);
+                    break;
+                case STAR:
+                case STAR_FILLED:
+                    path.moveTo(12f, 3.2f);
+                    path.lineTo(14.7f, 8.7f);
+                    path.lineTo(20.8f, 9.6f);
+                    path.lineTo(16.4f, 13.8f);
+                    path.lineTo(17.4f, 19.9f);
+                    path.lineTo(12f, 17f);
+                    path.lineTo(6.6f, 19.9f);
+                    path.lineTo(7.6f, 13.8f);
+                    path.lineTo(3.2f, 9.6f);
+                    path.lineTo(9.3f, 8.7f);
+                    path.close();
+                    if (icon == Icon.STAR_FILLED) {
+                        Paint.Style prev = p.getStyle();
+                        p.setStyle(Paint.Style.FILL_AND_STROKE);
+                        c.drawPath(path, p);
+                        p.setStyle(prev);
+                    } else {
+                        c.drawPath(path, p);
+                    }
+                    break;
+                case GRID:
+                    c.drawRoundRect(new RectF(4, 4, 10.5f, 10.5f), 1.5f, 1.5f, p);
+                    c.drawRoundRect(new RectF(13.5f, 4, 20, 10.5f), 1.5f, 1.5f, p);
+                    c.drawRoundRect(new RectF(4, 13.5f, 10.5f, 20), 1.5f, 1.5f, p);
+                    c.drawRoundRect(new RectF(13.5f, 13.5f, 20, 20), 1.5f, 1.5f, p);
+                    break;
+                case LIST:
+                    c.drawLine(8, 6.5f, 20, 6.5f, p);
+                    c.drawLine(8, 12f, 20, 12f, p);
+                    c.drawLine(8, 17.5f, 20, 17.5f, p);
+                    c.drawCircle(4.5f, 6.5f, 0.8f, p);
+                    c.drawCircle(4.5f, 12f, 0.8f, p);
+                    c.drawCircle(4.5f, 17.5f, 0.8f, p);
+                    break;
+                case CHEVRON_LEFT:
+                    path.moveTo(15, 6);
+                    path.lineTo(9, 12);
+                    path.lineTo(15, 18);
+                    c.drawPath(path, p);
+                    break;
+                case CALENDAR:
+                    c.drawRoundRect(new RectF(4, 5.5f, 20, 20), 2, 2, p);
+                    c.drawLine(4, 10, 20, 10, p);
+                    c.drawLine(8.5f, 3.5f, 8.5f, 7, p);
+                    c.drawLine(15.5f, 3.5f, 15.5f, 7, p);
                     break;
             }
         }

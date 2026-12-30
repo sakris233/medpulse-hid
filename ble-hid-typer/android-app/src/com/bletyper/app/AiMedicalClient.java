@@ -563,6 +563,25 @@ public class AiMedicalClient {
             String historyContext,
             boolean maskPhoneAndId,
             StreamCallback cb) {
+        generateRecordStream(preset, overrideBaseUrl, overrideChatModel, apiKey,
+                templateName, templateFormat, generationMode, includeFirstCourse,
+                combinedNotes, historyContext, maskPhoneAndId, 0L, cb);
+    }
+
+    public static void generateRecordStream(
+            ApiProviderPreset preset,
+            String overrideBaseUrl,
+            String overrideChatModel,
+            String apiKey,
+            String templateName,
+            String templateFormat,
+            MedicalPromptBuilder.GenerationMode generationMode,
+            boolean includeFirstCourse,
+            String combinedNotes,
+            String historyContext,
+            boolean maskPhoneAndId,
+            long recordTimeMillis,
+            StreamCallback cb) {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -586,7 +605,7 @@ public class AiMedicalClient {
                 String systemPrompt = MedicalPromptBuilder.buildSystemPrompt(generationMode, includeFirstCourse);
                 String userPrompt = MedicalPromptBuilder.buildUserPrompt(
                         templateName, templateFormat, generationMode, includeFirstCourse,
-                        combinedNotes, historyContext, maskPhoneAndId);
+                        combinedNotes, historyContext, maskPhoneAndId, recordTimeMillis);
                 String bodyJson = AiProtocol.buildChatRequestBody(model, systemPrompt, userPrompt, true, 0.25, null);
 
                 URL url = new URL(urlStr);

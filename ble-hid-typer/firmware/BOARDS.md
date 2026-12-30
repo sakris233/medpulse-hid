@@ -11,7 +11,7 @@
 - 默认彩屏板的 GAP 广播名仍是 `BLE-Typer-S3`。仓库里的 v0.5 Android App 用
   `name.contains("BLE-Typer-S3")` 找设备，所以不能改名。
 - 新增的 `esp32s3-headless`、`esp32s3-xiao`、`esp32s3-oled` 使用 ASCII 安全
-  的广播名 `medpulse-HID`。
+  的广播名 `MedPulse-HID`。
 - 所有环境都同时提供旧 v0.5 NUS 服务和新 v0.6 主服务，并把
   `4fafc201-1fb5-459e-8fcc-c5c9c331914b` 放进广播 Service UUID；新 App 可按
   UUID 找到每一块板。
@@ -25,9 +25,9 @@
 | 环境 | 适合的现成板 | 屏幕、接线与大致成本 | 广播名 |
 | --- | --- | --- | --- |
 | `esp32s3-st7735`（默认） | 原 Pocket-Dongle-S3-0.96 / ESP32-S3 + 0.96 英寸 160×80 ST7735S 彩屏板 | 沿用已有整套硬件，约 ¥70–130；无需改线。保留蓝色女仆动画、顶部状态、名字、模式和进度条 | `BLE-Typer-S3` |
-| `esp32s3-headless` | ESP32-S3-Zero、ESP32-S3 SuperMini、ESP32-S3-DevKitC-1 等原生 USB 的 4 MB 级通用板 | 约 ¥15–45；不要屏幕、不用焊接、不用接外设。可选板载灯或 WS2812，但默认关闭，以免不同克隆板引脚不同 | `medpulse-HID` |
-| `esp32s3-xiao` | Seeed Studio XIAO ESP32S3（8 MB Flash 版本） | 约 ¥55–90；拇指大小，原生 USB/BLE，无屏、基本使用无需焊接；需要状态灯时再按板子原理图接 LED | `medpulse-HID` |
-| `esp32s3-oled` | 通用 ESP32-S3 开发板 + 0.96 英寸 128×64 I2C SSD1306 OLED | 开发板约 ¥20–45，OLED 约 ¥10–25；四根杜邦线接 3.3 V、GND、SDA、SCL，有排针时无需焊接 | `medpulse-HID` |
+| `esp32s3-headless` | ESP32-S3-Zero、ESP32-S3 SuperMini、ESP32-S3-DevKitC-1 等原生 USB 的 4 MB 级通用板 | 约 ¥15–45；不要屏幕、不用焊接、不用接外设。可选板载灯或 WS2812，但默认关闭，以免不同克隆板引脚不同 | `MedPulse-HID` |
+| `esp32s3-xiao` | Seeed Studio XIAO ESP32S3（8 MB Flash 版本） | 约 ¥55–90；拇指大小，原生 USB/BLE，无屏、基本使用无需焊接；需要状态灯时再按板子原理图接 LED | `MedPulse-HID` |
+| `esp32s3-oled` | 通用 ESP32-S3 开发板 + 0.96 英寸 128×64 I2C SSD1306 OLED | 开发板约 ¥20–45，OLED 约 ¥10–25；四根杜邦线接 3.3 V、GND、SDA、SCL，有排针时无需焊接 | `MedPulse-HID` |
 | `dongle_s3_ble` | 与 `esp32s3-st7735` 相同，仅用于 v0.5 脚本兼容 | 成本、接线、外观和默认值全部同 `esp32s3-st7735` | `BLE-Typer-S3` |
 
 `esp32s3-headless` 使用 4 MB Flash 的 `huge_app.csv` 分区，固件约占 1.03 MB，
@@ -164,7 +164,7 @@ v0.6 的分片上限同样是 32 KiB。超出上限的片段会被忽略，不�
 
 - v0.5 Android 扫描的是名称片段 `BLE-Typer-S3`，连接后再取 NUS Service。
   默认 `esp32s3-st7735` 和别名保留该名称，所以旧 App 的自动发现、NUS RX/TX
-  和状态显示都不变。其余新板型为了统一识别使用 `medpulse-HID`；旧 App 若要
+  和状态显示都不变。其余新板型为了统一识别使用 `MedPulse-HID`；旧 App 若要
   自动找到它们，需要给定环境覆盖 `BLE_ADVERTISED_NAME` 为旧名，或由调用方直接
   连接其 NUS 服务。
 - v0.6 App 应扫描 Service UUID `4fafc201-...`，不依赖显示名；五个环境都会

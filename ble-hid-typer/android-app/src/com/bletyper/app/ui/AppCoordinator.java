@@ -102,6 +102,7 @@ public interface AppCoordinator {
     void openRecorderModal(String targetLabel, String initialDocTypeId, RecorderResultCallback callback);
     void openBatchRoundModal();
     void navigateToPatientDocType(String patientId, String docTypeId);
+    void navigateToPatientDocType(String patientId, String docTypeId, boolean fromHistoricalPending);
 
     void launchCameraOcr(String ocrType, PhotoOcrCallback callback);
     void launchGalleryOcr(String ocrType, PhotoOcrCallback callback);

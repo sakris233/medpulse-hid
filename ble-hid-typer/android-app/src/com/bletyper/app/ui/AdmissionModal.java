@@ -982,10 +982,10 @@ public final class AdmissionModal {
             CatalogStreamClient.generateCatalogRecordStream(
                     api.preset, api.baseUrl, api.chatModel, api.apiKey,
                     "admission_record", lang, notes.toString(), null,
-                    coordinator.getStore().getMaskPhoneAndId(), streamCb);
+                    coordinator.getStore().getMaskPhoneAndId(), now, streamCb);
         } else if (isEnglish(lang)) {
             generateEnglishAdmissionCoWrite(
-                    api, notes.toString(), coordinator.getStore().getMaskPhoneAndId(), streamCb);
+                    api, notes.toString(), coordinator.getStore().getMaskPhoneAndId(), now, streamCb);
         } else {
             MedicalPromptBuilder.GenerationMode mode = MedicalPromptBuilder.GenerationMode.ADMISSION_WITH_FIRST_COURSE;
             AiMedicalClient.generateRecordStream(
@@ -993,7 +993,7 @@ public final class AdmissionModal {
                     UiI18n.pick(lang, "入院记录", "Admission Note"),
                     "【主诉】\n【现病史】\n【既往史】\n【体格检查】\n【辅助检查】\n【初步诊断】\n【诊疗计划】",
                     mode, true, notes.toString(), null,
-                    coordinator.getStore().getMaskPhoneAndId(), streamCb);
+                    coordinator.getStore().getMaskPhoneAndId(), now, streamCb);
         }
     }
 
@@ -1009,10 +1009,11 @@ public final class AdmissionModal {
             AppCoordinator.ApiConfig api,
             String notes,
             boolean maskPhoneAndId,
+            long recordTimeMillis,
             AiMedicalClient.StreamCallback outerCallback) {
         CatalogStreamClient.generateCatalogRecordStream(
                 api.preset, api.baseUrl, api.chatModel, api.apiKey,
-                "admission_record", "en", notes, null, maskPhoneAndId,
+                "admission_record", "en", notes, null, maskPhoneAndId, recordTimeMillis,
                 new AiMedicalClient.StreamCallback() {
                     @Override
                     public void onDelta(String chunk) {}
@@ -1022,7 +1023,7 @@ public final class AdmissionModal {
                         String admissionDraft = admissionText != null ? admissionText.trim() : "";
                         CatalogStreamClient.generateCatalogRecordStream(
                                 api.preset, api.baseUrl, api.chatModel, api.apiKey,
-                                "first_course", "en", notes, admissionDraft, maskPhoneAndId,
+                                "first_course", "en", notes, admissionDraft, maskPhoneAndId, recordTimeMillis,
                                 new AiMedicalClient.StreamCallback() {
                                     @Override
                                     public void onDelta(String chunk) {}
@@ -1057,11 +1058,10 @@ public final class AdmissionModal {
     }
 
     private void saveGeneratedAdmissionDocs(PatientStore.Patient p, String text, boolean includeFirstCourse) {
-        long now = System.currentTimeMillis();
+        long recordTimeMs = p.admissionAtMs > 0L ? p.admissionAtMs : System.currentTimeMillis();
         String docType = includeFirstCourse ? "admission_record + first_course" : "admission_record";
-        PatientStore.DocRecord doc = new PatientStore.DocRecord(
-                null, PatientStore.todayDateLabel(), PatientStore.nowTimeLabel(), docType, text, now, now);
-        p.docs.add(0, doc);
+        PatientStore.DocRecord doc = coordinator.getStore().archiveDocument(
+                p, docType, text, recordTimeMs, false);
         p.draftText = "";
         AppCoordinator.clearCanonicalDraftKeys(p, "admission_record");
         if (includeFirstCourse) {

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -30,6 +31,7 @@ import com.bletyper.app.ai.BatchRoundSplitter;
 import com.bletyper.app.media.WavAudioRecorder;
 import com.bletyper.app.model.ClinicalDocCatalog;
 import com.bletyper.app.model.ClinicalDocCatalog.ClinicalDocumentSpec;
+import com.bletyper.app.model.ClinicalReminderEngine;
 import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.YellowMarkEngine;
 
@@ -74,6 +76,7 @@ public final class BatchRoundModal {
     private final List<PatientStore.Patient> activePatients = new ArrayList<>();
     private final List<PatientRecord> activeRecords = new ArrayList<>();
     private final Set<Integer> checkedPrompts = new HashSet<>();
+    private final Set<String> checkedRosterPatientIds = new HashSet<>();
     private final List<EditableBatchItem> reviewItems = new ArrayList<>();
     private final List<BatchRoundSplitter.UnmatchedSegment> unmatchedItems = new ArrayList<>();
 
@@ -82,6 +85,10 @@ public final class BatchRoundModal {
     private View previewStage;
 
     // Stage 1 views
+    private TextView tvRosterHeader;
+    private TextView tvRosterToggle;
+    private LinearLayout rosterGridBox;
+    private boolean rosterExpanded = false;
     private LinearLayout promptListBox;
     private TextView tvPromptProgress;
     private TextView tvTimer;
@@ -107,11 +114,19 @@ public final class BatchRoundModal {
         this.theme = coordinator.getUiTheme();
         List<PatientStore.Patient> admitted = coordinator.getStore().getByStatus(false);
         if (admitted != null) {
+            List<PatientStore.Patient> sorted = new ArrayList<>();
             for (PatientStore.Patient p : admitted) {
                 if (p != null && !p.discharged) {
-                    activePatients.add(p);
-                    activeRecords.add(PatientStore.toPatientRecord(p));
+                    sorted.add(p);
                 }
+            }
+            sorted.sort((a, b) -> {
+                if (a.starred != b.starred) return a.starred ? -1 : 1;
+                return ClinicalReminderEngine.compareBedNatural(a.bed, b.bed);
+            });
+            for (PatientStore.Patient p : sorted) {
+                activePatients.add(p);
+                activeRecords.add(PatientStore.toPatientRecord(p));
             }
         }
     }
@@ -187,36 +202,42 @@ public final class BatchRoundModal {
         LinearLayout outer = new LinearLayout(context);
         outer.setOrientation(LinearLayout.VERTICAL);
 
-        // Active inpatient bed chip strip
+        // Compact collapsible 2-column roster grid for 30+ active inpatients
         LinearLayout rosterStrip = new LinearLayout(context);
         rosterStrip.setOrientation(LinearLayout.VERTICAL);
         rosterStrip.setBackgroundColor(UiTheme.COLOR_CARD);
         rosterStrip.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
 
-        TextView rosterLbl = theme.makeMutedLabel(UiI18n.pick(lang,
-                "当前在院患者（" + activePatients.size() + " 床，查房时请报床号或姓名）",
-                "Active Inpatients (" + activePatients.size() + " beds · state bed or name while rounding)"));
-        theme.applyTabularNums(rosterLbl);
-        rosterLbl.setPadding(0, 0, 0, theme.dp(6));
-        rosterStrip.addView(rosterLbl);
+        LinearLayout rosterHead = new LinearLayout(context);
+        rosterHead.setOrientation(LinearLayout.HORIZONTAL);
+        rosterHead.setGravity(Gravity.CENTER_VERTICAL);
 
-        HorizontalScrollView hsv = new HorizontalScrollView(context);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout chipRow = new LinearLayout(context);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < activePatients.size(); i++) {
-            PatientStore.Patient p = activePatients.get(i);
-            String chipTxt = (p.bed.isEmpty() ? "" : (p.bed + " ")) + p.name;
-            TextView chip = theme.makeBadge(chipTxt.trim(), theme.accentSoftBg(), theme.accentColor());
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) cLp.leftMargin = theme.dp(6);
-            chip.setLayoutParams(cLp);
-            chipRow.addView(chip);
-        }
-        hsv.addView(chipRow);
-        rosterStrip.addView(hsv);
+        tvRosterHeader = theme.makeMutedLabel("");
+        theme.applyTabularNums(tvRosterHeader);
+        tvRosterHeader.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rosterHead.addView(tvRosterHeader);
+
+        tvRosterToggle = new TextView(context);
+        tvRosterToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvRosterToggle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvRosterToggle.setTextColor(theme.accentColor());
+        tvRosterToggle.setPadding(theme.dp(8), theme.dp(2), theme.dp(2), theme.dp(2));
+        tvRosterToggle.setOnClickListener(v -> {
+            rosterExpanded = !rosterExpanded;
+            renderRosterGrid();
+        });
+        rosterHead.addView(tvRosterToggle);
+        rosterStrip.addView(rosterHead);
+
+        rosterGridBox = new LinearLayout(context);
+        rosterGridBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rgLp.topMargin = theme.dp(6);
+        rosterGridBox.setLayoutParams(rgLp);
+        rosterStrip.addView(rosterGridBox);
+        renderRosterGrid();
+
         outer.addView(rosterStrip);
         outer.addView(theme.makeDivider());
 
@@ -356,6 +377,93 @@ public final class BatchRoundModal {
         outer.addView(dock);
 
         return outer;
+    }
+
+    private void renderRosterGrid() {
+        if (rosterGridBox == null) return;
+        String lang = lang();
+        int total = activePatients.size();
+        int checked = checkedRosterPatientIds.size();
+        tvRosterHeader.setText(UiI18n.pick(lang,
+                "在院点名 " + total + " 床 · 已点名/匹配 " + checked + " 床（轻点标灰）",
+                "Ward Roster " + total + " · Checked/Matched " + checked + " (tap to mark)"));
+
+        int collapsedLimit = 6;
+        if (total > collapsedLimit) {
+            tvRosterToggle.setVisibility(View.VISIBLE);
+            tvRosterToggle.setText(rosterExpanded
+                    ? UiI18n.pick(lang, "收起名单 ▴", "Collapse ▴")
+                    : UiI18n.pick(lang, "展开全部 (" + total + ") ▾", "Expand (" + total + ") ▾"));
+        } else {
+            tvRosterToggle.setVisibility(View.GONE);
+        }
+
+        rosterGridBox.removeAllViews();
+        int limit = rosterExpanded ? total : Math.min(collapsedLimit, total);
+        ScrollView innerScroll = null;
+        LinearLayout targetBox = rosterGridBox;
+        if (rosterExpanded && total > 10) {
+            innerScroll = new ScrollView(context);
+            innerScroll.setVerticalScrollBarEnabled(true);
+            innerScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, theme.dp(156)));
+            targetBox = new LinearLayout(context);
+            targetBox.setOrientation(LinearLayout.VERTICAL);
+            innerScroll.addView(targetBox);
+            rosterGridBox.addView(innerScroll);
+        }
+
+        for (int i = 0; i < limit; i += 2) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rLp.topMargin = theme.dp(5);
+            row.setLayoutParams(rLp);
+
+            View left = makeRosterChip(activePatients.get(i), lang);
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lLp.rightMargin = theme.dp(4);
+            left.setLayoutParams(lLp);
+            row.addView(left);
+
+            if (i + 1 < limit) {
+                View right = makeRosterChip(activePatients.get(i + 1), lang);
+                LinearLayout.LayoutParams riLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                riLp.leftMargin = theme.dp(4);
+                right.setLayoutParams(riLp);
+                row.addView(right);
+            } else {
+                View spacer = new View(context);
+                LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                spLp.leftMargin = theme.dp(4);
+                spacer.setLayoutParams(spLp);
+                row.addView(spacer);
+            }
+            targetBox.addView(row);
+        }
+    }
+
+    private View makeRosterChip(PatientStore.Patient p, String lang) {
+        boolean done = checkedRosterPatientIds.contains(p.id);
+        TextView tv = new TextView(context);
+        String label = ((p.bed != null && !p.bed.isEmpty()) ? (p.bed + " ") : "")
+                + (p.name != null ? p.name : "");
+        tv.setText((done ? "✓ " : "") + label.trim());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTypeface(done ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+        tv.setTextColor(done ? UiTheme.COLOR_TEXT_MUTED : theme.accentColor());
+        tv.setBackground(theme.rounded(done ? UiTheme.COLOR_SURFACE : theme.accentSoftBg(), 7));
+        tv.setPadding(theme.dp(8), theme.dp(5), theme.dp(8), theme.dp(5));
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        theme.applyTabularNums(tv);
+        tv.setOnClickListener(v -> {
+            if (checkedRosterPatientIds.contains(p.id)) checkedRosterPatientIds.remove(p.id);
+            else checkedRosterPatientIds.add(p.id);
+            renderRosterGrid();
+        });
+        return tv;
     }
 
     private void renderDailyPrompts() {
@@ -639,9 +747,13 @@ public final class BatchRoundModal {
             for (BatchRoundSplitter.BatchEntry entry : result.entries) {
                 reviewItems.add(new EditableBatchItem(
                         entry.patientId, entry.confidence, entry.excerpt, entry.noteText));
+                if (entry.patientId != null && !entry.patientId.isEmpty()) {
+                    checkedRosterPatientIds.add(entry.patientId);
+                }
             }
             unmatchedItems.addAll(result.unmatchedSegments);
         }
+        renderRosterGrid();
         recordStage.setVisibility(View.GONE);
         previewStage.setVisibility(View.VISIBLE);
         renderPreviewLists();

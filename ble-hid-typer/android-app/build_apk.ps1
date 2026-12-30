@@ -99,10 +99,10 @@ Write-Host "[6/6] Signing APK..."
 $ks = "$appDir\debug.keystore"
 if (-not (Test-Path $ks)) {
     $keytool = Join-Path $javaHome "bin\keytool.exe"
-    & $keytool -genkeypair -v -keystore $ks -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BLE Typer, OU=Dev, O=BLETyper, L=City, S=State, C=CN"
+    & $keytool -genkeypair -v -keystore $ks -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MedPulse-HID, OU=Dev, O=MedPulse-HID, L=City, S=State, C=CN"
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
 }
-$outApk = "BLE-Typer-S3.apk"
+$outApk = "MedPulse-HID.apk"
 & "$btDir\apksigner.bat" sign --ks $ks --ks-pass pass:android --key-pass pass:android --out $outApk "$buildDir\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed" }
 & "$btDir\apksigner.bat" verify $outApk

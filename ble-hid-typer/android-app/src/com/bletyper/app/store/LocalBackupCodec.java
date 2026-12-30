@@ -342,8 +342,17 @@ public final class LocalBackupCodec {
             object.put("lastTransfusionAtMs", patient.getLastTransfusionAtMs());
             object.put("lastRescueAtMs", patient.getLastRescueAtMs());
             object.put("historyConfirmSigned", patient.historyConfirmSigned);
+            if (patient.starred) object.put("starred", true);
             object.put("draftText", safe(patient.draftText));
             object.put("docTypeDrafts", encodeDocTypeDrafts(patient.docTypeDrafts, "patients[" + i + "].docTypeDrafts"));
+            Map<String, Object> draftRecordTimes = encodeDraftRecordTimes(
+                    patient.docTypeDraftRecordTimeMillis, "patients[" + i + "].docTypeDraftRecordTimeMillis");
+            if (!draftRecordTimes.isEmpty()) {
+                object.put("docTypeDraftRecordTimeMillis", draftRecordTimes);
+            }
+            Map<String, Object> draftBackfill = encodeDraftBackfill(
+                    patient.docTypeDraftBackfill, "patients[" + i + "].docTypeDraftBackfill");
+            if (!draftBackfill.isEmpty()) object.put("docTypeDraftBackfill", draftBackfill);
             List<Object> records = new ArrayList<>(patient.records.size());
             java.util.Set<String> recordIds = new java.util.HashSet<>();
             for (int j = 0; j < patient.records.size(); j++) {
@@ -355,7 +364,8 @@ public final class LocalBackupCodec {
                 if (!recordIds.add(doc.id)) {
                     throw new IllegalArgumentException("Duplicate record id in patient " + patient.id + ": " + doc.id);
                 }
-                if (doc.createdAtMs < 0L || doc.updatedAtMs < 0L || doc.pendingYellowCount < 0) {
+                if (doc.createdAtMs < 0L || doc.updatedAtMs < 0L || doc.recordTimeMillis < 0L
+                        || doc.pendingYellowCount < 0) {
                     throw new IllegalArgumentException("Document timestamps and pending count must not be negative");
                 }
                 Map<String, Object> record = new LinkedHashMap<>();
@@ -366,6 +376,17 @@ public final class LocalBackupCodec {
                 record.put("createdAtMs", doc.createdAtMs);
                 record.put("updatedAtMs", doc.updatedAtMs);
                 record.put("pendingYellowCount", doc.pendingYellowCount);
+                if (doc.hasExplicitRecordTime()) {
+                    long explicit = doc.recordTimeMillis > 0L ? doc.recordTimeMillis
+                            : com.bletyper.app.model.RecordTimeValidator.parse(doc.recordTime);
+                    if (explicit <= 0L) {
+                        throw new IllegalArgumentException("patients[" + i + "].records[" + j
+                                + "].recordTime must use YYYY-MM-DD HH:mm");
+                    }
+                    record.put("recordTime", com.bletyper.app.model.RecordTimeValidator.format(explicit));
+                    record.put("recordTimeMillis", explicit);
+                }
+                if (doc.isBackfill) record.put("isBackfill", true);
                 if (doc.date != null && !doc.date.isEmpty()) record.put("date", doc.date);
                 if (doc.time != null && !doc.time.isEmpty()) record.put("time", doc.time);
                 if (doc.legacyType != null && !doc.legacyType.isEmpty()) {
@@ -426,7 +447,8 @@ public final class LocalBackupCodec {
                     "diagnosis", "templateId", "status", "createdAtMs", "dischargedAtMs",
                     "records", "draftText", "docTypeDrafts", "bed", "sex", "diag",
                     "caseType", "severityLevel", "admissionAtMs", "surgeryAtMs", "operationGrade",
-                    "lastInvasiveOpAtMs", "lastTransfusionAtMs", "lastRescueAtMs", "historyConfirmSigned");
+                    "lastInvasiveOpAtMs", "lastTransfusionAtMs", "lastRescueAtMs", "historyConfirmSigned",
+                    "starred", "docTypeDraftRecordTimeMillis", "docTypeDraftBackfill");
             PatientRecord patient = new PatientRecord();
             patient.id = StoreJson.requiredString(object, "id", location);
             requireNonEmptyDecoded(patient.id, location + ".id");
@@ -466,6 +488,7 @@ public final class LocalBackupCodec {
                     StoreJson.optionalLong(object, "lastRescueAtMs", 0L));
             patient.historyConfirmSigned = StoreJson.optionalBoolean(
                     object, "historyConfirmSigned", false);
+            patient.starred = StoreJson.optionalBoolean(object, "starred", false);
             patient.draftText = StoreJson.optionalString(object, "draftText", "");
             Object draftsValue = object.get("docTypeDrafts");
             if (draftsValue != null) {
@@ -483,6 +506,10 @@ public final class LocalBackupCodec {
                     patient.docTypeDrafts.put(entry.getKey(), (String) entry.getValue());
                 }
             }
+            decodeDraftRecordTimes(object.get("docTypeDraftRecordTimeMillis"),
+                    location + ".docTypeDraftRecordTimeMillis", patient);
+            decodeDraftBackfill(object.get("docTypeDraftBackfill"),
+                    location + ".docTypeDraftBackfill", patient);
             if (patient.createdAtMs < 0L || patient.dischargedAtMs < 0L) {
                 throw new IllegalArgumentException(location + " timestamps must not be negative");
             }
@@ -493,7 +520,8 @@ public final class LocalBackupCodec {
                 Map<String, Object> record = StoreJson.asObject(records.get(j), docLocation);
                 StoreJson.requireKeys(record, docLocation,
                         "id", "docType", "title", "content", "createdAtMs", "updatedAtMs",
-                        "pendingYellowCount", "date", "time", "legacyType", "type", "text");
+                        "pendingYellowCount", "date", "time", "legacyType", "type", "text",
+                        "recordTime", "recordTimeMillis", "isBackfill");
                 String docId = StoreJson.requiredString(record, "id", docLocation);
                 requireNonEmptyDecoded(docId, docLocation + ".id");
                 if (!recordIds.add(docId)) {
@@ -512,6 +540,21 @@ public final class LocalBackupCodec {
                 doc.date = StoreJson.optionalString(record, "date", "");
                 doc.time = StoreJson.optionalString(record, "time", "");
                 doc.legacyType = StoreJson.optionalString(record, "legacyType", "");
+                long recordTimeMillis = StoreJson.optionalLong(record, "recordTimeMillis", 0L);
+                String recordTime = StoreJson.optionalString(record, "recordTime", "");
+                if (recordTimeMillis < 0L) {
+                    throw new IllegalArgumentException(docLocation + ".recordTimeMillis must not be negative");
+                }
+                if (recordTimeMillis > 0L) {
+                    doc.setRecordTime(recordTimeMillis);
+                } else if (!recordTime.trim().isEmpty()) {
+                    doc.setRecordTime(recordTime);
+                    if (doc.recordTimeMillis <= 0L) {
+                        throw new IllegalArgumentException(docLocation
+                                + ".recordTime must use YYYY-MM-DD HH:mm");
+                    }
+                }
+                doc.isBackfill = StoreJson.optionalBoolean(record, "isBackfill", false);
                 patient.records.add(doc);
             }
             result.add(patient);
@@ -612,10 +655,19 @@ public final class LocalBackupCodec {
             existing.lastTransfusionAtMs = incoming.lastTransfusionAtMs;
             existing.lastRescueAtMs = incoming.lastRescueAtMs;
             existing.historyConfirmSigned = incoming.historyConfirmSigned;
+            existing.starred = incoming.starred;
             existing.draftText = incoming.draftText;
             existing.docTypeDrafts = new LinkedHashMap<>();
             if (incoming.docTypeDrafts != null) {
                 existing.docTypeDrafts.putAll(incoming.docTypeDrafts);
+            }
+            existing.docTypeDraftRecordTimeMillis = new LinkedHashMap<>();
+            if (incoming.docTypeDraftRecordTimeMillis != null) {
+                existing.docTypeDraftRecordTimeMillis.putAll(incoming.docTypeDraftRecordTimeMillis);
+            }
+            existing.docTypeDraftBackfill = new LinkedHashMap<>();
+            if (incoming.docTypeDraftBackfill != null) {
+                existing.docTypeDraftBackfill.putAll(incoming.docTypeDraftBackfill);
             }
             changed = true;
         }
@@ -687,10 +739,19 @@ public final class LocalBackupCodec {
         copy.lastTransfusionAtMs = source.lastTransfusionAtMs;
         copy.lastRescueAtMs = source.lastRescueAtMs;
         copy.historyConfirmSigned = source.historyConfirmSigned;
+        copy.starred = source.starred;
         copy.draftText = source.draftText;
         copy.docTypeDrafts = new LinkedHashMap<>();
         if (source.docTypeDrafts != null) {
             copy.docTypeDrafts.putAll(source.docTypeDrafts);
+        }
+        copy.docTypeDraftRecordTimeMillis = new LinkedHashMap<>();
+        if (source.docTypeDraftRecordTimeMillis != null) {
+            copy.docTypeDraftRecordTimeMillis.putAll(source.docTypeDraftRecordTimeMillis);
+        }
+        copy.docTypeDraftBackfill = new LinkedHashMap<>();
+        if (source.docTypeDraftBackfill != null) {
+            copy.docTypeDraftBackfill.putAll(source.docTypeDraftBackfill);
         }
         copy.records = new ArrayList<>();
         if (source.records != null) {
@@ -701,6 +762,9 @@ public final class LocalBackupCodec {
                 docCopy.date = doc.date;
                 docCopy.time = doc.time;
                 docCopy.legacyType = doc.legacyType;
+                docCopy.recordTime = doc.recordTime;
+                docCopy.recordTimeMillis = doc.recordTimeMillis;
+                docCopy.isBackfill = doc.isBackfill;
                 copy.records.add(docCopy);
             }
         }
@@ -737,6 +801,88 @@ public final class LocalBackupCodec {
             encoded.put(entry.getKey(), safe(entry.getValue()));
         }
         return encoded;
+    }
+
+    private static Map<String, Object> encodeDraftRecordTimes(Map<String, Long> times,
+                                                               String location) {
+        Map<String, Object> encoded = new LinkedHashMap<>();
+        if (times == null) return encoded;
+        for (Map.Entry<String, Long> entry : times.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                throw new IllegalArgumentException(location + " contains an empty document type");
+            }
+            long value = entry.getValue() == null ? 0L : entry.getValue();
+            if (value <= 0L) {
+                throw new IllegalArgumentException(location + " timestamps must be positive");
+            }
+            encoded.put(entry.getKey(), value);
+        }
+        return encoded;
+    }
+
+    private static Map<String, Object> encodeDraftBackfill(Map<String, Boolean> flags,
+                                                            String location) {
+        Map<String, Object> encoded = new LinkedHashMap<>();
+        if (flags == null) return encoded;
+        for (Map.Entry<String, Boolean> entry : flags.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                throw new IllegalArgumentException(location + " contains an empty document type");
+            }
+            if (Boolean.TRUE.equals(entry.getValue())) encoded.put(entry.getKey(), true);
+        }
+        return encoded;
+    }
+
+    private static void decodeDraftRecordTimes(Object value, String location,
+                                                PatientRecord patient) {
+        if (value == null) return;
+        Map<String, Object> times = StoreJson.asObject(value, location);
+        for (Map.Entry<String, Object> entry : times.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                throw new IllegalArgumentException(location + " contains an empty document type");
+            }
+            Object raw = entry.getValue();
+            if (!(raw instanceof Number)) {
+                throw new IllegalArgumentException(location + "[" + entry.getKey()
+                        + "] must be a whole number");
+            }
+            long millis;
+            if (raw instanceof Long) {
+                millis = (Long) raw;
+            } else if (raw instanceof Integer) {
+                millis = ((Integer) raw).longValue();
+            } else if (raw instanceof Double) {
+                double number = (Double) raw;
+                millis = (long) number;
+                if (!Double.isFinite(number) || number != (double) millis) {
+                    throw new IllegalArgumentException(location + "[" + entry.getKey()
+                            + "] must be a whole number");
+                }
+            } else {
+                throw new IllegalArgumentException(location + "[" + entry.getKey()
+                        + "] must be a whole number");
+            }
+            if (millis <= 0L) {
+                throw new IllegalArgumentException(location + " timestamps must be positive");
+            }
+            patient.setDraftRecordTime(entry.getKey(), millis);
+        }
+    }
+
+    private static void decodeDraftBackfill(Object value, String location,
+                                             PatientRecord patient) {
+        if (value == null) return;
+        Map<String, Object> flags = StoreJson.asObject(value, location);
+        for (Map.Entry<String, Object> entry : flags.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                throw new IllegalArgumentException(location + " contains an empty document type");
+            }
+            if (!(entry.getValue() instanceof Boolean)) {
+                throw new IllegalArgumentException(location + "[" + entry.getKey()
+                        + "] must be a boolean");
+            }
+            patient.setDraftBackfill(entry.getKey(), (Boolean) entry.getValue());
+        }
     }
 
     private static void requireText(String value, String location) {

@@ -5,10 +5,12 @@ import java.util.Locale;
 
 /**
  * Pure Java BLE discovery, service matching, and GATT binding priority helper (zero Android dependencies).
- * Discovery recognizes the compile-verified ESP32-S3 medpulse～HID hardware families
+ * Discovery recognizes the compile-verified ESP32-S3 MedPulse-HID hardware families
  * (color TFT, headless mini, XIAO ESP32S3, and OLED) via:
  * 1. Advertised v0.6 shared service UUID or v0.5 legacy NUS service UUID.
- * 2. Case-insensitive broadcast device name fallback containing medpulse / ble-typer / ble_typer.
+ * 2. Case-insensitive broadcast name fallback containing medpulse / ble-typer / ble_typer,
+ *    which keeps legacy {@code BLE-Typer-*}, {@code medpulse-HID}, and full-width-tilde
+ *    broadcasts discoverable alongside {@code MedPulse-HID}.
  *
  * <p>Discovery is deliberately inclusive. Binding is not: the Android controller currently
  * emits only legacy NUS opcodes, so {@link #selectGattBinding} must prefer NUS whenever its
@@ -16,7 +18,7 @@ import java.util.Locale;
  */
 public final class BleDeviceMatcher {
 
-    public static final String APP_BRAND_NAME = "medpulse～HID";
+    public static final String APP_BRAND_NAME = "MedPulse-HID";
 
     /** v0.6 shared multi-board HID typer primary GATT service UUID. */
     public static final String SHARED_SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
@@ -114,7 +116,7 @@ public final class BleDeviceMatcher {
     }
 
     /**
-     * Matches a scanned BLE peripheral as a supported medpulse～HID hardware typer.
+     * Matches a scanned BLE peripheral as a supported MedPulse-HID hardware typer.
      * Advertised primary service UUID takes precedence; device name serves as fallback.
      */
     public static boolean matches(String deviceName, List<String> serviceUuids) {

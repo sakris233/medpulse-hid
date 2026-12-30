@@ -38,6 +38,8 @@ public class PatientRecord {
     public String caseType;
     /** STABLE, SERIOUS, or CRITICAL; legacy/default value is STABLE. */
     public String severityLevel;
+    /** Whether this patient is pinned as "my patient" in reminder dashboards. */
+    public boolean starred;
     /** Time of surgery/intervention, or 0 when none is recorded. */
     public long surgeryAtMs;
     /** Operation grade 0..4; values outside that range are clamped by the getter. */
@@ -57,6 +59,10 @@ public class PatientRecord {
      * legacy {@link #draftText} field so older callers keep their original single-draft behavior.
      */
     public Map<String, String> docTypeDrafts;
+    /** Explicit record-time millis keyed by normalized document type; absence means unset. */
+    public Map<String, Long> docTypeDraftRecordTimeMillis;
+    /** Backfill flags keyed by normalized document type so draft metadata never crosses doc types. */
+    public Map<String, Boolean> docTypeDraftBackfill;
 
     public PatientRecord() {
         this.id = "";
@@ -74,6 +80,7 @@ public class PatientRecord {
         this.dischargedAtMs = 0L;
         this.caseType = "";
         this.severityLevel = SEVERITY_STABLE;
+        this.starred = false;
         this.surgeryAtMs = 0L;
         this.operationGrade = 0;
         this.lastInvasiveOpAtMs = 0L;
@@ -83,6 +90,8 @@ public class PatientRecord {
         this.records = new ArrayList<>();
         this.draftText = "";
         this.docTypeDrafts = new LinkedHashMap<>();
+        this.docTypeDraftRecordTimeMillis = new LinkedHashMap<>();
+        this.docTypeDraftBackfill = new LinkedHashMap<>();
     }
 
     /** Returns the isolated draft for {@code docType}, or an empty string for a missing/blank key. */
@@ -119,6 +128,76 @@ public class PatientRecord {
         if (this.docTypeDrafts != null) {
             this.docTypeDrafts.remove(key);
         }
+        if (this.docTypeDraftRecordTimeMillis != null) {
+            this.docTypeDraftRecordTimeMillis.remove(key);
+        }
+        if (this.docTypeDraftBackfill != null) {
+            this.docTypeDraftBackfill.remove(key);
+        }
+    }
+
+    /** Stores the selected record time alongside the draft for this document type only. */
+    public void setDraftRecordTime(String docType, long recordTimeMillis) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty()) return;
+        if (this.docTypeDraftRecordTimeMillis == null) {
+            this.docTypeDraftRecordTimeMillis = new LinkedHashMap<>();
+        }
+        if (recordTimeMillis > 0L) {
+            this.docTypeDraftRecordTimeMillis.put(key, recordTimeMillis);
+        } else {
+            this.docTypeDraftRecordTimeMillis.remove(key);
+        }
+    }
+
+    /** Stores a canonical record-time string for this draft; invalid text is ignored. */
+    public boolean setDraftRecordTime(String docType, String recordTime) {
+        long parsed = RecordTimeValidator.parse(recordTime);
+        if (parsed <= 0L) return false;
+        setDraftRecordTime(docType, parsed);
+        return true;
+    }
+
+    public long getDraftRecordTimeMillis(String docType) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty() || this.docTypeDraftRecordTimeMillis == null) return 0L;
+        Long value = this.docTypeDraftRecordTimeMillis.get(key);
+        return value != null ? Math.max(0L, value) : 0L;
+    }
+
+    public String getDraftRecordTime(String docType) {
+        return RecordTimeValidator.format(getDraftRecordTimeMillis(docType));
+    }
+
+    public void setDraftBackfill(String docType, boolean isBackfill) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty()) return;
+        if (this.docTypeDraftBackfill == null) {
+            this.docTypeDraftBackfill = new LinkedHashMap<>();
+        }
+        if (isBackfill) {
+            this.docTypeDraftBackfill.put(key, Boolean.TRUE);
+        } else {
+            this.docTypeDraftBackfill.remove(key);
+        }
+    }
+
+    public boolean isDraftBackfill(String docType) {
+        String key = normalizeDocType(docType);
+        if (key.isEmpty() || this.docTypeDraftBackfill == null) return false;
+        return Boolean.TRUE.equals(this.docTypeDraftBackfill.get(key));
+    }
+
+    public boolean getDraftBackfill(String docType) {
+        return isDraftBackfill(docType);
+    }
+
+    public void setStarred(boolean starred) {
+        this.starred = starred;
+    }
+
+    public boolean isStarred() {
+        return this.starred;
     }
 
     /**

@@ -3,6 +3,7 @@ package com.bletyper.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.bletyper.app.ai.MedicalPromptBuilder;
 import com.bletyper.app.model.ClinicalDoc;
 import com.bletyper.app.model.PatientRecord;
 import com.bletyper.app.model.YellowMarkEngine;
@@ -47,6 +48,9 @@ public class PatientStore {
         public long createdAtMs;
         public long updatedAtMs;
         public int pendingYellowCount;
+        public String recordTime;
+        public long recordTimeMillis;
+        public boolean isBackfill;
 
         public DocRecord(String id, String date, String time, String type, String text) {
             this(id, date, time, type, text, System.currentTimeMillis(), System.currentTimeMillis());
@@ -54,6 +58,12 @@ public class PatientStore {
 
         public DocRecord(String id, String date, String time, String type, String text,
                          long createdAtMs, long updatedAtMs) {
+            this(id, date, time, type, text, createdAtMs, updatedAtMs, 0L, false);
+        }
+
+        public DocRecord(String id, String date, String time, String type, String text,
+                         long createdAtMs, long updatedAtMs, long recordTimeMillis,
+                         boolean isBackfill) {
             this.id = (id == null || id.isEmpty()) ? ("d_" + System.nanoTime()) : id;
             this.date = date != null ? date : "";
             this.time = time != null ? time : "";
@@ -62,6 +72,59 @@ public class PatientStore {
             this.createdAtMs = Math.max(0L, createdAtMs);
             this.updatedAtMs = Math.max(this.createdAtMs, updatedAtMs);
             this.pendingYellowCount = YellowMarkEngine.countPending(this.text);
+            this.recordTime = "";
+            this.recordTimeMillis = 0L;
+            this.isBackfill = false;
+            if (recordTimeMillis > 0L) setRecordTime(recordTimeMillis);
+            this.isBackfill = isBackfill;
+        }
+
+        public void setRecordTime(long recordTimeMillis) {
+            if (recordTimeMillis > 0L) {
+                this.recordTimeMillis = recordTimeMillis;
+                this.recordTime = com.bletyper.app.model.RecordTimeValidator.format(recordTimeMillis);
+            } else {
+                this.recordTimeMillis = 0L;
+                this.recordTime = "";
+            }
+        }
+
+        public boolean setRecordTime(String recordTime) {
+            long parsed = com.bletyper.app.model.RecordTimeValidator.parse(recordTime);
+            if (parsed <= 0L) return false;
+            setRecordTime(parsed);
+            return true;
+        }
+
+        public boolean hasExplicitRecordTime() {
+            return this.recordTimeMillis > 0L
+                    || (this.recordTime != null && !this.recordTime.trim().isEmpty());
+        }
+
+        public long getEffectiveRecordTimeMillis() {
+            if (this.recordTimeMillis > 0L) return this.recordTimeMillis;
+            long parsed = com.bletyper.app.model.RecordTimeValidator.parse(this.recordTime);
+            if (parsed > 0L) return parsed;
+            if (this.createdAtMs > 0L) return this.createdAtMs;
+            return Math.max(0L, this.updatedAtMs);
+        }
+
+        public long getRecordTimeMillis() {
+            return getEffectiveRecordTimeMillis();
+        }
+
+        public String getRecordTime() {
+            long effective = getEffectiveRecordTimeMillis();
+            return effective > 0L
+                    ? com.bletyper.app.model.RecordTimeValidator.format(effective) : "";
+        }
+
+        public void setBackfill(boolean isBackfill) {
+            this.isBackfill = isBackfill;
+        }
+
+        public boolean isBackfill() {
+            return this.isBackfill;
         }
     }
 
@@ -80,6 +143,7 @@ public class PatientStore {
         public long dischargedAtMs;
         public String caseType = "";
         public String severityLevel = PatientRecord.SEVERITY_STABLE;
+        public boolean starred = false;
         public long admissionAtMs = 0L;
         public long surgeryAtMs = 0L;
         public int operationGrade = 0;
@@ -90,6 +154,8 @@ public class PatientStore {
         public String draftText = "";
         /** Per-document-type drafts; legacy {@link #draftText} remains independent. */
         public Map<String, String> docTypeDrafts = new LinkedHashMap<>();
+        public Map<String, Long> docTypeDraftRecordTimeMillis = new LinkedHashMap<>();
+        public Map<String, Boolean> docTypeDraftBackfill = new LinkedHashMap<>();
         public List<DocRecord> docs = new ArrayList<>();
 
         public Patient() {
@@ -127,6 +193,66 @@ public class PatientStore {
             if (!key.isEmpty() && this.docTypeDrafts != null) {
                 this.docTypeDrafts.remove(key);
             }
+            if (!key.isEmpty() && this.docTypeDraftRecordTimeMillis != null) {
+                this.docTypeDraftRecordTimeMillis.remove(key);
+            }
+            if (!key.isEmpty() && this.docTypeDraftBackfill != null) {
+                this.docTypeDraftBackfill.remove(key);
+            }
+        }
+
+        public void setDraftRecordTime(String docType, long recordTimeMillis) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (key.isEmpty()) return;
+            if (this.docTypeDraftRecordTimeMillis == null) {
+                this.docTypeDraftRecordTimeMillis = new LinkedHashMap<>();
+            }
+            if (recordTimeMillis > 0L) {
+                this.docTypeDraftRecordTimeMillis.put(key, recordTimeMillis);
+            } else {
+                this.docTypeDraftRecordTimeMillis.remove(key);
+            }
+        }
+
+        public boolean setDraftRecordTime(String docType, String recordTime) {
+            long parsed = com.bletyper.app.model.RecordTimeValidator.parse(recordTime);
+            if (parsed <= 0L) return false;
+            setDraftRecordTime(docType, parsed);
+            return true;
+        }
+
+        public long getDraftRecordTimeMillis(String docType) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (key.isEmpty() || this.docTypeDraftRecordTimeMillis == null) return 0L;
+            Long value = this.docTypeDraftRecordTimeMillis.get(key);
+            return value != null ? Math.max(0L, value) : 0L;
+        }
+
+        public String getDraftRecordTime(String docType) {
+            return com.bletyper.app.model.RecordTimeValidator.format(getDraftRecordTimeMillis(docType));
+        }
+
+        public void setDraftBackfill(String docType, boolean isBackfill) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (key.isEmpty()) return;
+            if (this.docTypeDraftBackfill == null) {
+                this.docTypeDraftBackfill = new LinkedHashMap<>();
+            }
+            if (isBackfill) {
+                this.docTypeDraftBackfill.put(key, Boolean.TRUE);
+            } else {
+                this.docTypeDraftBackfill.remove(key);
+            }
+        }
+
+        public boolean isDraftBackfill(String docType) {
+            String key = PatientRecord.normalizeDocType(docType);
+            if (key.isEmpty() || this.docTypeDraftBackfill == null) return false;
+            return Boolean.TRUE.equals(this.docTypeDraftBackfill.get(key));
+        }
+
+        public boolean getDraftBackfill(String docType) {
+            return isDraftBackfill(docType);
         }
 
         public String displayLabel() {
@@ -263,6 +389,8 @@ public class PatientStore {
             if (patient.docs != null) patient.docs.clear();
             patient.draftText = "";
             if (patient.docTypeDrafts != null) patient.docTypeDrafts.clear();
+            if (patient.docTypeDraftRecordTimeMillis != null) patient.docTypeDraftRecordTimeMillis.clear();
+            if (patient.docTypeDraftBackfill != null) patient.docTypeDraftBackfill.clear();
             patients.remove(i);
         }
         Collections.reverse(deletedIds);
@@ -294,7 +422,9 @@ public class PatientStore {
         }
         for (DocRecord r : recent) {
             String t = r.text.length() > 450 ? r.text.substring(0, 450) + "..." : r.text;
-            sb.append("【近期病程 ").append(r.date).append(" ").append(r.type).append("】\n").append(t).append("\n\n");
+            String recordLabel = r.getRecordTime();
+            sb.append("【近期病程 ").append(recordLabel.isEmpty() ? r.date : recordLabel)
+                    .append(" ").append(r.type).append("】\n").append(t).append("\n\n");
         }
         return sb.toString().trim();
     }
@@ -362,6 +492,7 @@ public class PatientStore {
                     p.caseType = PatientRecord.normalizeCaseType(o.optString("caseType", ""));
                     p.severityLevel = PatientRecord.normalizeSeverityLevel(
                             o.optString("severityLevel", PatientRecord.SEVERITY_STABLE));
+                    p.starred = o.optBoolean("starred", false);
                     p.admissionAtMs = Math.max(0L, o.optLong("admissionAtMs", 0L));
                     p.surgeryAtMs = Math.max(0L, o.optLong("surgeryAtMs", 0L));
                     p.operationGrade = Math.max(0, Math.min(4, o.optInt("operationGrade", 0)));
@@ -378,13 +509,30 @@ public class PatientStore {
                             p.docTypeDrafts.put(key, drafts.optString(key, ""));
                         }
                     }
+                    JSONObject draftTimes = o.optJSONObject("docTypeDraftRecordTimeMillis");
+                    if (draftTimes != null) {
+                        Iterator<String> keys = draftTimes.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            long value = draftTimes.optLong(key, 0L);
+                            if (value > 0L) p.setDraftRecordTime(key, value);
+                        }
+                    }
+                    JSONObject draftBackfill = o.optJSONObject("docTypeDraftBackfill");
+                    if (draftBackfill != null) {
+                        Iterator<String> keys = draftBackfill.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            if (draftBackfill.optBoolean(key, false)) p.setDraftBackfill(key, true);
+                        }
+                    }
                     JSONArray da = o.optJSONArray("docs");
                     if (da != null) {
                         for (int j = 0; j < da.length(); j++) {
                             JSONObject d = da.getJSONObject(j);
                             long created = d.optLong("createdAtMs", 0L);
                             long updated = d.optLong("updatedAtMs", created);
-                            p.docs.add(new DocRecord(
+                            DocRecord loadedDoc = new DocRecord(
                                     d.optString("id", "d_" + i + "_" + j),
                                     d.optString("date", ""),
                                     d.optString("time", ""),
@@ -392,7 +540,15 @@ public class PatientStore {
                                     d.optString("text", ""),
                                     created,
                                     updated
-                            ));
+                            );
+                            long recordTimeMillis = d.optLong("recordTimeMillis", 0L);
+                            if (recordTimeMillis > 0L) {
+                                loadedDoc.setRecordTime(recordTimeMillis);
+                            } else {
+                                loadedDoc.setRecordTime(d.optString("recordTime", ""));
+                            }
+                            loadedDoc.isBackfill = d.optBoolean("isBackfill", false);
+                            p.docs.add(loadedDoc);
                         }
                     }
                     patients.add(p);
@@ -502,6 +658,7 @@ public class PatientStore {
             object.put("dischargedAtMs", Math.max(0L, p.dischargedAtMs));
             object.put("caseType", PatientRecord.normalizeCaseType(p.caseType));
             object.put("severityLevel", PatientRecord.normalizeSeverityLevel(p.severityLevel));
+            object.put("starred", p.starred);
             object.put("admissionAtMs", Math.max(0L, p.admissionAtMs));
             object.put("surgeryAtMs", Math.max(0L, p.surgeryAtMs));
             object.put("operationGrade", Math.max(0, Math.min(4, p.operationGrade)));
@@ -519,6 +676,26 @@ public class PatientStore {
                 }
             }
             object.put("docTypeDrafts", docTypeDrafts);
+            if (p.docTypeDraftRecordTimeMillis != null && !p.docTypeDraftRecordTimeMillis.isEmpty()) {
+                JSONObject draftTimes = new JSONObject();
+                for (Map.Entry<String, Long> entry : p.docTypeDraftRecordTimeMillis.entrySet()) {
+                    if (entry.getKey() != null && !entry.getKey().isEmpty() && entry.getValue() != null
+                            && entry.getValue() > 0L) {
+                        draftTimes.put(entry.getKey(), entry.getValue());
+                    }
+                }
+                if (draftTimes.length() > 0) object.put("docTypeDraftRecordTimeMillis", draftTimes);
+            }
+            if (p.docTypeDraftBackfill != null && !p.docTypeDraftBackfill.isEmpty()) {
+                JSONObject draftBackfill = new JSONObject();
+                for (Map.Entry<String, Boolean> entry : p.docTypeDraftBackfill.entrySet()) {
+                    if (entry.getKey() != null && !entry.getKey().isEmpty()
+                            && Boolean.TRUE.equals(entry.getValue())) {
+                        draftBackfill.put(entry.getKey(), true);
+                    }
+                }
+                if (draftBackfill.length() > 0) object.put("docTypeDraftBackfill", draftBackfill);
+            }
             JSONArray docs = new JSONArray();
             if (p.docs != null) {
                 for (DocRecord d : p.docs) {
@@ -531,6 +708,15 @@ public class PatientStore {
                     item.put("text", safe(d.text));
                     item.put("createdAtMs", Math.max(0L, d.createdAtMs));
                     item.put("updatedAtMs", Math.max(0L, d.updatedAtMs));
+                    if (d.hasExplicitRecordTime()) {
+                        long explicit = d.recordTimeMillis > 0L ? d.recordTimeMillis
+                                : com.bletyper.app.model.RecordTimeValidator.parse(d.recordTime);
+                        if (explicit > 0L) {
+                            item.put("recordTime", com.bletyper.app.model.RecordTimeValidator.format(explicit));
+                            item.put("recordTimeMillis", explicit);
+                        }
+                    }
+                    if (d.isBackfill) item.put("isBackfill", true);
                     docs.put(item);
                 }
             }
@@ -689,6 +875,42 @@ public class PatientStore {
         save();
     }
 
+    /**
+     * Archives a document with an explicit clinical record time. The same timestamp drives the
+     * legacy date/time columns, canonical {@code recordTime}, and reminder timeline evidence.
+     */
+    public synchronized DocRecord archiveDocument(Patient patient, String docType, String content,
+                                                   long recordTimeMillis, boolean isBackfill) {
+        if (patient == null) throw new IllegalArgumentException("Patient must not be null");
+        if (recordTimeMillis <= 0L) {
+            throw new IllegalArgumentException("recordTimeMillis must be positive");
+        }
+        long nowMs = System.currentTimeMillis();
+        SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
+        SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.CHINA);
+        Date selected = new Date(recordTimeMillis);
+        String timestampedContent = MedicalPromptBuilder.applyRecordTimeToDocumentHeader(
+                safe(content), recordTimeMillis);
+        DocRecord record = new DocRecord("d_" + UUID.randomUUID(), date.format(selected),
+                time.format(selected), safe(docType), timestampedContent, nowMs, nowMs,
+                recordTimeMillis, isBackfill);
+        if (patient.docs == null) patient.docs = new ArrayList<>();
+        patient.docs.add(0, record);
+        persist(false);
+        return record;
+    }
+
+    public synchronized DocRecord archiveDocument(String patientId, String docType, String content,
+                                                   long recordTimeMillis, boolean isBackfill) {
+        if (patientId == null) return null;
+        for (Patient patient : patients) {
+            if (patient != null && patientId.equals(patient.id)) {
+                return archiveDocument(patient, docType, content, recordTimeMillis, isBackfill);
+            }
+        }
+        return null;
+    }
+
     public CustomTemplate createCustomTemplate(String name, String department, String content) {
         TemplateCatalogLogic.validateCreateFields(name, department, content);
         long now = System.currentTimeMillis();
@@ -805,6 +1027,7 @@ public class PatientStore {
         record.dischargedAtMs = patient.discharged ? Math.max(0L, patient.dischargedAtMs) : 0L;
         record.caseType = PatientRecord.normalizeCaseType(patient.caseType);
         record.severityLevel = PatientRecord.normalizeSeverityLevel(patient.severityLevel);
+        record.starred = patient.starred;
         record.admissionAtMs = Math.max(0L, patient.admissionAtMs);
         record.surgeryAtMs = Math.max(0L, patient.surgeryAtMs);
         record.operationGrade = Math.max(0, Math.min(4, patient.operationGrade));
@@ -814,6 +1037,8 @@ public class PatientStore {
         record.historyConfirmSigned = patient.historyConfirmSigned;
         record.draftText = safe(patient.draftText);
         record.docTypeDrafts = copyDocTypeDrafts(patient.docTypeDrafts);
+        record.docTypeDraftRecordTimeMillis = copyDraftRecordTimes(patient.docTypeDraftRecordTimeMillis);
+        record.docTypeDraftBackfill = copyDraftBackfill(patient.docTypeDraftBackfill);
         record.records = new ArrayList<>();
         if (patient.docs != null) {
             for (DocRecord legacy : patient.docs) {
@@ -825,6 +1050,12 @@ public class PatientStore {
                 doc.date = safe(legacy.date);
                 doc.time = safe(legacy.time);
                 doc.legacyType = safe(legacy.type);
+                if (legacy.hasExplicitRecordTime()) {
+                    long explicit = legacy.recordTimeMillis > 0L ? legacy.recordTimeMillis
+                            : com.bletyper.app.model.RecordTimeValidator.parse(legacy.recordTime);
+                    if (explicit > 0L) doc.setRecordTime(explicit);
+                }
+                doc.isBackfill = legacy.isBackfill;
                 record.records.add(doc);
             }
         }
@@ -854,17 +1085,27 @@ public class PatientStore {
         patient.lastTransfusionAtMs = record.getLastTransfusionAtMs();
         patient.lastRescueAtMs = record.getLastRescueAtMs();
         patient.historyConfirmSigned = record.isHistoryConfirmSigned();
+        patient.starred = record.starred;
         patient.draftText = safe(record.draftText);
         patient.docTypeDrafts = copyDocTypeDrafts(record.docTypeDrafts);
+        patient.docTypeDraftRecordTimeMillis = copyDraftRecordTimes(record.docTypeDraftRecordTimeMillis);
+        patient.docTypeDraftBackfill = copyDraftBackfill(record.docTypeDraftBackfill);
         patient.docs = new ArrayList<>();
         if (record.records != null) {
             for (ClinicalDoc doc : record.records) {
                 if (doc == null) continue;
                 String type = doc.legacyType != null && !doc.legacyType.isEmpty()
                         ? doc.legacyType : (!doc.docType.isEmpty() ? doc.docType : doc.title);
-                patient.docs.add(new DocRecord(doc.id, safe(doc.date), safe(doc.time), safe(type),
+                DocRecord legacy = new DocRecord(doc.id, safe(doc.date), safe(doc.time), safe(type),
                         safe(doc.content), Math.max(0L, doc.createdAtMs),
-                        Math.max(0L, doc.updatedAtMs)));
+                        Math.max(0L, doc.updatedAtMs));
+                if (doc.hasExplicitRecordTime()) {
+                    long explicit = doc.recordTimeMillis > 0L ? doc.recordTimeMillis
+                            : com.bletyper.app.model.RecordTimeValidator.parse(doc.recordTime);
+                    if (explicit > 0L) legacy.setRecordTime(explicit);
+                }
+                legacy.isBackfill = doc.isBackfill;
+                patient.docs.add(legacy);
             }
         }
         if (patient.discharged && (patient.dischargeDate == null || patient.dischargeDate.isEmpty())
@@ -885,6 +1126,32 @@ public class PatientStore {
             for (Map.Entry<String, String> entry : source.entrySet()) {
                 if (entry.getKey() != null && !entry.getKey().isEmpty()) {
                     copy.put(entry.getKey(), safe(entry.getValue()));
+                }
+            }
+        }
+        return copy;
+    }
+
+    private static Map<String, Long> copyDraftRecordTimes(Map<String, Long> source) {
+        Map<String, Long> copy = new LinkedHashMap<>();
+        if (source != null) {
+            for (Map.Entry<String, Long> entry : source.entrySet()) {
+                if (entry.getKey() != null && !entry.getKey().isEmpty()
+                        && entry.getValue() != null && entry.getValue() > 0L) {
+                    copy.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        return copy;
+    }
+
+    private static Map<String, Boolean> copyDraftBackfill(Map<String, Boolean> source) {
+        Map<String, Boolean> copy = new LinkedHashMap<>();
+        if (source != null) {
+            for (Map.Entry<String, Boolean> entry : source.entrySet()) {
+                if (entry.getKey() != null && !entry.getKey().isEmpty()
+                        && Boolean.TRUE.equals(entry.getValue())) {
+                    copy.put(entry.getKey(), Boolean.TRUE);
                 }
             }
         }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" id="appFavicon" href="data:," />
-  <title>medpulse～HID v0.7 — 临床交互预览</title>
+  <title>MedPulse-HID v0.8 — 临床交互预览</title>
   <style>
     :root {
       --canvas: #F5F5F7;
@@ -641,43 +641,165 @@
       gap: 8px;
       margin-top: 10px;
     }
-    .icon-tile {
-      background: var(--card);
+    .icon-radio-tile {
+      background: var(--surface);
       border: 1px solid var(--border-subtle);
       border-radius: var(--r-control);
-      padding: 12px 10px;
+      padding: 11px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .icon-radio-tile.active {
+      background: var(--accent-soft);
+      border: 2px solid var(--accent);
+      padding: 10px 11px;
+    }
+    .icon-radio-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid #C7CDD6;
+      flex-shrink: 0;
+    }
+    .icon-radio-tile.active .icon-radio-dot {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .bed-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .bed-card {
+      background: var(--card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card);
+      padding: 10px;
+      cursor: pointer;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      text-align: center;
       gap: 4px;
-      cursor: pointer;
+      min-width: 0;
     }
-    .icon-tile.active {
+    .bed-card.active {
       border: 2px solid var(--accent);
-      padding: 11px 9px;
+      padding: 9px;
     }
-    .icon-thumb {
-      width: 56px;
-      height: 56px;
-      border-radius: 12px;
-      object-fit: cover;
-      margin-bottom: 4px;
+    .star-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 2px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .star-btn.starred { color: var(--amber-text); }
+    .sticky-patient-bar {
+      background: var(--card);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .sticky-bar-btn {
+      border: none;
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .sticky-bar-btn.accent {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .rt-presets {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .rt-preset-btn {
+      text-align: center;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 6px 4px;
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      border: none;
+    }
+    .rt-alert {
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      margin-top: 6px;
+    }
+    .rt-alert.amber {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      color: var(--amber-text);
+      font-weight: 600;
+    }
+    .rt-alert.red {
+      background: var(--red-bg);
+      border: 1px solid #FECACA;
+      color: var(--red-text);
+      font-weight: 600;
+    }
+    .rt-alert.info {
+      background: var(--surface);
       border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+    .batch-roster-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .batch-roster-grid.expanded {
+      max-height: 148px;
+      overflow-y: auto;
+    }
+    .batch-bed-chip {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .batch-bed-chip.done {
+      background: var(--surface);
+      color: var(--text-muted);
+      font-weight: 500;
     }
     .brand-title-row {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
-    }
-    .brand-header-icon {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      object-fit: cover;
-      border: 1px solid var(--border-subtle);
-      flex-shrink: 0;
+      gap: 8px;
     }
     .endpoint-box {
       background: var(--surface);
@@ -1160,10 +1282,9 @@
 <body>
   <div class="page-header">
     <div class="brand-title-row">
-      <img id="headerBrandIcon" class="brand-header-icon" alt="medpulse～HID" />
-      <h1 id="pageHeaderTitle">medpulse～HID v0.7 — 安卓原生界面 1:1 交互预览</h1>
+      <h1 id="pageHeaderTitle">MedPulse-HID v0.8 — 安卓原生界面 1:1 交互预览</h1>
     </div>
-    <p id="pageHeaderSub">2025 通用临床病历规范 20 类文书 · 红/黄时限提醒 · 录音提词卡 · 统一查房批量病程 · 中/英文双语切换</p>
+    <p id="pageHeaderSub">30+ 管床双列管理 · 按病人聚合待办提醒 · 病历时间与回补防倒挂校验 · 20 类标准文书 · 中/英文双语切换</p>
   </div>
 
   <div class="workspace">
@@ -1267,33 +1388,49 @@
             </div>
           </div>
 
-          <!-- Search + Filter Pills -->
-          <div class="search-box">
-            <svg class="icon" style="color:var(--text-muted);" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.2"/><path d="M15.5 15.5L20 20"/></svg>
-            <input type="text" id="homeSearch" placeholder="搜索床号、姓名、住院号或诊断" />
+          <!-- Search + Sort + Grid/List Toggle + 5 Filter Pills -->
+          <div class="row" style="gap:6px;">
+            <div class="search-box" style="flex:1;min-width:0;">
+              <svg class="icon icon-sm" style="color:var(--text-muted);" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.2"/><path d="M15.5 15.5L20 20"/></svg>
+              <input type="text" id="homeSearch" placeholder="秒搜床号或姓名" style="padding:8px 0;font-size:13px;" />
+            </div>
+            <button class="btn-compact" id="btnHomeSortToggle" style="background:var(--card);border:1px solid var(--border-subtle);padding:8px 9px;">紧急优先 ▾</button>
+            <button class="btn-compact" id="btnHomeLayoutToggle" style="background:var(--card);border:1px solid var(--border-subtle);color:var(--accent);padding:8px 9px;">双列</button>
           </div>
           <div class="filter-strip" id="homeFilters">
             <span class="pill active" data-filter="all">全部</span>
-            <span class="pill" data-filter="admitted">在院</span>
-            <span class="pill" data-filter="pending">待核</span>
+            <span class="pill" data-filter="pending">有待写</span>
+            <span class="pill" data-filter="today">今日新入</span>
+            <span class="pill" data-filter="critical">病重危</span>
             <span class="pill" data-filter="discharged">已出院</span>
           </div>
 
-          <!-- Patient Cards -->
-          <div class="col" style="gap:10px;" id="homePatientList"></div>
+          <!-- Patient Grid / List -->
+          <div id="homePatientList"></div>
+        </div>
+
+        <!-- Sticky Top 1-Line Patient Switcher Bar (Doc Tab Only) -->
+        <div class="sticky-patient-bar hidden" id="docStickyPatientBar">
+          <span class="tnum" id="docStickyPatientName" style="font-size:13px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;">当前：01床</span>
+          <div class="row hidden" id="docStickyPendingBadges" style="gap:3px;cursor:pointer;flex-shrink:0;">
+            <span class="badge badge-red tnum hidden" id="docStickyRedBadge" style="padding:2px 5px;font-size:10.5px;"></span>
+            <span class="badge badge-amber tnum hidden" id="docStickyYellowBadge" style="padding:2px 5px;font-size:10.5px;"></span>
+          </div>
+          <button class="sticky-bar-btn" id="btnDocPrevBed">‹ 上一床</button>
+          <button class="sticky-bar-btn" id="btnDocNextBed">下一床 ›</button>
+          <button class="sticky-bar-btn accent" id="btnDocSwitchPatient">▾ 切换</button>
         </div>
 
         <!-- ==================== TAB 1: 文书（生成、标黄校对与打字） ==================== -->
         <div class="tab-pane" id="pane-doc">
-          <!-- Patient Header + Course Continuation + Timeline -->
+          <!-- Patient Context + Course Continuation + Timeline -->
           <div class="card">
             <div class="between">
               <div class="col" style="min-width:0;">
-                <div class="sec-title tnum" id="docPatientTitle">12床 李四</div>
-                <div class="muted tnum" id="docPatientSub" style="margin-top:2px;">住院号 2026120901 · 心肌炎</div>
+                <div class="sec-title tnum" id="docPatientTitle">01床 示例01</div>
+                <div class="muted tnum" id="docPatientSub" style="margin-top:2px;">住院号 2026120901 · 急性心肌炎</div>
               </div>
               <div class="row" style="gap:6px;">
-                <button class="btn-compact" id="btnDocSwitchPatient">切换</button>
                 <button class="btn-compact" id="btnDocEditPatient">编辑</button>
                 <button class="btn-compact danger" id="btnDocDischarge">出院</button>
               </div>
@@ -1313,6 +1450,32 @@
                 <svg class="icon icon-sm" style="color:var(--text-muted);" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
               </div>
             </div>
+          </div>
+
+          <!-- Record Time & Backfill Control Card -->
+          <div class="card" id="docRecordTimeCard" style="padding:12px 14px;">
+            <div class="between">
+              <div class="row" style="gap:6px;min-width:0;">
+                <svg class="icon icon-sm" style="color:var(--accent);" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5"/></svg>
+                <span class="sec-title" id="docRecordTimeTitle" style="font-size:13.5px;">病历时间</span>
+                <span class="badge badge-accent tnum" id="docRecordTimeValue" style="cursor:pointer;">--</span>
+              </div>
+              <span id="btnDocRecordTimeCustom" style="font-size:12px;font-weight:700;color:var(--accent);cursor:pointer;">自定义</span>
+            </div>
+            <div class="rt-presets" id="docRecordTimePresets">
+              <button class="rt-preset-btn" data-preset="now" id="rtPresetNow">当前时间</button>
+              <button class="rt-preset-btn" data-preset="1h" id="rtPreset1h">1小时前</button>
+              <button class="rt-preset-btn" data-preset="24h" id="rtPreset24h">昨日此时</button>
+              <button class="rt-preset-btn" data-preset="custom" id="rtPresetCustom">自定义日期</button>
+            </div>
+            <div class="hidden" id="docRecordTimeCustomWrap" style="margin-top:8px;">
+              <input type="datetime-local" id="docRecordTimeInput" style="width:100%;border:1px solid var(--border-subtle);border-radius:8px;background:var(--surface);padding:7px 10px;font-size:12.5px;color:var(--text-primary);" />
+            </div>
+            <label class="row" style="cursor:pointer;font-size:12.5px;margin-top:8px;">
+              <input type="checkbox" id="docBackfillCheck" />
+              <span id="docBackfillLbl">回补历史病历（按本患者本文书独立保存）</span>
+            </label>
+            <div id="docRecordTimeAlerts" class="hidden"></div>
           </div>
 
           <!-- Clinical Materials + AI Generate -->
@@ -1597,10 +1760,10 @@
           <!-- Multi-Board BLE Management -->
           <div class="card">
             <div class="between">
-              <span class="sec-title" id="setBleTitle">medpulse～HID 硬件打字机</span>
+              <span class="sec-title" id="setBleTitle">MedPulse-HID 硬件打字机</span>
               <button class="btn-compact accent" id="btnSetBleConn">连接设备</button>
             </div>
-            <div class="muted" id="setBleCompat" style="margin-top:4px;">兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机</div>
+            <div class="muted" id="setBleCompat" style="margin-top:4px;">兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 MedPulse-HID 硬件打字机</div>
             <div class="muted tnum" id="setBleSub" style="margin-top:4px;">未连接 · 点击右上角扫描兼容开发板</div>
             <div class="row" style="margin-top:10px;">
               <span class="badge badge-green" id="setUsbBadge">USB 键盘: 就绪</span>
@@ -1623,7 +1786,7 @@
             </div>
           </div>
 
-          <div class="muted tnum" id="setVersionFooter" style="text-align:center;padding:8px 0;">medpulse～HID v0.7（v0.7.0） · 纯本地离线病历与蓝牙打字助手</div>
+          <div class="muted tnum" id="setVersionFooter" style="text-align:center;padding:8px 0;">MedPulse-HID v0.8（v0.8.0） · 纯本地离线病历与蓝牙打字助手</div>
         </div>
 
         <!-- Bottom 4-Tab Bar -->
@@ -1845,9 +2008,12 @@
 
           <!-- Stage 1: Continuous Ward-Round Recording -->
           <div class="overlay-body" id="batchRecordStage">
-            <div class="card" style="padding:12px 14px;">
-              <div class="muted tnum" id="batchRosterLbl" style="margin-bottom:6px;">当前在院患者（查房时请顺口报床号或姓名）</div>
-              <div class="filter-strip" id="batchRosterChips"></div>
+            <div class="card" style="padding:10px 12px;">
+              <div class="between">
+                <span class="muted tnum" id="batchRosterLbl" style="font-size:11.5px;">在院点名</span>
+                <span id="btnBatchToggleRoster" style="font-size:11.5px;font-weight:700;color:var(--accent);cursor:pointer;">展开全部 ▾</span>
+              </div>
+              <div class="batch-roster-grid" id="batchRosterChips"></div>
             </div>
 
             <div class="card" style="padding:12px 14px;">
@@ -1894,6 +2060,37 @@
           <div class="overlay-foot hidden" id="batchPreviewFoot">
             <button class="btn-primary tnum" id="btnBatchConfirmWrite">确认写入已勾选患者日常病程（0 位）</button>
           </div>
+        </div>
+
+        <!-- ==================== DEDICATED MODAL 6: 折叠双列床位速选抽屉 ==================== -->
+        <div class="overlay" id="patientPickerOverlay" style="z-index:59;">
+          <div class="overlay-top">
+            <div class="col" style="min-width:0;flex:1;">
+              <span class="sec-title" id="patPickerTitle">切换管床患者</span>
+              <span class="muted tnum" id="patPickerMeta" style="margin-top:2px;">共 32 床 · 星标自动置顶</span>
+            </div>
+            <div class="row" style="gap:8px;">
+              <button class="btn-compact accent-soft" id="btnPatPickerAdmit">+ 新入院</button>
+              <span id="btnClosePatPicker" style="font-size:13.5px;font-weight:600;color:var(--text-secondary);cursor:pointer;">关闭</span>
+            </div>
+          </div>
+          <div style="padding:10px 16px 6px;flex-shrink:0;" class="col">
+            <div class="row" style="gap:6px;">
+              <div class="search-box" style="flex:1;min-width:0;">
+                <svg class="icon icon-sm" style="color:var(--text-muted);" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.2"/><path d="M15.5 15.5L20 20"/></svg>
+                <input type="text" id="patPickerSearch" placeholder="秒搜床号或姓名" style="padding:8px 0;font-size:13px;" />
+              </div>
+              <button class="btn-compact" id="btnPatPickerSort" style="background:var(--card);border:1px solid var(--border-subtle);padding:8px 9px;">紧急优先 ▾</button>
+            </div>
+            <div class="filter-strip" id="patPickerFilters" style="margin-top:8px;">
+              <span class="pill active" data-filter="all">全部</span>
+              <span class="pill" data-filter="pending">有待写</span>
+              <span class="pill" data-filter="today">今日新入</span>
+              <span class="pill" data-filter="critical">病重危</span>
+              <span class="pill" data-filter="discharged">已出院</span>
+            </div>
+          </div>
+          <div class="overlay-body" id="patPickerGrid" style="padding-top:6px;"></div>
         </div>
 
         <!-- ==================== DEDICATED MODAL 5: 全部 20 类标准病历文书选择器 ==================== -->
@@ -2043,8 +2240,8 @@
     ];
 
     const APP_ICONS = [
-      { id: 'formal', title: '正式临床版', titleEn: 'Formal Clinical', sub: '默认桌面图标', subEn: 'Default launcher icon', src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAA4tElEQVR42s19abRlx1Xet+ucO733uvu9bvUktdSS7JYsyZZlS8bCAYwHPIBtYEFiMiyCRRgcA2ERAoGsBMIPYBEgCzAJQ4iT4KwszGBw7AA2nmIc28hWS0K2LLeE1N2WelR3v+433eHUlx9VdU5VnTrnntdyhqf11N3v3XvuOVW79vDtb+8tR777LEECBAThFwUgAQgBCISAQEAAFA33DkVA+28mahdThP2h2JcQ5icCivtX/GZGf8Z3aG6NEr7D3q53Tfe5TF7D/JxIfQmlvGP//YTyfl6/t/KJhCCIDAoAUNRX2btu0+/c7xUAQsCGu93el9BcMbgY4TaT5ecK3abDbJZbYftOHd+3pJdYg8HGi7sG40WMN6RaHInkglJ/ByXeTv/6TNxZ85d5Vngb4O7eHAItbLxiJdjmJOnaKaN3vbb7ktrqfKW+cpL2ZMebZx5SKkGOTlXDTjeKW3UyCHqP5Bap22M5RSKoTn63d+qGUybln4oEhNCRsGinAe1PFENl5bZPgk0P9U8plKwOjwTPX92jwF8rgXhaU6Kry3MRCHEiLaGycae6Okls2GqZt1WN54zlA3Y9jYxMSPwOeifUahhKy33SLrguf6tF7JNKXet4d1utiYJitV1a3Gs4Z7XMRorViRL9ToFQgZb0TClQGp+6fpBt7L0AyJCrhA1NKqjatdWcDZM5vxO7AeFPWXMFpGYG0ncr0X35Z6X95DOw7RK8Rrn7IqGl0oTas6PGgWJ1nqmgxF01FqLqWWg3W7zP0tEdxxo3/l1qBbrqUoJGmzF6t0TrpAWdHCeSXayAp+6QPNUg5jwaIyUYb7B4zyTesiLpVBrrzkYxBQARsfrF30SAIubbahyhgohxEVW50aiddcI53nXBZMsmagCasd7Yrg5wmo6VBislr7NRYV2piMx5R3yLKr3Z4m4kvWEq8CE63NecpalsOFuvJxAoEW9bvfNMMSZEPAGElOvKctH955TQwNG9wxkoSR8jgfdMqtx65+UoCmTu3rHUOoFH7bz9bXsTpfqN1a40uivS4FtIdAbjzdaeCKTfy2DZGZ0zX99ItEFpD0AiIUagBQBAiQQCJ4F28X2FJj+fVtMqK5Du/0weJLacbBF7Fda1WayF86tx6NOKkg3WPPy9bwsJRifdt3JIbr4vFqETWVlcAaApNgYXu6SR4aHbNLY+PIN7CKMB91vlPVF1hiUIHFNHIAv8fRV4Iap8wljY5t1vFWM4EyiliIs1iCx/mnfzFtECPdQsW6tn3xw1VxaWVs06f8SPkmk95PAs6+C8amtBtAgUa0anMjOR/WRieSWxGu5TC89b968pjO02qxBafJ8p9AFY3n9llJww6HjzxQM9xGB5yp4n7QuNJ3U6iiI6CQDnevosN8AtrlsALUz43KkQzlsVTyOoSAcQ4YJVcXS1MWQVsTjkskuwTIR4x/zXCrJAOA2eQi/ElWANxcc+Pd9HAt/Gd/ZUoO4ZwkX0UDEaQVT2OXW02CpYc/EOrcwXgGY/PlRJPsxCtxJeUMZoU3V8HQmOBRRVbR9UQp9ob1ndDipfIL7S0FnST2EQxjlhcFGC8sFbP1Kynp92IaEAQpXQSJFmleq5VKARQ5DMvcjdnTOauvQvYHCAQF3JPDsuCfVfhypV7QQz8J117JixuqJT2/VPq3+pmoMnCQ3TDRfn9rCUpGMbmxipWXgvkJTwKpqwWsUzvTTiYTZdAjiWLozz8jJ0mA3jsJLR2pjX53HyB8mIsp7pkWjJ/YurMlQJray/8QaAYuQtVzcmnO+cOgjbd7D53I/0VWx7++8lAnAUxSCtkXfuQ+8ViCkBOKTgqX3x3TsvY0GxmrHShrRaV0WppDwN8kj7qpBlzB/jbclI2qp143lXYT4DVycGgmo+TG3zMS9kTQhI8joyZ0PpPV/qtQnwLLmibMpJehpCqs8DreoXieCv6OFpASlom89AsPGVj0JrIqs1zyXh3Mzz9kUQ2HAG9rl+dMVKcYnxJKKMpiPUmh2QVAAU+ZMdVAIjbVRzgkUqE9FwXuh5/Kohbd0sHBL4hE6FU0LQXEov34BuoZF2pkIq7IMCkSrkVrX1UhUUzEj1KzpIg7VN9WNN7dIa1oBSVBT9VkCLtmqogJQBVKP+Sah1H2qub4bUF5zzQS1KpUTJKD3F6jS6k7ldSxKD10wYKyZSeyLwEEfrUxm1GWAEISzkG+YqVa3JRqZB3gQTSgKIcOlJ5YsBWd4sahk4BpqDno3X5YOl4uAQFPJj+65fXdDM8uri8IfQHIl4OsrmRCKqRJAnlEijaU8nKkEQr1QYpR8I+fhEBXenzYskYXId4LHmU1Ri4aSGqUQQLsWcVO2FVyaBqAO0zqgiBRHlCUko8TpIznjp5oawTgtRuLy6hCBzu88WnTGpPqf5tCpAVATySDIhpp1qbkRHJAKTpGIoReIhiEEuiaAQH+dv+1JBPkD5/IYWbEfXEuiejylpiKRU40Ye6H00PUTOSh4ZYOMKfo5HGgDk6gFKjcHthHhSsx2kJPB873lLL1F5d5mWLYfnK8T219hkepyAwnfZRJLrKg1AG1Pe8FzuBWtg8LzwRkITUEtNWFddAvsnXhq0aTskYLxUkqpYgbakD0nS4xpGVtKLOJy86xqAm8hLWMcti711CeHfMtpgnQvge9sq0FJRbO+9TbHO2ktCKwmGwNV9eWFMiQe0JJQpnjPOlJaIwgZ4FKgS4YodD/E0hPnooubE0WMBsbSRhbf52gIbwjDS0TEbR7yFYypj7niGEQ9AqkemB764cAsJmCu8ii7vMzh3pM3RoxSOEFxj6eWX72eFmajnsP3lM0v1ybot9JEwKZ83WxZVizulFm4xSpwKlL0Jn2nko18GpKgCY/FuWGphkS7ZSD6arigorKerGrHCCnqVktsn0HaLxMq/RLi6jrSDtv8v741EBoEWti+0fzzoJ6W9sIzS6KyWbGduLz0v3ud0+cqbIgB6ixGcdREPnY6ExvfaJMxzMUp8Vombugp0ULCIJZmUl1QgK2qFeI4O/VPuIhOGy6CCtIrvacND3WPyaEXUCsldjtHXrpwVJcz6OdBIGnL6DL0Vsz51X73COJwQpTgYOuT7zRcA35ONs1QKkjirMVqGFomuOXgSg8rmwTIFaC0YF8BkBhSa5sSz8Gjh9EI1Vr4KtHG6GLpHyoPZggVmpB5LoWRkXujdc+XHoMyvw0NHDOTZUwqDHtDLAKUArY3J0Ymopin9nPoJJTL9SWoNo7T3XCcQwSOE/1YBGVIFnqYGbAYr/jA/CYHopn3AhzQLJAA2x8TmmFgYaFy7Bzi4W2H/boUdIyATPxCXCDWqLhxEyBKebzIWuTkgv3/SAIifL07i38SsIK5sCc5cJJ45X+DURWBzLFgYZBgNTLJLswHBtOshzSh8DbpmCxrahpQSQF7aGIbOVegQuiSCSmf1Je3L1nDvhntTuWA8JiZTjZsPEK+7O8dr71rArdf3sLIjbzkv/39/kRoXrhT44okxPvzgFH/+uRmOnyUGPYVRX6EodMBDoPhO7hwVIfMigy7ZLkJueduZEob2iRSUkBVX/Y6JqFpFgEZTVsDHoAz+QgLrmxovvpn4njeM8NqXDrA06rWAqlcRIj3n11zN56razy5vTPHBz23id/5sCw8/KdgxyqDE1wZfyS/d6dkqAZC4UKnKVyqrlljDpiSyNVIaRvo6y9n6Eiwxdn5ri2Ch8UPf3MPb37IDC4O8XKwvnx/jwSem+MJxc2pWNwitxTiONcQhpZZ9T8nDzllP4EjiiXxnuI6zM500sq/KMmBlibh+b47brld4yfN6OLS3XwrFxtYMv/6+y/jVP5mil+UYDYCiCPxnsItQiGcT5qCirQKgBWkwxf4763JCumbexCzQ5pjYvajxy9+7gFe+eLG8wOeObeK/fmQTH3mowLlLAlIhU5bu5FZGEEYiDIutIBGDxvMNdIgIRRU5KsApAvCW0ed7NWom3a1D06mBQpvAcv8y8JqXZPh7r1rA3UeG5bN+5ME1/OhvbeDSuvENigJfQS2nu4WNR+47wxSnxeegqaa0baPtY5TY8JwOBWxNCty4H/idH9mFGw8MABCnnh3j59+zjj+9v8B4qjDsKfTy0GTE1kz71Tq0kD6ldKDi8jOJfcea62s2mMqBTBLCz/S8fWGJddCaRt/hFa9MeVoAm2ONYZ944z0Z/vlbl3BwzwCA4MnTW7jvly7j+NkMo74Rmu3wGeZDw+2vk+ffd4ZICoD19jm/4KMzSCHEeErsWdL4g3+5jMMHBgCAT35+HT/06+t4+kKGPTsESuxCMGb7BKRnyy30kk+CilJtf5iq3m2qoTKsWgkg3xT9PK7YK0EdF0BLXbyUIjSBZ1eJQ3uBd75jEV99+yIA4KnTm/i2n7mCi2sZBn1PyXUgq6QVgG7xHHXDbtuvrKxXY+CRElGlcCLOD37PxC1QMJlq/OL3LpSb/5EH13DfL6/h0rrCvl0CTWBWeClXuxhKvOIL2hwFzSlV3rd4aUjn3FT3Vr3fpa1pnRtlT7uP1Uv5XnPtjAJFVb5WIgjc2e+4bEWTmBUAtWDfisLFNYX7fmkNH3twDQBw44ERfvn7R5jOipLFO48QUz6ThGvflCBLF8qqiCQS5QXdg2kSoAaksOhUKqsVqdnowpkCVtcL/OBb+tbmE3/1xXW8453rEMkwGihMZ5EfbW9kWgAbY2I8Iag1RLQBbew3REOEVnjtlgihhMiEyATIBMihkTkht6/PIebfyl5P6QoKsyurxB4K+3cRP9GtkUFDiQZp7nFjQkwLS+qQENGcFcDiACAyvP2da7j/sXUAxCvvXMIPfnOO1fUCKqOT8cbNj/0qSgyBO4axNPAj7A7fct8Z+nXuQMghd/ZNSVMgSsT1PLGOUgJMZsSRa4n3/tRu9Ps5zl7cwpv/1WVcWMsw6kvpBZdaRJn3aAIHdivctD/D3uUMw35cby8hFFmqzRrTsHNsXPtdmWmz4a7oMA5xkQ8FmxONc6saT56a4eylAkoE/ayulDMFbIwFe3bM8P6fWcbelQHGkym+5acv4vFnBIOeY1m1w8Xb9w8CAj/ygBFjZVp51k8FaxGy/+ppTUGqU4xSwGSm8X1vGmE4yAEQP/d76zh5TrB3GZgVDDnSYk78wT3AV98xwMpShjMXC5w4N8XldWIyi8MkTxhLYCss04nDRUncO2oc28oGMoKQLavVqx4G8lywvCg4sCfHC27o4eIVjU99fgtnLxYYDlR5zwKg0AqLQ+D4OYVf+P01/NL39TEa9PA93zjAD//7LQz7eSuThVcVjNUTeXlMtpCGjax+lkayVUMsrRSxORbcfEDwurtHIIGHn9zEBz4zxe6dOWZFBMwKMJ5q3POCHu65pY9HT0zx4QcmuLSmTWZPoSTMORuNkvuWYNuKCnIHPgFAvEQJHfYfuN1Me40iADW0xRkyb2WoCZEZdi0JXnxzD29+xSKOHtvC0WMT9HsquOqsAK7ZqfDfPzPF216/hTsOj/D6u0c4vH8Lpy4Qg550wwO2DZdVz5X7tSeljEdgdJnisIu+DbcfmT3N33B3zwI9xLs/sonJTGHYBwqvZQpEMJ5qvPLFfdxyqI/3fXITJ87PLHQqNUaQT31g2sIFQS190oZIwDFwUUXMB/B5fz6/XzscwYsr/dKujU3Bxx6c4IlnZnjDVw0xGih88vNbGPZUsKlKBFuTDO/+8AZ+/ruH2LHQw2tf2sNvfmCKhUEWHJDE8rYLSE0d1JlCKqgoaai6LzVDR3NKL3deAOj3iK+/sw9AcObiGB99cGawcFZpSyXA5oR4yZEcRw718Z6PreHUBY2loTLcdZtAoeN6eH/3f+6+C2vOZiRmJApL2tA0JJQC2rzGZudIywp27/feQxtjus+tPo8VRBr8XCNTGktDwTPnNf7wf27glut7eMmRAcYTbRxCl0nUwKiv8BdHZzhzcQxA8Jq7+hjkTELEzqkEOqCFHdSB8lkAlRqWGsCp52UgmAhTIJjMBAdXiFsPGWvzwLEJzlwAenmV+RABJjPBgRXBy24d4gOf2sClK8RwALBgLa8fW7SMDW3JGvL1ZXhYWQMoNvXeaSJ5RMSympBozEgM+4LVNeBDn93C3UcGuGY5w3RWYQUE0MuBZy4Anzs2BQDcdn0f+1dMKjyGYErBu3o0JjBpKj6xdRWoavV3cz/CsVkEmE6J6/cq7N7ZAwA8cryApgTKFRBoTdx7ex+PnZjg5NkZRgOBnqX7E/mFpmSC8xC1u5HWWNpr58DQp1GIsYE600eSfApVJs0LTQwHgpNnC3zp5ARfddsAWodGy9QkCB49YeLgPTtzXL9XMJ2mvK34vVcLHUulAVyPHCXp81JFvbpZ77AOSIgYD3/vsjLOGIjjZ4qyps199nQm2LciWNmR4ejjUwx7ClpLa5gj9HLjZJySL/9UKe0h/stcxSzTqCGaewfEiq/2/C4k10A/V3j4iSn27cywf1lhNiuCsrpMKZw4a/SsUoIDKxlmhU4gPCH3IXaAJLUnwY2GpFGV6vsX9rTxSkPoOOW6PdgImiAIlobVay+tCZQKV21WaNx0MMfZ1QKraxpZJq2ZTBW3PpHEArCyl5lPvGTIcE7xmWty5LXOaUPmmswuSWQZsLpOnF8tcPhgjqmuACUHel1aL0tgsDRkc5o4xgEaimOD3WsoXlRxkUN12kORUK5+XWqk6uBmYnVMAHlW/WSmJcym2Yfft5Lh9PmZhXe7lHQhqKhxNQWKYZMkn6qVgxhkFaQs0dGJgaOQWcS5prWpvLxkBGvg6Wdn2LtL2TqCcNWns0rq81wCCvu2E69zy91t1wCH9IUFYKmOoApVqkW1Ops1pn6t0ryy66RCngOjPrC6Zpwj3WXzE95s6cCKa+tWKVklwLQgnr2iMSsszGyFJgsCwGbXT9gc/LDlEPiqZ3VdYzgQ9DJnTWsuuDWfAjb4Xp36GMx1DjwfQIvrmQkUVllmQXkD5+eXpeOvGHfgNDi9CCx+/twyj0wYRiVEoYmDu4G3vS7HwZUCumBDl7L0LovNZjqD6moJtW8eBI2VS7SbOpkZZFSpuj1vwlf/z7CFomygBDoglj5BcyPnZiGoFkgSUUhYQ2hghm40pipSDZeprCTyCjrdaZpMNX7iO0b42ft24x+/eYCNcQGlaJtfo6GJM0qwhx5YDtvIKk5Dl5qIzTcddPp0mrexkal0WIOrOyIoG0h4m55q4ZTuQSmdQWiJ+ARSIhhR2zgh5pY1RfGwf97LEmjxyjvtJaczYOeIuPPmHgoNHLmuh35GFJamLYGnlALBWXX9pAdBN61rGwHD9ydkXmOJ9kaYVwcHhM+noltLnvc0iNCuOSs+ftzW0DU3EOsFowProcEF9mJ2STJ9jKc9mRLX7lHYv5IjU8DeXQoLQ6AgAp5zvQe3BE5cyRAqU8TV5+gOnlmJAHqyzhY4VRpdwOeaFagKSFQVDrgu1YwIDdKO+DXKGMteQXXpEB9s3NYDshGYSTeQzgBMCuK2GzL0sgykAVqWdxisQYkhSzCpeNhwbhwMrAPhTtPNYtmV5ifd3iiDlo2fZ0ZrJeT0Kswb7opN8sAI/nVed9Usue62O3ydNrceCRybszxVR26PC8g0luGInJlo3HPEUM1nBbE4FOxfFhSatuUK56vgAD9QpW5zbKEWsK45nyvzbCiby8fYxASqO9nhjWmPE6C9dL803bW0SjXjjCFi1i6b27kEzUQYKadmi+MgWLaEhbBeu9bEwhC483k9zxtXuH5vhTaG5WL1zRf4rJuwP5rbAMWocVW0n/TT0I0HPO543sEfkqu0Ag4JrJIgEkEjoVfTuMheLWqhmPZek221JOnSztvU8qUyJx62J2wyI/YvAzcdyEvQCRAc2pujKCpyaRvKl5qnVMMkiFpbWkhKL0kNPZRUvC8tkYCECGU3uYiFyQqAiDRYjrgDeBerk56YUQtXpCJThm3R0movxvmbcfmY4G44eof2KiyNchSamFny/bUrYpMy8w8Nm6H34JE6xS9M4bmJd5KNKbgure/Cru/Nd9YI6RHNg2KabkoF7ETONYdBW3WG4ZGPqlHSiZx6Q3oJVkEUMC6I228wHs6Js2M8cGwDAHBgT4Y8qyjYtUkGCTTPWE8272uX5RIGAlPJvTS4CbI9zV5eip3shHLJilRSRbbtjtqYn80fXhVAVptfeMWl9NR72U2T1TQzN8tIJJwKoAQecZUlajfIgbueb+z/oyemePAJowEOrGQYDmzjJ1Fle3W3DuNpohhF6pwBxppnTs7A5RXIem0BUw6dXC0WKPO7V7rE2nz4dRuxJ8MGzTLPcNj42s8RaMunjpNMsUIreQGisbZJbI7DuH5WCHbvIO64oQ8AeOiJGY49bWDQfcsKe3ZZR9CigdoeiZnWOLhHl+Ve4i1WnDCqqqa0SSkzDZ2VQi8J6LcU6raGUVcXEab31u+5xGSfqmbbwS5iUUmf9hoZOzWtrJagZwvFeccl3YvtrNgy6UOMpxqvfxnwops1tmZAlpnWb9Op4Ia9Ga7ba7iIjxzXOH7WhEK7lzIcXNaYzVCCOpkAVzY03vq1GT70cyv40W/vYXNSQFTokad6G1b90irTV9geSBWeiMaaRUl0OJPneBxNuB2zKCVOBknKNwSakIE5jZldGChQQdv4GAMIgj4BMiWB5xDfajDbkCaD2c+I9U3ia+8Q/PYP78bv/tguXHdNgWlhOIZbE40j12Xo5znG0xmePq9x8YrhH2RZhmt2ZZgVlbOlREFR4033DjAa9PDtX7OAPTtN3wJJ9vism3dFCSqTqijDMFjqY1zs/6XjAiecYmFnLLqG8yqR+liTZAuYAKxI64xq1qCgqYdFWWvnCJW2aifgGtC3rdVgywD4IFFohaUR8eNvXUShFXYt9vGmr+phbYPIlEAXxB2HTfj31OkZzlzS2JqalCwguHa3gtbVkkxnxKFrBEeuy0ECy0s9vPwFOda3NJSSIO6PHV3nOGbeg7gcQq15atk4071WVRzFxESzudsoqT3rIggq3SauPfkiaGolmYp4JWIUZoqA0uWzZ8oQRjJlvnuQqpRLBJmllpvfA5kQSjQGOXF5TeNbX9HDbYdH5fW/6eUDDHsahQZGQ+D2w6ZT4KMnZ7i8IdicEOdWjSN4/V4BdVGewMmEuOV6wZ6dPcwKQwT/ppf1bLvVyug7h1NJ5XwqZRJLk0kBUmNrrFHMJOy64rVS8M1GqpePX+aOhMmY72MlRu3WPChp6hUszchKohOloGqjqhCWbUlEH9uaApubUnXPsnz69S1iY0ysTwR9zTK7x7IOX1ckQAHWCmDYL/CP3rgEUrC+NcGo38Mdhwd4+QvW8ZefL3DzAeDWQ5aM+uQMeSa4vAE886zGC64Hrt2dmcMHjUwJJoXGrdeZljSZJcx/7QuHuPngFs6uCnqZYDrTGE+N70HXidR2Otm/Atx79wgru3Nculzgs0fHOHeByHIkew9Jc1aoHEGbcuSJDqVhZQexyHZGmiKf71r4HUB0dOZVYKPrebRQWZHAkYOCyVSwMDBAzEwLipnCgWXgjsPAwRWil5kuYQXDnsTOq82U4Mom8YZ7Brjp4AAE8S/edQFvf9Mu3H54hO941QAffnADz782x+6dPWhqHH1ihl4m2JoSpy8Y9u3+3RkG/UrYejnw4ueZJTl/eYyFgWDXUg+vvivHuz44A/oKC0ONF92kyvmBWhMFjSZ46d2LuPa6Aa5sEocP9XHjwRzv/qM1rG9ZLV8zGhYOSwFglGZKwBzKXDm2p5ZjqGPU+dw0b1AsxjROjnhcTHra9UwDP3vfUjLnPq+fXZsl/PhDa/iPHyRuPTTG7YdHeM1dI1y7ZwOH9hkVe351iqfOEHmuoKbAqQtGkPevKCwvCta3gAIauxaJ2w8bjfF7H9vA7Yd7ePVdfbz6JX2864MTDPvE7/7YEl5006h2J2fXCvzeQ4LLaxpKiI11YOeuHm44lOHhR2cYDKPWNoKy3Q3bjDwTSrjjUKu4S2Jq/1S3jtR+tz1pR6WkeRR82sFM28CuYc6ltS38/Hu2sDTs4X/cP8F4WmBp1MNrX5rhxv1GQ/3N6RlWN4B+BkApHLf06727elhZMryAWQEcWBEcusYIwKcf0/jEIzOIAPcc6WP3DuLvv7qPF9202IDPS0kw0TB9DhhN9pDk9Ebn2SpI86BQW14etb8Vackpx6G8DvBM9/u86znr2J/MfgRtt52wRXqmgJ9812U8cpymRt6avumUeOWdAzz05BTPXtYY9l2XbwTlWq5Nj7KeTZ4Bzzxb4MRZwd5dgi+eJO5/bAt/645FfOdrBuj3Mmv/p5hMBUsj41x++RxBagz7gmt2ZXjqrOlI8sLDgl6eYTItcOYice7SFJPpFEujHr7/TT28/u4FEMCHP7eOX/j9LSyNDKklzxWoidvuXMChQwNsbBGLI8GFZ2d46oRGr++hrX79Jasq4ybET5IzDm3Oxe/vVxvMJy2+HbsJQBDHdpIUBv17Mlda7SVMvnRK45Nf0Ng5sKPmlGnU8PxDGo+cIE6c1TA1pCHoqi0K7xM/hBp5JhgNzF3OdIY/+MQWvuaFI9x581K5QA88bjx90gjhhSsa61vE0ijDob2CzzymobXGPbeYriVPnJrg3CpxeZ343LEx7r2th+/9xmUoyTCdzfArf7KBh59SGPZpwkhlhPTx0xt4xcsK7F7JcexSgb86OsbGJpD3/CkEVUULPTYw56CrEWiM9ATGsL2tBKUnQL11HKvqYDQkPrKOulniTJZ4s7Y9j2WYC3YMBaMRoLUplBxkwI4FYNcisWNoGir4i6PF0sU9PADeHACnHRYHCh96YIaTZ8c4tNfY6dlshieeKZBngqIg8lxwaY04tzrF0ijDDXsVZsUMCz2WEcNDT05x4Yr5jA89MMVX3w7MphkGfcEffWIdDz5BHFgxXMPqPhU2NgV//tEx8myM8QTIcqDXM/etyuRFbZxEFBEktG65Xxq1TFKLyWZyEH3Y30GR84ZEMcmKqfNMKthRvIYTsfzowhE2lbGV2iyk1oAuTHs17X1PtSFvzjSC35m/K1C7fkGCXAHnVwXv/8yktKcnzkzxzAWNfi4otCAX4sqm4OyqtkkhU4N3/T6FI9fl1mQUKGbEwgD4xCNTjKdT9HuCKxsT/Nofb6GXK9O9RLOsTtbatInp9wzePxoKerlUDZ/cWtIfEBXPBo3Wn94GlkMtqhCvPn8EqFP423lmqlJJ9TRh5iNxc8a0USRCCqTBfFh4SIAcmVFWNBVDTsC1qrKBZfWuRv0+xO/7r1GQWBgK/vT+iRm4KMAXT05xflWQ59aBFcGkAE6dN2DQwT05poXG8w4q7FzsodAFHnmqQL+v0MsFTzxDvP/TmwA0fuP9a/ib08TIqn4G6tv4FVrb4nPqZCKHDaSoOiUgOn5SZTgFjseY8iolisOkJXQQ5CG/PgX7ytxct+MCEMouvCOIqVpWQ9cILwqERlGwnNolTM/CCjn1VVrYvarQwGgAfOGExh9/cg2veekQ7/v0FHmmgtFcugCeftbcycHdCoOMuOU6M7Pz1IUZTp7TGPQMTNzPFf71uzfxnz+4hcdPEbuW8rKXn5RaLxyc45y6cIJQ3O2DgbKOi1TIJEWgWhdpAe0Ys4l07SoeENTW4Kl7iMYgjcNgNELcVSQ12brMpBFBSXZqiEsZDSRoD9SCLMvwE+8aY/k9Wzh/GVgaKUx1xe0XEZw4O7Np4Qz7dyvcbnMGX/ryFJfWaNq3agPxjqcKDz8FjAYSPZ1KRNwemwVE3EgobDhbhTeszTxkjU3FpE/PZMKOiZ6AdW1AywdIK51tkkFSaQppcDC1V2nD2qytJJ+hwdqlhF9ZNXj+coZenpUTxctxqkpw8pyxlYvDDC+6SXCLdQA/96UJNicVI8i1iF8Y+FlMdKLLsKyyCtWrSCqD0k7KDSdoSUPBTlMaWRCO8Q7Kw+3oE2pvFnfXaVWtnCQ08rrFDi4r5w9JglY1bxYH5yBhBtplROYgDX5w+pJJG2cqw723CQ7u7gEgjj5eILMRh09N1pSrXA9nqz3PvBF0lQQK64E+XcJxacrVMnEwBcoVgpQEjtKuXT0VZQ6t05oEv0tDIteecDxcyhnSbSPIOiCmXa3+muDiFeMIvvGeIRaGCpfXZ3jilMagb2oGwhZSClfbVr6k3UsIqUuLLAR5cT8uY9d5QJxzaEygr+IULiHeUEd2OnGpey+869Tp0XXiqNMMkpqjGhFDtLQlQ5g+TPargAkXN7aIc6vGD7jxwA4DGZ+a4uKa1Ry2np/bninPpCHQbliWVxTTqmQZzz/knGxtAkFsRGtCSluwLUG71VpMqTsKgph+Q6wnHyoWroqALOkkbIKoM3vDQzZx6RRNC5bNCXDKRgLjqfnzr49PsTUBciVp6JvpSre5JiAoA5dalIWGEjpJDpeU+TI39xZrAqCTPmJNfdAHGtisYNoKHjyQQ+LS7Kh3gLTURUlXLZgoHxOavkQnzxWB/jt6bBZuWNhMaG7ivDJvdbfXjLhjmOptc2htDkTXag/Dlj0NhrLFRU4PB5gL8M4rVxcyKO9qVFeMgRBGkqPMIrK9QZR4DZCkwf4HWjSKJzUEx89o6ywqjKeGMp7nJv5PmZ5yCaX5nrq0cBXP6StTZgzDZTY8d9X922XQ6eX+55lqqQNyTMK6gnTNiMwXF1ZTuFNDlkWq2Fc7exiMPmkrRUskxNmST08gbrDIoxLg6WddWAg8edoAQL1Mks2Z2KJ9g3lLbV6dc+ACH8s1qJQaEMgmjeK15WfbRrMOpcV9kFXIdiV0gMA5EqSKVjThEYvU8tPGa9WB+q1wHx0GAQJvsDyj+NiZqXDmXNndo4mSANRmHrh1yTPB+dUCs8LkGh47OcPaFpBnDf5Ywz64YhWNtlo9PxT0i0fFa3EX9f+jJLEB1wo/VaxaE/VEDX5s3lRz5w/XB0cacAE2OrHiN+omk/dYt1TpXm8hw7jqm9ekkapKXppxhgpBIanDPfo9wcnzGpfWpsgU8KlHJwYy7tKdxK9Q6uCT05E52hoCSF2K2WLJ06zreR1WpPa6PJV+IMxs3vqsoKhvYCp/wVDa4xe53IMLa+phbZW0SXdtYA3PTmbGWVX8mhGuDLDOngIuXsnxjndexo37Fd7/VxpLo6p/cVu0nWxsoqyOqmVMGcDAlHQzCqkHHA11gWG05AZ7dh9/F65U3hQ/OnOQ1Zgk1fI0N9TQQSBDYR0o8g5FYVOqvV6M4tRSQEkhYELdq3JmUCXI/lQTpwU+/UXgE49o7FxQ1j+ZP2Yi5VQ2+Li2nrC6235uUtszerWMrMs6Ma9HWKqrYZeTHyaHVFPUWnW7TZuHWIVJm3qjROgcy7k9CsBsBmxNiJ0LhiksjQkMlfBHElGiU88UZHSZypCZ5O5lcShYWbLkFapGhFaaGkl76x67qDoak6tZYNeSwmRCzGZJ5Le6WLepb3OBnvZ0cEMYKEFpVrzZOiXnDRM8bMVN4dGQM1cZKx7ODpy9qHHtnjzSn9IQ5TI5uVs8oMi1tSVM9bH2Ko79kk+tialuwyxc0MJ62Bctj3hwiZZYo5ok1bW7M5y7RNswO8zeZV5MNit058xDPXhUHZFKSb+SyR7VDU2Ckowhb+qQAGtb1Wt2jryCRftHngNPnZ5i34rC8pLYer0YHGOQUHGC0Ij/+I0bGeYcgqhZVBqM6TKwiWndGIyvs/8VhcbyomD/ssKTp2a2N4HnbxBYXkCZtbu8IejmkrZ3NjEnUyNdO8gmAYiXVrfghRLApPSSPRomrDp7UUPThHGHrlFWulm2/M6V4OxFjQuXNe68uY/xpCjH1dZo5l6nrYzNrdxDnR96WeHJY5hpbVhVaXGuY8GpNt+eR2VM3J3P7+PZyxpnLxaGLua9U2vihn2q/Pvpi0SeSeNsgKBJFFNxkReWs2muiuUDVCAe4+54wYVV0/GIZj65uxIS/Vzw5fPExcsm8fKiGzPTmCiAQgxp8tNfGOPW63u4YX+GzckMKtO1HoPKdv/OWnqyleiadLOQzcBTAleIolXFOmwddBpRxOaEOHwgx6039PGpz0/CbunudVLgjhsNCHHhSoFT5zV6vXRYV7sfDwlkjIE34AGVCbBAhHjTtXQQgnTIgyf75Qo0xEzDOA988eQEAPCyW/u4drftC+wDM7ngzEWNo8cmeMPLR9i1JNgcG5ROPI+ImN+OhQxPiUsC1Vqr2b83Jno5Hwl0n6PiawkgmTn5y4uCN758AQ88NsaZiwV6uTdBzHYyvWan4KXP64MAHn96gjOrtAIQI58s6/3YKV5p/1IoO1PY+J3N/eVohyp0r0EXiCI2ZoKPPjQFQBzYPcCr7uphc6Krk2DV/bCv8MCxKb54fIpv+7pFXLc3w9qWqR+UqITcVVVXwxmr70wqF1O5MEwqGpnyr9H0DQ/YVM2fVVbtKFe0IlCioAtifVPj+r0Z/vbXL+DR4xN89ktjDAchN9AM1dJ41V05DuzpQ0B89OExtqamcUVT5RVroUjTd/tXTs9eaSF0CZboROgjpUfcKUNOQwNfHAo+/OAUP/LtM4z6PfyDV4/wh5+4YjF3bz4RgUFf8L8+P8XGhPjGe0f40skpHnp8gktrli+oKn+9nOVHqbuqUZ8CZyZV+ctw4CSlMkiqxOV11X+YKTAqDAnEDpsSaKwsCV7xvD5ecEMPn31sgge+NMagnBjGIC+xOND4rtctgVRY2xrjA/dPMepnJe081AA+E1aa0kydNUMedvKVKECoQ8CqQ1IocB5pRqU+cUrjL45u4i339nDnzSO8+d4N/LePaexbzsysYE99D/qCo8dmePqcxr239/EtX7OIc6sFTj1b4NKaxqyoxtxJTCqN8+veWBlpQTZdj3GfCUavIWU4VzGx7AL0c8GuJcHBPRn27VK4cEXjvZ/YxNlLBYam2iVQ23kGXLis8V3fYNYEAP7s/i088QywZ4cdPy9Sj4yr4XXtUVkyUI7wm+ffd5ZG6lmiZiHOVIEw3FbjuEoIlBKMp8Qt12n80U/txqDXw7lLW3jLT63i2ctmbPpMR96p7a2vNbFvJcNNB3PsW84wHPjtVFhHd9pAMSYOs/OSRQIHi0HZPpEszg9wSINnbI01zl2yo2MvFlBK0OuJKWDxvJhMCda3iP0rGu//mWXs3tnHeDrDN//0eRx7WmHUV7aPoZqb06+/RkcZVvsa+o08zQDQXIhg9EqCoAwkf94dndJaMOoLjj4O/Np71/Bjb13G/pUh3vmOAt/5b65gWuTIM5aawN1eLzf/Or9KnL4wgRKil5uikjLv4LWdC2hW5UzfqKrAa0svjDv/hJO0/HQrGyok/Y/SWmNq5x3nmWDQM44BddSVQylMCkKhwK98/yKu2WUIqb/5gSv4wlOwWIjbtFhouxE9QidBGuJjO7hCYFu2UEeHJ+0fd2HjSFQCUxTA8pLCr/3JFH/51+s2IljEv/uBJZBVKrYKay0NWxO9nFgYCAZ9VfUHtB1GTGmWVGXZlsGrCRSWh2cmoEv1p31PgapY2ryPdvijLTezjrHrUM6gc6WUkY7bXyXGfC0MFHqZ64UUlmP3MmJrSvSyGf7Djyzh5beZcvOPP7yOX3nvGDsXcqsNJcgKttn1Vq4wLcGmobmAMhUsYgs648HKoVqUOUztpni5gkKBfi/Dj/zWBp48tQUAeNVdS/hPP7qEfTs1zq9q5EqQZ1bNswJpygmejqeAany8kqqO0YexS2/fIpIyx182Y94RDpwWr34h6FRVio0FtSy/QVsh8tdPpGw5c/YSce3uAv/ln+3Aq+4ym//YlzfwA+9chxI75UiLh6jWofGqw2pjZV+E3PhdwkNmsNx631m2h3IdFT3RPtWaboIYsDkBrr+mwG//0x04cu0IAHH20gS/+PtreN+nZ9gYm1nBvcyPSVUwK0DKXvESdt5CWG5f1sdI+PeUQy80/Ae/uq6MEGiTY9KMzLHEVCrmj1AwKUwPpFwR3/qKDD/5d5ewd9mWoj+zhX/4i6v48jmFhSGhCxUNy6w7de5Eh1yNZITvxxvp+24SgHpLxIYQqEMyMs7g5hmwPiZ2Lmj82+9bwKtfslj+8ujjm/jdv9jERx4qcG7VlF9lIuWot2rOdARYlBk/lsQnxRDLpBiQW6SaA4SUzvNLuErXQUDRdUeYoUPqGlgWBVEUQC8nDu0Bvu5FOf7OK0d46ZFBifd//OF1/PjvrOPcJYVhXzDTmDOjVc9fbSrPz0E7QYSE3PK2M0y1E61Gxvu5d9UqBNtCoBSwNQFmRYF/8i09vP1NO7AwzMsHffr8BEefmOLzxw1Xb3VdUMzqY2RdsUXYxs6Ngw+rayumYpilq2oJfCDMnbLKOSZZ1fJTGlgJQJYBOxaIQ9dkuOvmHPcc6WHfSr+8tysbE/zqH6/ht/50in6u0M8VigItjCFpOcWS2JNuFHsAzQJw1WahS+GKVE4TAaxtFnjhjcB3v36I198zwI6FfgOo0YbmbydXJh1jZZnLRkq/P31ArmxO8Wf3b+I3PrCFR54ilpdMtzH6NqpT7i/GACSR/eoGBMmR+86wSdk/F9+gSUekbi3PTAPHzXGBmw8K3viyHK9+cR+3Huph984Mz6Us6//lF6lxfnWGR09M8PG/nuFjD09w7BmilykMe0Cht+NnxUKvWw5F9xBdjrztDN3ItvntYOS5b4Sg3jUD1ZzfjQmwNSZGA+LACnHdNRn2rwiWhka1luo4brMSrUW9i4qENDORWrO7dKwvtdNfGhPWK3cMHkCsbQGnLxAnzmmcvmBGwS8MBaO+DUW1NJzY2izS6KTrlv3Q296M3BUH8CrbtLU3KJivkSuqttmxYQ9YHJh2LqdXgWeeFUwLYmYXW4nrPWpg5szRWCUkZMRJrfIZXYMmiVvXMfD6fVqX87pLoIw+/5DlrCQFvzOK0Wy9nsLSyPg8hTbT1OtVE2wwM6mfKdRmz21D5cernzugQc0dM9bd/jpQjm01/kzz2knDEYQQ/UxMm1WRutUVlWRaC0Kmcd2KS8PZlsalNHi8smnpiIAlEgKQXgzq+glomxTzTzVbCZxd5zcwmPiKZFMIJDqGVPeRK2LuDNIyZKq1JYmOuqd6tTApVHNRxLKO31yokGh4le2yWUL4aC8hK2cSzZttzPaKY/HnKkhoONJqzYtIHMhWNgyRqJVrRLcno9+jZi7ca1ja1C5aoN4jIG/bfP9khJyoVB9TV7SReT+JhIDz2TeN2U1XJ+OPpBOZe16ko3nrxAiKwIF2Qka1+SiFVTywTJBm78baIfYTdJiE6HKqpFkI8jZYh1bpZdLSrokhMYEehMSGxEkXRLH5pLK8thZ6Sax6cm/uIKcuAll7DdMWN1aGrDN0g/tKmlUffYmdu65Fn9uLyFXdGjFgBKjm+tvos1UtXJOolJkdlVR6dqF/bnRpBpxl1nb2uKvR0+R8tS9IsD2jc11rRlGRRRBQ1fx2cS0RUBtEWtYOxnG9qiF4bAWE2lNHvrbJHXyqygFD8SyAq4sv47409akZlTvkWD2CeNZdqgCkUoUqQrzo+fRaKg/fmSI/d++mloikgJVK+/kj6aRxWqEEcHT9nnVD3j5M2YZXV6i3dnWAUXrM7HxgTNVen7fV2M9v1JR+kNbQpFYTJy2now1kUaXfoTznuyRkeoiZCjbCg3U9a07CE4aqb4HD9k3vYzYYNm4blHGaLOBPzqm+asYHuh7KWM8KckrYBunqTnr9wtsFjtIdgXSZ8qyNznC8PjIqcPeHTGnPqurm4QuRjS4TJYGVoA35CJGUVopz7oz0h+2MBhUl26IGMMHYxaZq36vZ/NS1BCqMpSswRKOpDFlaLugLATtZ+XYNoxqcQtvBqWmAFVmzhmw4mJLIkAXFGGSZ5o0rmtLPoxOiz8jzJ9IDcJkoBJHOTl83k5w0CuK5NQKKeO6cRCBKG/XY0yNsduRSSU9u6yF9DZM9J7h6e20xlYfzxc/i9VCyHT/qWrEeRbVWAG/nrLCLua7vmXKhlRe5Nlbc1W1U/RRKjaQpgTMjlERrE5+xUjFXqhje/wztLXs8sVkQM2EE9Sbs8WmUOX6N6dahSsi6VuzuGl6KxzsUZ+MZ2BopKWU6oS0T9eJtFavBY7dNctGJ5tGq0gAO8FEetqWDepw2okLV2CV8XN2KAoaUp9T5b2LFiMdtZKLzRshLi8YzVfMKETaMqBRi6JSVKxIRTllON/W7ialoI0NqvQQTMBWaunyY/dQe9awBb++MDEiC0ssy+gtm24mnwkvtQELXTr2UTZ2r5s6MkiyIkiw2Yg/620gdkqNKUJlCHJ01py42WFK2k2OLEEtjZaghdFbVdmYYbKKrf6Itvv85WTuOEtnpOhZYz13EE0i7GTe79tSWqGoLc326e+FF0n7Cxu8aQs+PLSdhwxIbENcT1CsmKWgJE8UDZlTkwKhQzSenZSZaKomfxtX1UyDSgLd7sGQSSo0/03+dRmoeKyOfQAKCmYaryGrygZjIR7QzL9AYQtIOqVIx+qXLjEU4o0daWIJlcznPM2ctoyA1aezmgnXxilPOpiRCMm4DLG1a1KZ+PIzMSMqLYyQQYbgs87w+N1Vd5CojAifYqrwDJckeaCx78tNryCDzFkoQnVbUAqE0KJH6KjzgRpI+ApJhampR5m20dMxIqQTOwTRa13D+0/hBpEk62XZ2jl1CGQozJypu4BRWXTGw+GmpT324juZ9XC2c3CzlqQYW6X/PCydVwjsmsC2yRhNy54d6eg6q91zKvK+epZXH835LsydVX5t5A4qfO0e4a8TeRH5MpVa3WzHb3A2tG2rQ9nltJFJe/aaTnSKCdgGI5V385Mf/afnbDlQjLTZ13nukAar2/606JFSkBaMHmoYzNt6jY6ukPrPeQjWJdspzOkwOB/i/Rri9uokb8ze8LWXNOf5BfG0LQsUbyERGkkRLs8TIrEgCquace0c7NyIFCnUSiwqnUKkavuYOXPUY+OqSEpJGpMuPUN1UJCMbyi4nsxtWziQSygD9Y+cFZwLEkaqErMFZq6t2P1cg0VjZq9HHXpcwiaAUiXrjFRAU3sUdUthdEUkH1ekeWs+xo15MTJ8mlTqRbVU16K4dJHG2RVomSEgiFG2OEdpEhvRoyOKhdIIGnKK7X5HHQwckoHvpEg1ycHNle8xcQBFp9mwTtOAg/dF6MGPVr9DYJplSpWjnlVexqWmz+A1FEvw1mQPFbremggFK2nwZRr0vrjY7mC4bU6l8Hn3niapKA3n2QkTVJTkZPcVN5/zxKSqBGaRCMx84UUF5dFnS3QredPG6Wfe/WjUWt3naUhGGCtcn1TA9ScDdVt12ErRzX/8b4cHTtbq7D9MAAAAASUVORK5CYII=' },
-      { id: 'maid', title: '累趴下的女仆', titleEn: 'Tired Maid', sub: '硬件同款趣味图标', subEn: 'Hardware companion icon', src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAABI+ElEQVR42u29d5hk2V3f/TnnhsrVuXu6J/Tk2dnZXW3U7irsKq2EhFBEQkIgQBZgsI3Jwrw2LzY4A8bw8GIcMbyvJSOBLCOhiNJqc5yZndnJoWd6pnOoXDec8/5xb1Xde6u6p2enlfyon2efne6uvnXqnN/5xe/v+xMjW2/VGkADAkTkm/BH39Kv63lPHfm32OBz9QZf/1LWu+G1i8TiN3EtnTPs/j75OgAzuurOC8WmbtL1fInr2HTxEp4rvg3rXVdyEz8SN3D8AhF7tljjvaLyJ7Xg23bY394vfc1rqNc6rc0Uhsjfim+hKLYuu0QH3+jvoqMTm/YUsYH3Edd3lb+b9lGDFP/HfJzvXlG8Ybt/A1/yO+ejfOdtzjdtXfo7RwTld5Y8f+fez009tO+gjZbfU+PffYf2PQH43temmb3vCcD/Yb6L+J4AfM93+a4XAP0tuCkb3fJv/Vq+5wNs+AaIb4HIie/AW/vdKQDi23VbxHfkDdabsJ4bD031t1AA9ObfFr2RXdzgLolrrl1s6jaIdV6gdeT/6zxnM0JTeWPiKtZ+nVjnMZt03a61AVoE/73kux4rIepNWfqGytai899L1mt6Y6uRN7bq8F1EWFESkX+v9xjxzVRr8VsmrtcWtT9D5LWRRYm1PpkQ696Hja570xJOG3yOuTl6TfR+w3bhuZfii0I0xBq3Wl/np9Ph0+LQj/g7RH4uejxR68jKdLgm0b7/IvI8HdPbayiO9S5n+JD263VU26z312LThGRzBKC1chFukQgvjRAIHaKLhAo3SkYulwbdC3mk4wekFSCDzReJtwUQKrKxov1/8EPhFO3DbAts6wHhv7UIjW74K6VDYdQChUYI0X62bgmajsp/RyRUWwivcdvDZbbviIxKSLgAHUcctfYZ0f7YN6QqN0UAdKtyLsKPrXWwVSoCSwqgB4n9Fwn1F2yt0KJzOEKDkO3nBrsUHkP7yiQtmYqo5uju6siV05Hfh9oj8q0Q4d8IHTFdnQNp4eh06zO3j0d03qdLCLoPNdgkEdEpOrYmhOzIpdh8nSCv10at7W1HjHjLg40Y4eBgOya2des0uiPK0dvY1iidW62FaB+u7kL06Mjh91qpQmsduW7Jv5c9vH0VHnTUF9AxUyXizkPHXdAiEoXo6P1dw6LpHu+vg88jgj0SqGDvEm6W+FaZgHUXjwj0Jh11q2OyKcKDDbFrhIcpwpspVBiVBt9rHf1bFbkCUZxOuMlRXah1b5dER1+f8D10S2mLLvdxXadMJPybtnx19LoQCW8hohx0W3cG2kxgRNR/55kictqBKZWbFknJl2w8egmw6NxM0eWD684maR1suu5YzJiKjgiIiKlElbjhsqcyFMRvYbDp4c+l7pgIHXW9Rc8oQUf9WK27vbho2CJ0EAxoHfg+LelpxaPROFi3bnMoaFqG/lKYnom8Xidcg7W13PVrb/N6HyJ6hlId268jEh0/oF7AQxHPfLSdsoh91nT53HG8s+4hZKLrdurwcJJbEtjXjo/f8l90WyfoiI1ufYy4jRNa0zlv3XaKRewzdRxakcwqtBxVrcJVhFqQllDoHrsm2r7IWloqJpui9wteshOoQ0mPC4No+TiRGytiIV/sKEM0atwpFHH7nMQ2RyPK6I0UkXBUg9airT0EHb9E9EoDhH8nkkpBxzHzuv0ZI0cgBFpphGiFiLpLLcZ3SbajiPbLRMT509HjTa5VdIRWKLSS1zbZYv1M2oYEoLVxIvbwbgcsEOTO4jVxj7lbnemY5Y1Jj1jHx20JTkwj6ZgWFz0ySu3D1zKx7nDT2+Gc6PgwoRDIMLwVAqSUCNMIDlMFdl5I0L6P7wfOptadEKjnWqJJJy0SOxN6B21NItGhQyqEaPsE10wabcA7NDei8rveKGoydedoe6rY9Rak6YR9RDNw6/xRZMMEcVXfchyF0ElvIDjktmOm2z5B+62F6BIqGe6yECCkREgDaVkIKWm6CoRBNpfC83xqjSYSQTpjIHwfz3NRvkIr1ZFtTc/IJdAcIqIxw5+1FZyKhKY60G5iE8o418oDXKtAErGCoc3v4XLo3vdYhFIu1oqYdQ81pgMHSYQJpcChiz5ToEPnScjOhuqY1RTtuFpHT6alqlsNE6ZASgNpSBAGhmVj2GkUFobdz6E9uzFMixNnzjE+NMjB/XuYW5jn+PETNCpzWJaH16ijfC/QCEqHCq47IaXbYbBsx/6tcLqrny0WDd1gKPCSM4FRxy+mvETEoYoctSZyKxOfJrRnvYxzRzjivYrBDdDdgqNFoCCkiDurSec9asB0D4fJEBiGgZYWTWWSzWdxtYmjsvQNjPAnv/OrPPjyXQjgk186z637B9m7ow8FPPn8JX7jX/8njjz3KFZaoD0Hz3FQKFB++yZrHQmFtW77LG151An7qzv7JoTetKKaGJm4Vd+QDmllzXt1IIY6NkgPq25PPZbPjfy2FQJFs0atW99OE+uYs6TDw+82IyKWzBGx+o6OCbMGpBSYpoUvBJMHXs5b3/l+/uovP8HL77qND7zzQepuije9YiulchlDCqZmFDvGTRoOCGEw1J/m8cPT/Myv/h6VlauUVq5gCTfUBj7KV0RTA5pInB9GA9F6RDt7SHBJBEYnw3LDpUl9AwIQDf4T4ZiOxslCJytDoQoWbc+6Z8VOR7zirk8aCl0nsxoppLR2tTuhJCISoHXHCe046AIpwU5naSqTd/3oL/Lu976To4cv8JNvHcf1NE+8MMuVhQZapfGUxDYFI/2avrxmYtgil80yt2wyMiAoVWr843/xpzz88GexqeM26vieH/9sYago2pclIu9R31a0IpowQ9oS+ISiuF4BMG/o9kfC+PbNUqKTaWvnAlTk5mvaZZWkx697OQ56zQBXtNR+UhcKERdCTUTYRFcUE/VG7HQRaRcRToOV1QqnzinSUvHY0TlOTktqzT6a3gT1pglaY1swveJjiCZZu8LkyBKTW1IM9g0zMTrMH/yLn+UHfvgcV6dfQFo2aAfl+WHM33FEdfLktY4EzkmhEN0RmtiIpu6+aEauMPabL9mD0CLmqAW+lAwTa6I73657hGXiGrXxhJBEHTiRiKk6aQDZ7TOF2cZWfN8WhnDnpZSAT9/IJPe+/v00mzVcsuya3MnAQBqVGiadLtBsZHBcTSbdpL8gQUlM00Bpm3Ijz8W5NL7fxNBVUrbF6FCW508ucPToEdIpC6dRa0ccHcEXYSJUdFYdqaxGMQctDSCSF693kBUTd/HNKQeLdqFn7YxTJ9jRCfvXyR4Sy8W3Dioh8LHauW7n2kN7phNS0koE9ZCmbpdFY9ppSqVFTEvyng/+AsMjA1iygOPZLE8rXF/SbDbRXpO9u7Msr2o8z6fpBqXqbEpTyGSYWkhTb84i5CJX5vvZtvNetu89xcL0U0zsvoW5SyfxnGbcj4/Y/1h9pWVl0ZG97u7pF+tU6df+vb4RDdAtCCIsn8ZClFgRhk5Gqa0gZCcOj9z8Vp68vS8xf1BELoVMhKaik7tI5vh1BKcQ2/cgkWOYFlamwJkzZ9hz8B4GBvewMC+p1nw8X1FvVHCaJXL5PqpVk1pNoqXAkJLVagXbMrCkJG3B7EqOK/PLjPb5PPSKHSxWCxw9+jzDIwOUF2bwPa8br5YoR4ioHxVGPu3PtBFeB3HtM5ObdfSIFlhDdOWMtU548+2El0iYAtH2zHUrPSsSLqQO060yUWmLhqbtn6t2eNqJonQioxyuQUqkadF0PN71Q3+H3XvvYHGhSSqlWa400d4KD90l2DOZw05b2BmBndWYJnjKAb+MFGClFK7yGR6AijPM1cUGo4Oat7xmH1u2HuLsi88FGt+Q8asqonZR98i06Zh56GAevi3VwOt4vAgOK5lL1joM5UTc4RPRExfxUmvrwwvRy3MME0NSB2nTTnmyk4kTa8i8ACkNPN9j686DDGw5yKULZxnoT7GwXGbrUIP7X2YhTQdPKUxL43s1lLNErVahmCrzwB19OL5LrWlQqmt8rchlc5yYMjh2ZoWLMwYHb70HM51HmlYCGNEKfaPVQx2/BEL0dopusJq7SQLQi25FtOv4IvGmuhX60LsKGz/8TiwsouBTkhCwpOaT6JblFD2KSmFJRrf8BClBmBQHtvH4N75CoZDG8cCWJR66L8utBwcYGRmkL+uzc7jMtsEqApfb92nuvtlCiwZSeggJvnapNwOHzVVZnjvZ4My0YNvkzaSzAyCN0HRFUl0iGUO3Ej6ddLfQ8fT2RrhL9DcvDOwyAnFUuO4FySaRw4+uNB7v67aF0t0qMTxgQbTsGqk8tmBXYQJFt02NjK83zFAKIRCGRSZbZHrqRfIDDTCzVOs1vu9VfRw+MU/pGQ/TkLzu/h1kUoJKPceB3YrRIZt6Q9NwV8mYdRo6h9A+tqmQpoHr25y8uISVHqK/r59UpohbW0ZKEyW8WMExBoOLHrHqpNtjYJp1RCBajuuOADqaZtNMgF7vu7UqQqGTF08k6YipjgIfVERpybaND6puHVygbheFEjX7xM1pJweFwDAtfA3VukcqW+RNb38PhpnDdWsAnL9c5nNfn2L3jiKGKSnVNYYUjAzaPPbMVS5Or3LnwX5u3pmmXlnFNILP5vsgpMFiuQ/LzGAbgi3jO1FIhGEEAipEiKTXEU9XJ9AoUfeoVXqW1wR9tPCK4tqp4BuEGoto7S8ESLTy2utKSzTbr+Mxb1KdRD+w1gn8j0pk/gKb2gGBxMvMnUJT4P2bqSL3vP6DHLrjTrbsOES1ZtOoNxnOrLJtJEs2A7bp4Hiae24bpVzVOI4inZE8c3SGv/7b8+zdUeDe27awVLJ46niTreNjOA6Ua3UMKcim03h+mfER+Pe/86tcOfM0KB/fc+NIiTXVaABAlYIEOOVGMIFtEyCu+7b3hO8L0eVpizAK6MSydDt27TBQdxVnRBIXoHtsUjQ7GMufypj60RFd0MEAmSivycVTTzM0tp25+WfZufcmlDa5bW+KdLqIbcLooMD1XJ57YZFCIcXwQJb5pQaXryyze1sBtOSuW0Y4fbHM0fMp6o06Zy8uslqukc9IioU8A30DWHaKYr7IJeVjCYkKASXdVG0aVCdk1jEoexA+63iecF0sx1oH+ZLyAGIdierYZ2KpTLFmq5hAyA4IUhP33HvRXEYx9aK9DZErLiIBno5sk4jU9yM5B2ka1GsrnHzhcey05IHXvZH5pSYHd2h2bc0itMK2BU8eXeDIKcXMgs9yqcb+nXkO7Rtl785RVsoNtgznePhwGV8OcmFqlvnFEvV6lVKlQbncYHAgz8z0izz6tU8ghUIrH61UdzdUMquWKAMLvfFre636wKaGge3Sio4gggVh3T55QK0ETCcU6qhm3fPwdZgla0UDncRIxDkSUSdPd7KKrahDx1PTWmmU5yGFxjQlY+NbaXiCTDbLNw6X8Zo1sjmDhqMZHc4yuRVSKY3nKSxTUGvCSlmzc+sY/+Nzs0wv2mRSPn39RYp5k4FiGt+DgYECzfo0n/jYv6NZLzGxYx+33/8gvvKQpoxEPh0MYhRMLmJw9s3jmjU36/BFO0Up2rdSJxeaDMVi4HbZgY9J3e39R0GX0WwgIUZPq24dJTpRgYgmmdo59nCTtUK5TRztUquWyeZh+ulj2Nk8f/bFZR64rc6e7UPs2lpg57YClUod05Q4vsAwFIN9kmUJByYtXpxycH3B+GiRaqXOzOw8O7b2k0rnKFdmUH4dO51i7uoFLp59EVdLLCnQGOgQLxC1+3FdGa953LgMiG9CIkgk8fZRnR3Ft+tuY6VVBDeQMPcR5yfwKToOX6RWEqr3CO4mjLd1C5eA6FFg0vi+hyk1Z449hXZdLp17ntWFKRrWVv708yX+5pHLLJVqOK4im01jmjaeF6ZopWZkwKDmSXJ9gyANqvU6pUodzzNIp0z6ChLDkGitEVJQq9V4z4c+zId/6dfQZjrAGbbL4EEziJC6LcM6hs1rtbt9B2UCg0SW6mSv0N15XC26avqR2C0Bi+zVcKvjF5sWlDpslkhklaL2T4io35Cos2sVADW0Zn76DH/2x7+L79Z4/rHPYlJiYKiP2aUmppQYAlxX43sgMdAhSOXY6VWOXgjgY67XYOrKMn0DAxw4sJUtE+Ns3TbMlq07MK100OFjZrj5ttt46E0PYdiZ8HNE7Hwyaxm7DckWsm8yImgjoYZuJ2JaNlnHIFjBGXW/lVatmngC6dqzCzQqbcF7xopIWsRBKpFiUEdbRGKBNtQ78EeklBhWGi0MMsVhzHSOock7+I2f/yC3Hxyi5pigNMoHwxQ4jkOt4TE6lOWpY3M8ecIhnRtk5mqJdCqL1orBviy5jI3jORQHbJ746if5wif/mExaImUKtEdtdQ7lemjfDZtSZaTMm4C0C9HTmn5TNcC1BS1J4J7A3Gndw6ELLEQM7SI6dYJuNgkd0SIRdEw0lx6pMehEf38rjdpqYE2aWa01Sil8t4HULn5zlUatzHDO57abhliuSiq1ZpA9k4Jyrcn84grZtKThaAaKNpNjsLy6gpVJI00FJpQbDbTpYaahXGnywPe9g/d/+FeQVj9OY4VGeQGU37b/IupIa93OhYneCLo1k0DfYhMgOji+ZNtUL12uI/h7oeMduG1sHwk1J3r7GjpaGGhVCePCoaOZPyImSnXKziLccOX7eK6Dcps0q2WKfUVyfSbnr6wyM1duuRSUK2VGhvqw02kaTY+J0X7uvnmEu/ZKUikHz1QYKYVveqw2G1gpiTQUy6s1Xv19D/FTH/mn2NktII22ptJRHyfsNtKxnEUnDBTXfUl7f20aHmCtfLOWSXXVATrEysA6kaONFn1aeX0h4+8kEsVzIeM9ie2+u2j0GW1WbaUGRKdvQHSSx9IQOC4MTezkj//kY2TzaW6/dZJG06dSrVMsZjh2dolSWVHI26RTFru35bkyX2ahpskVU5gpA1+7CKnJ5gxcX7GwVGJs1w6GR0d5/tGHsSQoz+uYqUiiQsiQ0r0FdRc6hhHQgkQbztoHoxM1AkRUAITeQC/RRk1FvGoXf6zoCX4gYr6ljD80Vjy6FvZNiO5QKqoRQjuqUbHnCuJAFRHCxKrlZb74+a+xsjhDtal58xtfCRqqjubM1AL9xSzbJ4qBEGlwFfT3W5yZrnD29Bn6+7MMjwxi2AZaenhorIzk+PMneNldBzj2zDOUl+dAd8xAx9HXnfBGR5BSyLiDu8bGxECz0F1HjAkAokdH2nXqANFdyl0XupxEcIkEs8Yah96FBxQygpqV7ehPShmWeZO1gDB3kPCkWj5C0O8XdPUI7WNKD9u2mJ1ZwM4P8YpX7KHumOSLBQqFDJ4fPMMT0PDBsA12b89z/vRJvvbpj1JenEVrKIyMgOGT789Rmb1AaWGZmakzzF++gBQapXyiTRGtw24XS9seggi0gb5m619v0YhUH41cYfQ3Wx70SycoiurzNdgxWoBHmbDvOvQfRBwyplnD/LfaotoesURKgSFNpGG0od5KaxqNBo7joLXCskykFEEc3gJcJsGXosNHEBQjFVoFfX5KeZgmPPv8MZrGAHfetRdpSWpNH08pXA0e4AmBozSmJXjwvj2sLJd45Gtf4uILjzF7+Sq7br+dfMEiI5t88X9/nrmLL+LUVtC+aiOFO/9FbnobUyMDS8j1jnnRcdRVKGFGrjD2m+IGVX/XaCodT1pEO3XjLfUiAnCMO4pCR7M7tB0+3S4cBYIgpaBarVGuVKnV6oDGcz0ymRw33XSA8fFxEJKlpVV8z8e2bKQRePIRUoN4l24HZRBqKIUOVbTULk8/8QzHTl1laGiA0bFBUnkLZUmavsbxNFIKHFeTMjSve/UtHDt1lauXp1i4eIxc/xh33LufhYvTfPaj/w23voxym2hPJUgxotpUtPMqbVTwRlx/obsuVhx53KoG6k0mOhXxlqwOMUMy9hKdzphEPK8jPChdHDxaBw2ajovnKW6/7TbuufsOcrkMf/3pz2PbKf78v/4+e/fuRGvNykqJF46f5v/+Z7/H8889h6c8lPLJZTNIIRDSREoD1SKV0vELo7RGex6oBvg+Vkbx7Nc+x9EnH2fnvgMcuOVmDrzsVg7ecoChfptS2cMXsNpQuBb8wLveyHNPP400DWbPHCWTegsvPHsEp7aCbSqU66O1H8LZWgkuHYHd61Ab6ASC6BoZmlbILAkrixHtHDqRJt/ErygQs/WhhBCdLpiWo6M7jkC70hWqOa0T7osM+vYcx2Xr1q3889/8CG/7/tdhhCDL97/nvdTqDgdv2oPruUgpGB7q53UP3svKz/0c//h3Pspr79mG71b54tefoVKtoGqL1KpV0tlMgNTxVQR9q8J1SHzfQ6NQSmGlMtBc5Mzhxzh5+HHsv8qzdfdNvPsD7+W+B+5kpeJS8gS1ksvO3dvZun2CFx4/Tf/wCFNnV3j8i5/BMjR+0wlCPnQXkqfVBxmlkgn2SIRgtg1ykbUAMkrEFLbePEhYkv6h02+v22naCOAz1q4Q/SC6wxamBXFCBDAMk0azQaNRpllz+Z1//c9459veQK1eRwCWZWKaBqZh4boOq6UGruMzPFKgVmswMjTGH/7Tv8/rXnsTQsC5CzP80Ucf4fyiQ3n6KEcf/RzV1SWyxSIq0qEpIqyByvcDdhvfR5gSwzCxLAvpC2bOHuWP/uUFao1/yKsfup/VchMQ9Gcs8pkUhmlTrfn8h3/yK5TnppD4YfinepMaiQhphgCtZSQKFL24URLmYy3QiA45ETYzDxCFdUURzC0MvojcaBGp4sVCHmIVPhH9tzCoNZtsGRvjn/3Gr/KTH/4Quyb3MDHeT7Ppc+bsPAP9ORYXK8zMlshmbVwXTpyaYWAgx8J8hZmZVXbtHKS/P4vreowM9/HAnTs4fmYVY+IV3PzyBxCqyZXzpzDMFnBTRQS0cz+1CjSBVj54PkopTMtG4FGpODz4hgdBQNqU5KTi4x//NOWlOa6cfJrS3BRSgO84wTMIaWNEB7oW7wjS7e6hFnai3V2UZLuju+G0S08IsdmZwMiJ6/VtUpSJNVrN07qD3RPt57QOX+B5Llu3jPO///JP+ekP/zBve+urcV3BuQsLCClo1JvMXl2gmDfYvSOP06jiNctsGTIpLy9RWa2Qy9poNL7SXL68QqlUI5PLc9OEwTNPHWV6XvLg+36Vd//Mb6C1gec2EMLoomQTIdpZKx0IQqAakPi4rs/gYB9DGUjhsW+LwZNPHuHcqZMI7YDfRGrwmk2U8tH4Hac2WgnTiTi4bcJlbJ813ZRoolOdSyC2utvKza7KHGv95NqgQIGK5ODjNzqIcEQE5hDeKxWR6DWea1kmC3MLfPAD7+Om/Tu5cmWBdDrF6HCO86cvsTg/y/xylYefWeDSosPyahPP88n35bFSGYTy2D5scdOOImOeyYnj0/hasmfPCJem5pkYHuFDDyl87fDFx59j9y338YO/8Dv81R98BK9Zw7RTgcqX0TZujdSBZpKGxEqlg8LQzt188EfeTt7WDEykefqZ8/z+7/4/CLeC5zTwmw6+UqD9Tt6jjXuVa1T54rxDIkKk1bsorLvMZ5ez39IcN8YPkFhir46VVmeQbpXmE51BOlrJFR0kb2uBUuI4DplMgX/49/4BH/7Q28lmbJ564kVOXrjMcxebzNfSVJqKcqVJKteP50GhmMWyTRzXRymN8l0M1WAsU+eNdw7zyjt3Uq4orlyt0t+f4p67diAMkz/7i6/yR38zz1333U7Gv8yf/ctfRqtmkEOIZq1C1WpYJlYmiytSvOK1r+cXf+knObB7hMVVh0/81Rf5r3/y32msziB8F6/RwA9hYLHwLnqbW+o7WQ3VIQ9RS20L0WbaE+vd1l6BQjS3sBkCECe4TApAaEdFIhUZBW92OSphj68hqdWb3Hn77fy3P/k9llc0q6tVqpUZvnb0KieX+iA9QMoyEcrDsi2076C1xHUdfA2WnUYrDyENNJKm4+PWS+wfrPKDD2wHkWdyRz/btw9TLjcp5Az+wW9/mnJqKw+96U4e/syn+Oi/+zWy+SxKqc7e6YBCxkqncITFO9/7w/z2P/1ZpAFff/IUv/d7/4mzx45g6ia+U8dvOG2fQUdAMyLSzxhLx6+RT4u2BsarptehviMh5KY4gTHwRzQS6IIBJpLtocbQvVLAIaTbcRV/8Lu/zcvvOkRptcrXH3mKR8/Xuaq2ky8U0E6NS6dPsrywiJnKIg0TpXxmr1xlfvoSvu+S7RtAKYXyfSwDMrkcU6tpHj9yiZftthjsKzJ1qUQqbVAs5ihm4JnTq3gKRnYeoF5a4OKJZ0llshG/JRAATINs/yj/6l/+GsODOc5PL/ORf/SvuHL6OGlL4NZq+M0GKswoBn0AMl6xJNLuFrnOWiR4Cluw8F4p0qigyHXyA4mu6k3rDOp8JTp0Yqye3RMltJaJ5tDgGUIIXNdneHiYg/v3srJc4wtffowjqynq5jYMv0mzUWdhZpa+4THS2RxmygriYyEY27YVf2ILqwuLzJ4/w/C2SQzDwFeaarnOrYe2YNlb+cPPPMu77yxxy4E9DA1voVZtcPb8IhevVKg0ppHiMve+5Uc5e+RxaqVFDMtuM38FjqCPnbZJpVNYSjFzeYalmatksxnKK4so1wlMkPbDUFjSIa9q1R9ooyjb+yTo0GtHmMx1SBOb7LkQ6+XzukDTnXbrTdEAuqvaFxXTeA9cx4oF5EhSyjClKxOzBcA0DVZXytx668tZWSnx2aPz6OJ+qqWgLl9dLTE4Okw2lw/h3nEjYhgGfYODGKZFaWEWO5tFCEE2l8IwJMW8SamZ5qlj02zLOZRLHucvLLG4VGG1skrNTyG0D3aRgf4sp59/hFQqE6SFw7DMTtmUaw12TO7h1bftRaQzfOlrTzF7+QKGCNLSbWrc0BHqzB+I6MVocSpKXNmq0cThgIkCl+j4DeJa0hC3J5tkAliHSVr1QAzpMJ1r4DQcmo0GruNgmgZCGu08v9t02L5jJ69/8A186fmL7Hn5A8zPLNF0FL7nYqfSSCHwHAchzZ4jXjzPA2ljptKUlpfJ5bLkcha1SoMLUytI7ZIuDHHq/DRDlmJ8fIgH7t/L9923jYefPktTFiiv1Jjcu4fpE09Rq6yGdYQWaaPEtkyeee4YKtPHG+47xJ6DN/GVh5+lVlpECoIqn45zAHbUdSTHIEgQA3XDJZLCQ0x4SKJor1kr2JxEkLhWKlJ0KENbH0yaNGoNbr37Ln79X/8b+kZGOfbcs2ENLNAI5XKF73/LOxmd2IXcupOJiREqVYellQYaiWlZ1EplTNumrz+N4/gE2lmElT/wlWB4JE8mk0IaFvVyGSEtmo6PZUqk0BgCaqLAzKVz7JsYAMNi5+QI5y5c5uiUS8aCTL6Ibq4wdfJZrFS6E74iMAyJQPHlrzzKqiP5O+94kLF9N/Glz38FvEZYWg7qF20G+FBjiQi/coffYA0HUEa7HNeZT3OtkeARk7spiaA4n3ECgxUN90TY2BlJUEjDxDVzvPrtP8KP/fwv47lumDFUpNMpjh09woWqz8jEBNVyhe3b+kmnLXbsGEYKQbPRpFDMctedO9kyVqCvL4VpSXylURps08AU4DUdDCNQp0sLC0jTQIS30leaTDrFrBrmG08fJ5sxqdaazF5dxPd80tk0q6UGfVtvxrSsTk4jrGEo10N7LsN9Wf7y4/+LR09O84qX38zY+ASO6wYHDzQrVVAaaRhxSLvuzFKIsYrrCNtJqxqqe8AlZZKLScQJrrsOXycTQTeGCo6NBorU81scP0RtVsReZAt5jjz5BMd+4v3kCkXGd2wnVyjSrNeQwsQA5spl+ib3UK81eeHoDJVKE+VqmnUHp+kGNQLLpqEEDbeTv/ccD8uSaAUzMytIGWiFVL6P1UsXKBSyWHYa11PUmz626dI/MsaJ2SWee/YsCzvG+foTJ/DsPq7MNxF2H4OTe8kVR6mXlzEsKyRxCN1W32N2doaDd9zNTTvHeeH0NLNXpzENIxAQpXnFOz/Eka99murKHOlsHqX9kJzKCJ/hhNkAK0xB61jjbZsAK8Q0JHHYPcvBWiTCQhFjIb2mCdA6AUXeoB/QcWx6pCqloFlvUCuXsNMpDMPEdRxmpqYQOgR3mAb1WpU3ve8n8VKTPPvcBVZLLp7rg/JoNDw8N/AdhJ1lfq7E8lIV122VdINCi2FZQQ5dSJTSSCGwbZvVxUXsfD+FdIP92zW2pXH8FBXPoHT1DLOzs7zw4mm0U8M2JLXKCvktB6ksnKeyfAlpmQGhu2mgtSLXN8gb3/VDfOinf4xzZy7yz3/r37Jw5RJSCJx6jWz/MN/307/F0MR+VucvU166CmicWg3Pc/GcJmYqi5nKolwnjBZ0B6MY2eB4Zk/EIXOJc9BR/EDisDZUDRQbBKDr9di9daSHTwjcpsOhO1/GPa95iK/+zae5ePIEruOSKxTaPQLK8ygMjDB58G5OXJjF83xM08RpegjtUyimKa9UkRKk1lRWqli22d4s0xAsLa0wkM7EsorKc0hnM8xfaVArreAYiv6cz9KqQd2RZPoG+MpXv0Jl4SqZfJFczgRpBE0vCAa23cLcuSfbBM/a97CzBe5/87twaqv81q//JhfPncPAw5DgOx5KaTK5PJWVFcy+nTzwE/+Gxz7+u8yffZJbXvcBcn3DNMslhnffzotf/ySXjnwBK1PoGkfTDh+jVGtC08UdHCsE9agFiI5G2Tw8gF4jHIgyd0lJs1Fn265J/tV//lP++i8/xczUFJZl8YG/9w84f/oMj3z202TyBeqNEjfd9WqUOUC9fhHLCpbqNptIw8BXgnKpQi5rYkiBacrOhDLlY5g2jaXLNIt9WOk0WilMU6JNg0q5SipXYOXKGX70Z95APT1IsVzjhcdOsLq0yIHXvYrp555j7uRxLOlT9psYqQyGbpAd2oOVHUQ1SwjDQvkumXyBp778Oa5cOEU2lyNrGniuwnO84H0tk/LCLG6tRNNJU2047L3v3ey+640M7boLr1EjnbZZXVph8fIpTDsdFIlim6sjSC4dwVuI2IyNeAZRd5NKRmjoYROiAE2SkFF3IU+jpd4Wevb5p5/msx/7czzXo9jfz/5bbubhz38e3/cCzWeneOVbP0jZyVGu1DBNI4BaNerYKQtfmNQvHaE/a2L0jSOU3wab+J6HJy3GvGm000AXx3GrFdKpFL4KnL7yapmtuwfI7tnH2TNXsXM5+seG0NoDZTJ/9iz1lUUcp4brK8YP3ks6n8dXBpXVKrWFk3hOAxBUVpYoL8+STufwXIdaqRSQTSsdwMgMSbNepl6rMnHoAfxmk1Q6TTo/RKOygu/7VEo1jn/pT1m9ciToTop2NidUd4f5PmJioz2ZMsIvqEUM9NopxYqN+QAbjQB1lyMQgfzqTgpSGiZOs8Gl06dJpdMYhonjODz99W+EoA8L329SHNnFvjseZG6hBtLAME0MQ1Ir18jls6zUXe63LtBXyLNgjJAy/DD5I/Bcl6ar2Fn0ub+4xPHmIKb2WF5aIVsoYJkCz/Hwm2X2beujz4SGMmg0IOtUufTiFapLCzjNKqlskXw+D4ZBujAamJfMCLmhXeT7+khns4xNHmDfXa9n5+2vYefLXsXw+A6unj0G2g9sudYYls3cheOU5y8ztP0gUpq4jotWkqUrlzn59f+XxbMPI61UJ0LoqvWLNu9FNEkU40WMtRBFyTdI9ByIzUsEdc6+G4EeZ3hr+QEGqUwmuCGhX5DKZMKFeQgrx/t+/EN49jBTF67QNzQScgkIVpaWKAwUaFZWee+OKsowOe8PYutWXA8Shes45AyHH7s9w9LiMtNiDG/mJL6RIlcsks1aXL14lS2qxB07Rpk6cZ6nnznO7KkrDOw4SLO2jGqUIT1I2hLg1KhVSqT7x7Fsm1RhCxMH7mX7LQ8ycfNrSA/vpVpeZfXqWbbuuZnh7fu5ePQxTNtqQ76sdIaFi0cwrH627L+L2QtnePGr/x+XD3+K+tIZpJXuaHqR2Dw6ULrYRLEYpjKOzBaxLqsk2Cw4L/mS4/41nUC6SBiE6GSrWjTtyvNifQBKeUHyp1LjLT/wNn7gnW9meWkVt7KIaUqkDIojvuvgKxg06+zdOcyeERPRKOP7CksoMoZiIG+QNhW+63O1IXhZfwU59RSZwS3sc05Rmr+KNE2Gxsf51COX+XcfP8KRs1VyRoHC1r24SmGkcqRtk5RlUfXzuI0SyvPbWRZTapZmZrl0fpozx88wfe4SZnYHO+95J6QGufUVD9E/NonnNMMijgSlSWUHGNl9C66rcGurLF14BFQNw852vH6hu21/uzVSdTKpsXJcZMQeOsAW6N4EWdH5zi9JANbjA+5dpRIxEIiODgqLpFU9z6FQ6Ofv/tSP0Gx6qGYF362FxRRNyjYwTYnnOmzNKgYH+zi0Z4zUygVcp4rhNyikoZgSDGRgcamMiWJ01w5+6tV9TKaWKMssb+07hz/9IsqwyebSbNk6yuiObfSPjmIa0ChXMO1skCCyPJQS1PwcnhzAbdSQQmCYJplcAYlEuw7N1VWmT7zIuRfOQHqUmp+hf3wXvudimBbK96mVVrjzDR9gaOIm6pUKqcIwqfxwwBGEiu9rgji6xXvQQku1R8q0UsOtjHuP29n1I9VJFG0aP0AHzqQTdYgILCnspRdhLgCtaDQauK6L8jWNeoM9e3azfXI79aaH12zQqC3TaPoI7ZPNBGQLjUqFPktz4eoSp2ZL3DamKFiKytIsxbRBzlCMFdIop4Fhp9k9Mchdd97EP3nfzbzh7nHGd2/n115pc68+Saq+RHlpEa00nudimBK30UCYNq5Tw62XMS0bmdtFueZz9dIi1UqTSrmK5/sU+vvpHxpiZGKCiV27KF19kXPPP83CUpPhvffjew718gqpTIFXv/fn2Xb7W6itLKN9j1yuwMDQMJ7nhmRaETXfbq/TiTmIHexAnDhUx6nUpV5TW3cQZZuECtaJNh6xltrQkZGwSmHbKfbsPUC5XKJUWsVxmqyulplfrTKyZZRM1mbxyjl23+1jWSa2ZdDfX+DquXNUUyZWqsBNW7dwx75x/utjy1x2XCrT5xjYupOhomBiJE/D83F9j2bNQUjBmw8N4miDVMril/fWePvpaX7nqZDYQmukkPiug5kGZY+y7GapV6qM9jvs3ZJhteYwc6lGNp8BrSgODFAc7AehMMwUw9v2M33iMcb330aquIXdd7yZ0ckDjO+/GyWLXLk0i20ZaF9RyFhsGR1l+sIJ7JSOZRajIZwWUfbQyJjdENotusI+HYPjr/dlbtbt1yTjUB2PBEJbpAQYCBqOw+59h3jNG99Go1rGkoKmU2VhfoFPfexT7NizgwG7ieVXqc6dwRvYQV8hQ2ZwkPHpF5m0mmzbvh9sC6k177k1x/+s1hj0llmaPUNjcIJt27cyXa+wz7Z49MuPcHlxmVVfU3ddSpUqjYVF9g8Pkht7PRV8lO8hTRvfqWNnbRxXs3vC4MfffT/333OQF45NUavCJ750mOculMmmJPPTDZTnMLh1Ak8rUn1DZPonqa6sYhiaidveQSo/yJUrq6BKWLaN7ykcz2PbcD9sGQioZlp9E12IHpEgkIwjiOKT00R8huIGYGLmZun/3kIQrWx2Jm1rAdKULC8tMnV5Bq19LNNCSoPcwASXppe4PL1AXz7LD7/v3dTqTXxxAWt5Fs8z0BnNYFFwdnaJgWKW5cUV5i5dYa9QqOEJXjGR4cTVeSoyz9SK4vj5BWYXV/mjj/4V05UqlmHh16q8523vZHz7JBd9iYVHyQ1MjVtbxU2l+fG37OPBV97K8NAIc3MVLl/12bljgtfes5fnzh1GyD6k0CzMzID0Gdq+C5kyGdq5H6deRfhlFDma7irabyKFxnNdbNumUqkzPjiOn7ZaQ+Hiqr6HUy1CiF1rYFZ0qKVIqnu9fh1HbKYGWLMwEGX0FB0alsAaWFy9MoVTr1DoG8BzXXylAnsoAyM1u1QNmhdMScp08Ro1bCEojmR5viFZXlA8/anP8qUvfxnfddlRyPL7//wfk+0f4J7+Ag3Pp9Kw0L7PO973PuawefqrX2VscACpFO94w/3csm8fLzxRZWV1FSudpVFtUC/PceuuXfyTX/sg//YP/oLPfO7PqdXL/PgPv5/xLf2cvwjNpk+haOO7dQzDYHVxmf6xMYx8gaGxQaaOHWX54hHSmQzZ0d3IVB++U6UwOIFSPs1GkwM7+zj6pZWgnCyjnJc6EULF0VItCF0Xc1xoLqK+gUi03pAA73xTBKCdkm1nsoK5eY7boBHCovuK/dxy80FQHp7no3TQVGmIsJ1bBqljHYYM9aaH30oqVZsAlGs+uZHt2L7HZH8f+XyOaqPBuG1QdzVmymA4Ewid41T4u+99M5XX3EW6UiFnGQwVM3z27Bx1L0u52mRo11aOn3sesz7LHXvvZaXk8siTh3nhzGXymQz/6b//D0aG+knbcPN2g+mKTyqdw/dd3GaFyvICY/19SNPCTgvqS1cobp2kfvk5dGGMwW2HECiWlmvs2zHI3q1ZTp89j22ZbQ7EGFNWh+O+rUVFbCp96+SjhSPR5fmJdfAa5uYePJG+gA6USWuNYRns3bmD/Xv3csftt3Lfy+/k7jsP8ft/9D954vBFin25gKKl5S20HBzR6Sm0pIyBJaqVMqZp8ss/+l7u29bPwMQ4hcmtyEyGogTTNMMsYhDsSNdhJDcGSxbScZharvP81RpTU4uMv+wu5udLZJw5fv5n3sKp8/P8yv/1h5yfmmXnjq2kUhYXL17k8aee5u1vfRMfMAx++0++gJsbIyWbQd1hOIdA0mw4bNl/B16jzPL0BfoGtzN26G5mz52gZgyTzWf52fe/nOXZs1y4OEU6kwp5i42wLzHSoRydd0Abh9KdbY3S867RX9Hrx5sqALHwT9LGuGsteM8Pvp93vvUhDt28m/7+PK7rYlsmd9y2h4efOoVSmfCgJVIqhAhAE57nYppmtxSHtDEKSXFkjLvu3o2XSsFwHzKdQaYtsC3Q4LkeUmukn8arp1C5DEKCXaqRP32YoYO3YNg2cy88xb//yLuw0/Cz/+gXGR8fpdhXJJvNYBgGAwODnD5/Ca0Fri94873jfOUbTzG3XCaXzuCU5/CROJUy9mCBnfe8gfFDNXLFfsqzF1k++xyp/nF+7O0/RJ/d4I8/8WlcV2GZPr7fCIGgRjC9RMrOLIOkzV8TmEmMT6AnWijhZG6aAOhYyakDZRYyaOs6dHA/Qqb54leeJ2UbZDMWg4NFUlYq6JL1g0yGDJsgPeGRy6TpGx5i+soMdsrqvE8U2qw0p1caOP0FjFwBbZpo2+LKucvUV1bQlSrN6Vl0ymb7g/fSNzIMpolfKXP4b5/iYv8eMvlRzv3tF/j1n7iX7TuG+Pd//DHGx0fZtWsHjaaD53lIIUilUlSrVZTv8zdf/CqvvPcefvG2O5hZnOYP/sPHEVqRShlUMbh67iq5ooUhfZYvvEDp0guMbRkjnTZ54usP8/W/BWGM8LYf+llKpWVKKwtUSgvUq2UatQq16mqQHGrdJB3trEo6eToyHFP34ARaWzNscndwBNaEAClQyqdWq7G8vMzIcB+WZaB8KFerXLq8iud55DIZmo6LGdK5CCOYRGqaJn19eRqNflYrla5htQETiGKuCscWqtyxf1eQ5TJTnPvKwxQbHhMT45iZHMvaA8OmVClz7PBpps4u8ZlTiv5XHeLIp7/AW27exvJqjbf+0EeYW6jQP1Bgdm4ewzDJpMICjRAU8lnOXzjP8VPneeNr72d0JMuBA3fx1FNHObtU49ILT6GExEwNUjr1JFuGCuRMkx0Hb0YYNggD39fkcwamDDTewPBWmo5Ls1HHaTbwPYdqeYnnn/hMwEsQ2+A41RNdcIAIjd56kYB4SaDQXo3GibBVd6ZwBdAlk5/68E/w7ne8CbRHvd7E8xUDfXkmJoYYGurjzJlLzC2sYBghXwWKlGVRLOSZunyVbC5DLpOhUqsjW0MWwvdUSpHNpvjkF17khSOXWJm+hFspM7BzK+kD+0jv30l5IE+5b4hnH3mWv/3iYRadLVR8mxVh8eILZ1g5f4p92wc4fvwsTx1+kYltW0nZKZTnU6tVkdIImUVMlhfnefL5F5Bmig+86zWMbxkBofjJn3grzz71NKemlqhePsbipZNsHUnzMz/2FraM9JNPm3jNGr5TxzIUWntoJPV6nUq5hNQOuZTB7slRxkcHUNicPXUE7Tc7CfsoC3oMIRSZO9ijD1CsA+ozX0J81+1fJCjedEhGoAHLNPjo//wLmk2D++69n3qjgmkYWLbF1vEhhBBk0ik818FLpZC+wlAS1/TxPA+lFLNzSwwN9JO2bZqOgxQylidRvkL0DfKpC/187KuHacx8gslto/zU+7+fT3/5k7zuvrv524ef5ujxE3zg/T/AxFiafCbD9x/ay9987lH+8OlZvvRolWa9ytjoILXqKtlckb7+AfJ+AcdxaDSbeL5mcaWCpyX333UTQ4P9+L5m9+QY01dWyabTLF48wcTWLVRmrmIbBrcc3M7+vWAbJp6vmJ9fZmZugauzK3z2y09i5/rYu2sb99y2m0I+SzqV5tylWc5dvILvOSFHnEF0eoqOFngEdE/bThz5mpM7xCbhAUQiFGgr6EAi5+fnuefuu3nNa1+FbUkGBvro7y+QzaapVBusrtS5MHUZgdHGEnq+j2mZZDJpavUmxUIWz/NwXDdG7SYE+FqTy1gUdu1n+6E7MOwUZ85NIYTJUDFFMdtk++QQt9y2l5smRxjtS/Gmt76BXC7L0OAgpXKZK3Nlsrki2VyBdCZHo1ZHGhLDMKhUa9SqNWqVZZQOoOd/90ffSrFQYOfkMLZlc+XqEvv2jHPy7DT1hkcqk0YpnyeeOc6Zs1PMzi0hhGZ4qMC2bVtI22kee+J5EJJ9uyfJZVMsLJV49uhpHnniMGfPnWV18VLQ1xjhR9S9wH9J0G10iOZ6oN7NjQJ0J25t/yTIUqRSNjOzsyjlkc+n0Tpo2KhUPJp1j2Kxn758juWqQ0qmAkiXFCwsrtDfV2BkuB/P86nW6u2wkHY7FXg+ZAyHy49+nsn7Xs99b3sXs+eOk/ev8Csffjfbdu3A6suD46BcxeEvPc7JI8fYf+shin0F3v2WV/CNx49jmMUAwSMl/QMDaK1wmi71WgnXqaO0xHWa/MxPvJex0S2MjBbJF7L4rs/gQIY7b9/JRz/5VZaOXSFr29x68y5GhwY48sIpnnz2BI7rkUvbDA0W2TI6yNJqCUyHx54+zP+em6VcLtNwfNKZDCPDw6RzA1RWrmCEqREVY1sX3eRsdBJJItIdJNikKGBNSdKJ1qXWsObwTaQMqNJXV0o0mw3yhRye69NouJTKNSzLYGJ8hLmTF7CxUL5CaYkpDZaXS5RL1ZAbKIgq2k0VoapTSqG0zZBZxzv9KCuWz8vGDX7jR15DOpNiYWaOTNWhv5BFmpJb77qZJ587h7jtEMViGitlMzpcYLniYxoibN8ONFi9UadcWkAIk8H+Id78A69nx7ZJanUPrQ2aTYdMysZxFH/5vx7mkSeOMTQ6zvLyCnsnR/i5n/5BypU61VqTs+enOfzCOU6cPMfFqasU8ikWFkucLdWwTANpZbn/jv287sG7OXdxjuPPf73dSqESg7e6+BfbM6d00EauxPr9Oi/FBxDr4AN01ENvkRgKia8U5XIN05SMDGcpFoYQwmB+fhXLlGQyJucuzDG+ZYTDL55BaY3yFVJpXBn0DnoKZFgubeH7Rdhj1/o8juty4OBu9kzuoFxdInXTDpan5tiiBTWtcfvr+Pk8xXyKmRfPcvrkHOnDczSrJYSQZNI207NLZNJWu4ur6bgsLCzxjje/gVfffy8p22Ln5CjZjEEuF/AP+D6sVso0XYeDN01SLKSpV+ukbfjslx7n0vQc+/ds5dabdzM6OsQDr7iTV957e9j1q/jzj32WRw6fhcYq0s7j+4pvPPYsR46ewHcqIQdzfHRYK7ciEjiM9ozkNQkkk1d40zKBcRXQ5rvTCtO0+Re/9Rv8ws99CCEEtVqTer3J7p1bGBjI89iTx6jX6wwNDTPcX2R+pYqdskMVJ1B+AKxUIaxbCIEhRZgskmEGLbCNiwvLzM/Os2NyO7X0MF+/XGFs8Qpuo445VOa5M7NkhEO5AZM33cbjjx2mv1igUa/y1LOnyOUL1Ko1tPZpNOo0nCYvu2kX73rbW8hksmwZzbN39yC1WpNqrcnJU1coVRpksyavefA2Ll26iu8r6vUG6TTccvNeGk3FZ79ymP/xl1/F9xoUill2T+7gpr3b2b5tC02nCVrjS4lyazz55BO4rksmW8CyM7jNWkid24HVr6mRRTdCPJ6o69YcmyMAumfnASokefjSl7/OseMnOHTzAW45dJAD+/awZ/dWPvWZb7C86jEyMsrS0iq5jMWJk5cZHBxFGAYyDAtbzpg0Awi41hKpBEIGfL+GFjhNhSnhzMlTnDlzDgTki31YVor+fIZdfj8HXvlKqrU6/swsJ6cuMLewhC0FlUoJpWo0ay6NRhXbkrz8ZXdw84F93HHrrVimolxawrbqfOPRGSZ3jHLx0gK7dk3QdKp84YvHWVp8hF//7d9jYUVhWxYjg1ne/n33UchnaTR9pq8ucf7iDFdnZplfXOVTn32EUrkMCNxwYIVtZyn05UinMwwNj3NkZRr0QodPSYgOm6heIw+vu3V1qy1D6G4fYPMYQnrBhEVgnxuNJr7v4/vB5uycnGTPnl089/xx9u/fSyqV4cTJF1lamiOTyZPJFEmns9ipoH3LtFOYpo1pWkjTwJAG0jCwTBPDNDGNICzM5Wzmpy8ikAwNDpDPZ7AsO3SeJL4S1BsOjUaTlZVlVlcWuHTxLEtLM+RyuXBqicYwTYaHRhkb3cLdd72KamWGX/j7f4c9e7ZxZbrExz/1CR597Ajvfffb+ZP//F84d36Ggf48ExNbeMubX8eVK/O87rV38+CrX87KagXXcXFdDyEE8/OrNJseWgheOHaOP/+LzyPTGV513518+eHnUUqTsm2Kff08//hfU129ijSszsCsMOsXZQmKNoL07MdZJ2u3ub2BotsrkVKSz+c6P1WK6avTXLh0kWw6zZNPPYrWGtuysG0b123QbFRpkSlIaWLZNnYqSyqVJ5XOkkplsOwMlpXCtCxMy8SyTHzPYXBwmLGxUcqlVRwP5peWqFSrlEur1GoVqtVV6rUqzXoF13OQUlIoFALkbuj4KaWZnr7E1NQFnn7mSWr1BhenzvPAq+/n6tVZ/uN/+TOKfQPccmgf73vv29i3d5KtW7aQSqfxPI+xLcNYlsX8QolM2ibbl6Jec/CUwclzpyjkUuzZNcHuHWOkbIts/wAD/f34fjCworI6w4XTT9GoLQUV0XYFSMVZwbRY10Nbb15gu3FsszSA7m4B7JAqJZpCAhbvMIHTsuFaRz5oXE8FPL06hFcLDGlg2SlsO4udzpJJZ0ll8tipDOlUGssymTp7CmkKGo0qjUaFRr2Cr/xw4odEGkGBSSsVKVsTW2ubq0gIyuUKjuthSEl/X4FG0+G//cc/4J3veIilpTLfePQ5BvqLHLxpF8PDfUGDqgeXZ1aoVOpobTA1Nc1Hfv03SWfSTE5uZ/u2bRw7PcNqpUGjusjKwjSN6iK+GzS9CqOD7A1g/CoyW7jDs6zbI/Guk/JXfFNIouLxaHSMnBBxXaI7A3sQuheONELRKDql0RbjhlaqjZeTwsC2M5iWjdOo4fkuSvlBZU2IkHiiRfIYoakTPQATbY2q2r34UsqAE0hplFY4joOdyvKFT3+Ml922D9/TnDh1mcMvnGNmZhqtmmzfsZ1C3yB9fYNYlsEv/dKv8MwzT5BKZXBdD8NMk8vncRtVfN8Nmz4C6rkOxCfKraDjqv8GOZ61uG4NsLYxiJEXRweCteBMoousNNbL2GEalR0MQLS7OYFyicGhwhkArSmcEsAQkSniLaGJJ6gERugZh3zAUS2mW1w+kVC3vYYgr1EuVbnrzjt49zu/n9NnznHuwkXOnrnA3Pw8tXoN07DIF/KMjY4Bgqmpc6TSNijRnmzu+V6QAW1DgjqTQKJt3K0ESxTho3vlA64TwLE5PIGJ4dGxg1aRU25ToapO+VIHSNf237dGvLdo3KWOEIuICMtIlIQqPJ1IF3KnLV635xeLmKCGhE1RoYi0wevkeFaRoOAIEcSNZoNarYE0JKZhYlkGtm1hSCNgKPF9XNcBgnKy0pE5wWF7VgAG7RBm6jCEjqZ2g9k7Ok7ErsSNTY67YSdQbMBNbNWwRfRGiRj2Xbch453hibH2qBagNEIxg0j2HERxdCBbJiMylr11bwJnT3a0goja/CiTTQjEaNvcuI1QWpFOp8lmsgE7mdZtRjDthwIvwU6lAyYRpWIbFwinbpvGJLl2nFZPxdu7Nmdy7MYE4JoUQDpSjkz8TnQZdxGDMLWGPwZqX3S7r62BUVpH+ARVJ+ed8EFEzP/QxNrpWgfa4uWJkFsGdHUhIE10kbYT5wzvqBOlNEp4wSuU7gy0ENH389s/15EWCSHizKi6zQkdrKczNib0opKf8QaH/IR8IzcKAuyVDEgMi042OrQ9QE3XFLHWwerO+LQOGiZKM5ego4tg4lrOpU42Wra4+ISI8n53auw6imnXkXnDokfzqwzqEjJCcC1kN2JHd0xgDDMRnZYdMy6SzqgYER+4GoWHC27w8NmM1jDRGxDYRWArYuo6DmhIzOvRRG5a9DmaCIV/jCWjPRVYJCoj0YgjtK3t8fShGQgAqDLxd3EqVxFOPo1y9olWR05k0IXQLSJIYhPSW35IZya4is4/iQzOFIn7lGwEFbEmm+vL0PX+2pAAaH0NIGJ7sXTNC4pvbMSehhulu1RIAs0Y3hyto9pCt2+ajmGSOlXCDnJetG9cqzehrXp1Z3xKIC+yPYgqrst6rFJHfh4haNQxrzjJC6h71vLbk8qi76ajwk2sPyCqVda/n2JzTMDagJIOi5UUvc6wR4tQK5Gh461OndudHCrdkdXk7YGoKpft29KJ+EScwSxJwiyi+MLoze8eRS8kPdhQIcrgoDtTMiCcM9Ce+BHFdbXzH6qtOAW63eoV/nmIBhbxdUdRQOLGVYD5EpR99+Yg2sTGHSqj6Na29XYnzBHEHCshohsjQqdXtFVoy2JFUE/hBZCdqIHuQXlirb2I3FoRa6vT8Xsh6CByesCrhVad5g3RGUvXVrDt1wRSpENhlSJ4nxbFa3uQZWTAtk4Kd8T2axGZAXQDJvwGq4EJ9StFe25f8MEjdevwYHUE2tyKt2W7AyaSSJIRZ0fIdqEmCooUEXh4jIYQFVNbIpxXKLpa12OSFOHgjDRkRK5e60YKnfB7RJTkWibwkjpCCB11hWQnQ4roPTAj5qyGF6gVca0L9WRN7Gbcmb3RcrCO3zitu52wzrxA0fbodWsAgoiEkYmRU51hVzqOfWwtXnU2SScyjKI9YzBUqzquPTW6Sz1EUwy67S7KML4XndCtlVgSHf8jlp+IHBaJYVjt92/l7lXHoeg09bYiEh31f2NjQFv7KK4nFay75zFsIh4g4o4lx9JEbUJ0qHNMo+r1nU6liUVpdIef3VMJdWQGYfRPRBeLmtCiB9RSdA64PeE0AX8nScEm2w6l6FGp01HoZBLQm5zvk6z5txDXemMV2msLg9jcsXFJn6TL9uoeqoj4v7lW2VlHfMgNZCq7OJdFj3XqCFqmB54hKZFiXR9Jr+ubiR57JTRrzn14Scm5axftw+zrpvgAa4SMYv3soVhDaNZ6nhDdBxYFQohkzinhgsYDX90jXI08Q+s4va2ma46BZk1C79gtv9GT1Buw9Pq63yvOKGlej5YXbAAZLK494b3H/q+dY+g1OTxy0K2sYXRcfexNWuFjIhMXwpXoPXONeI0hGqGwziR7vd7shB7RmdiIbIgbC/W7bo5+aahgca01i42pps7gg3XdiQhHcbxM2uqUbdVGYlnFaAmv7Wckhv7FqFPWgczohHfbImHUev0QW1yfRttIqf0lx2c9xjUnO0c3tTt4I8sXG5tkEi/E6G4Hct2oJHHmLanvTDEXnTy9TqCB2rAEHatf0OXpi+v+/Fqv9zux4X3akNrXvVFaya5Rc3OOvsfUL/3SxERs4CIJcZ3SGO2QEYk1i3WC5l6s5z0HMeh1nrWxdV/LdMSA9+I6LproZb8732yCAIjryEBu8pj6l/I2G4qdde/XafHN+1zihn7d45ZHKxlRfmgZC6U3BRW86ZHEdbzft3Jta71XzDHV38b1Cug1HUK0ZjVo0RWqyY0s+lt5+Nf7fuI7YF1Jlnz9zVxBLxsZLWzFeIaTRatIRSnGE/itPuHvtq+e1VyxBmt2j1HuGxFYsVaoKLq9WqHXcbQ0a+VGOwsMS+Aq4gNshmrS38WytP7aexy21htSQ2ItAUqmJWMUMCSSKslxIHTd5G5ZSJTVRVdoFMw+2ExV+i31E64nA3aja29jGEVvxq2kRkhudhKdFL3YQncLA5J4JShxwrrH7RdriLReZxz95kQB3557L8S3RitsNCPXFsgW8DOaMGqXcFumWHS30cXgdUlbvkYcTxwK3zMME+uPEpffXfc+6fRc6+iu93fxfRMxVPN6el53WLzREQUQIXGK8roKnXDYRI8MiL6GjY86HPoln4+5uaeiN09rCB3HG3Sl69Y5z1gVrzMoSShBFP/Z3jwlutjN21n/9vw+3ckQxqG63evqql+oDQphHOG8ppu3YfMXHeDd23HcPAEQ3ZCptRtKxNp7IYh3m+qo7U2GNqorPOqkkBPTl1swKuKoXRSRQUq9Q61Y82VsBrboFkYhexx2Z2T8xjRm8Pr4UBeViOvVGhdPri8M0X3V8P8DkSDy91SzgEkAAAAASUVORK5CYII=' }
+      { id: 'formal', title: '正式临床版', titleEn: 'Clinical Formal' },
+      { id: 'maid', title: '累趴女仆版', titleEn: 'Weary Maid' }
     ];
 
     const UNIFIED_CAPABILITY_BADGE = '一把 Key 自动覆盖：语音 ASR · 高清 OCR · 病历生成';
@@ -2988,8 +3185,141 @@
     }
     function pickLang(zh, en) { return state.lang === 'en' ? en : zh; }
 
-    // ==================== ClinicalReminderEngine (1:1 Mirror) ====================
+    // ==================== ClinicalReminderEngine + RecordTimeValidator (1:1 Mirror) ====================
     const HOUR_MS = 3600000;
+    const MINUTE_MS = 60000;
+    const BACKFILL_AFTER_MS = 30 * MINUTE_MS;
+    const FUTURE_TOLERANCE_MS = 5 * MINUTE_MS;
+
+    function formatRecordTime(ms) {
+      if (!ms || ms <= 0) return '';
+      const d = new Date(ms);
+      if (isNaN(d.getTime())) return '';
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function toDateTimeLocalValue(ms) {
+      if (!ms || ms <= 0) return '';
+      const d = new Date(ms);
+      if (isNaN(d.getTime())) return '';
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function fromDateTimeLocalValue(val) {
+      if (!val || !String(val).trim()) return 0;
+      const t = new Date(val).getTime();
+      return isNaN(t) ? 0 : t;
+    }
+
+    function applyRecordTimeToDocumentHeader(content, recordTimeMillis) {
+      const body = String(content || '');
+      const selected = formatRecordTime(recordTimeMillis);
+      if (!selected) return body;
+      const lines = body.split(/\r?\n/);
+      const headerLimit = Math.min(8, lines.length);
+      const re = /^([ \t]*(?:病历书写时间|病历时间|记录时间|书写时间|Record time|Document time)[ \t]*[:：][ \t]*)[^\r\n]*/;
+      for (let i = 0; i < headerLimit; i++) {
+        if (re.test(lines[i])) {
+          lines[i] = lines[i].replace(re, `$1${selected}`);
+          return lines.join('\n');
+        }
+      }
+      const trimmed = body.trimStart();
+      const isEng = trimmed.length > 0 && trimmed.charCodeAt(0) <= 127;
+      const header = (isEng ? 'Record time: ' : '病历书写时间：') + selected;
+      return body ? `${header}\n${body}` : header;
+    }
+
+    function validateRecordTime(p, docTypeId, recordTimeMs, markedAsBackfill, enteredFromHistoricalPending, nowMs) {
+      const issues = [];
+      const add = (code, level, messageZh, messageEn) => issues.push({ code, level, messageZh, messageEn });
+      if (!recordTimeMs || recordTimeMs <= 0) {
+        add('INVALID_RECORD_TIME', 'WARNING',
+          '病历时间格式无效，请使用 YYYY-MM-DD HH:mm。',
+          'The record time is invalid; use YYYY-MM-DD HH:mm.');
+      } else {
+        if (recordTimeMs > nowMs + FUTURE_TOLERANCE_MS) {
+          add('FUTURE_RECORD_TIME', 'WARNING',
+            '病历书写时间晚于当前时间超过5分钟，请核对设备时钟及所选病历时间。',
+            'The record time is more than 5 minutes in the future; check the device clock and selected record time.');
+        }
+        if (p) {
+          const admission = p.admissionAtMs > 0 ? p.admissionAtMs : (p.createdAtMs || 0);
+          if (admission > 0 && recordTimeMs < admission) {
+            add('BEFORE_ADMISSION', 'WARNING',
+              '病历书写时间早于患者入院时间，请核对入院与书写时间。',
+              'The record time is earlier than the patient admission time; verify both times.');
+          }
+          const ids = resolveAllDocTypeIds(docTypeId);
+          if (p.surgeryAtMs > 0 && recordTimeMs < p.surgeryAtMs && (ids.includes('operation_note') || ids.includes('postop_first_course'))) {
+            add('BEFORE_SURGERY', 'WARNING',
+              '手术或术后记录的书写时间早于手术时间，请核对手术与书写时间。',
+              'The operative or postoperative record time is earlier than the surgery time; verify both times.');
+          }
+          if (p.lastTransfusionAtMs > 0 && recordTimeMs < p.lastTransfusionAtMs && ids.includes('transfusion_note')) {
+            add('BEFORE_TRANSFUSION', 'WARNING',
+              '输血后疗效评价的书写时间早于输血时间，请核对输血与评价时间。',
+              'The transfusion outcome evaluation time is earlier than the transfusion time; verify both times.');
+          }
+          if (p.lastRescueAtMs > 0 && ids.includes('rescue_cpr_note') && recordTimeMs > p.lastRescueAtMs + 6 * HOUR_MS) {
+            add('LATE_RESCUE_RECORD_6H', 'INFO',
+              '抢救记录书写时间超过抢救结束后6小时，属于补记；请注明补记时间并据实记录。',
+              'The resuscitation record is more than 6 hours after resuscitation; document it as a late entry.');
+          }
+          if (p.lastInvasiveOpAtMs > 0 && ids.includes('invasive_procedure_note') && recordTimeMs > p.lastInvasiveOpAtMs + 8 * HOUR_MS) {
+            add('LATE_INVASIVE_RECORD_8H', 'INFO',
+              '有创操作记录书写时间超过操作结束后8小时，属于补记；请注明补记时间并据实记录。',
+              'The invasive-procedure record is more than 8 hours after the procedure; document it as a late entry.');
+          }
+          if (admission > 0 && ids.includes('first_course') && recordTimeMs > admission + 8 * HOUR_MS) {
+            add('LATE_FIRST_COURSE_8H', 'INFO',
+              '首次病程记录书写时间超过入院后8小时，属于补记；请核对临床时间线并注明补记时间。',
+              'The initial progress note is more than 8 hours after admission; verify the timeline and note as late entry.');
+          }
+          if (admission > 0 && ids.includes('admission_record') && recordTimeMs > admission + 24 * HOUR_MS) {
+            add('LATE_ADMISSION_RECORD_24H', 'INFO',
+              '入院记录书写时间超过入院后24小时，属于补记；请核对临床时间线并注明补记时间。',
+              'The admission note is more than 24 hours after admission; verify the timeline and note as late entry.');
+          }
+        }
+      }
+      const backfillReminderRequired = !!markedAsBackfill || !!enteredFromHistoricalPending
+        || (recordTimeMs > 0 && (nowMs - recordTimeMs) > BACKFILL_AFTER_MS);
+      return {
+        issues,
+        backfillReminderRequired,
+        backfillReminderZh: backfillReminderRequired ? '回补病历时间提醒：请核对并确认所选病历书写时间与临床真实节点一致。' : '',
+        backfillReminderEn: backfillReminderRequired ? 'Backfill record time reminder: verify and confirm that the selected record time matches the actual clinical event.' : '',
+        isSaveBlocked: false
+      };
+    }
+
+    function compareBedNatural(left, right) {
+      const a = String(left || '').trim();
+      const b = String(right || '').trim();
+      if (a === b) return 0;
+      const rank = (s) => {
+        if (!s) return 3;
+        const ch = s[0];
+        if (ch >= '0' && ch <= '9') return 0;
+        if (ch === '+' || ch === '＋' || ch === '加') return 1;
+        return 2;
+      };
+      const ra = rank(a), rb = rank(b);
+      if (ra !== rb) return ra - rb;
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
+    function isSameLocalDay(tsMs, nowMs) {
+      if (!tsMs || tsMs <= 0) return false;
+      const d1 = new Date(tsMs), d2 = new Date(nowMs);
+      return d1.getFullYear() === d2.getFullYear()
+        && d1.getMonth() === d2.getMonth()
+        && d1.getDate() === d2.getDate();
+    }
+
     function evaluatePatientReminders(p, nowMs) {
       if (!p) return [];
       const evidence = [];
@@ -2997,7 +3327,9 @@
         if (!d || !d.text || !d.text.trim() || countPendingMarks(d.text) > 0) return;
         const ids = resolveAllDocTypeIds(d.type);
         if (!ids.length) return;
-        const ts = Math.max(d.updatedAtMs || 0, d.createdAtMs || 0) || nowMs;
+        const ts = (d.recordTimeMillis && d.recordTimeMillis > 0)
+          ? d.recordTimeMillis
+          : (d.createdAtMs || d.updatedAtMs || nowMs);
         ids.forEach(docTypeId => evidence.push({ docTypeId, ts }));
       });
       const completedAtOrAfter = (id, fromMs, maxMs = Infinity) =>
@@ -3009,7 +3341,7 @@
           .reduce((mx, e) => Math.max(mx, e.ts), 0);
 
       const out = [];
-      const add = (ruleId, severity, dueAtMs, titleZh, titleEn, targetDocTypeId) => {
+      const add = (ruleId, severity, dueAtMs, titleZh, titleEn, targetDocTypeId, detailZh, detailEn) => {
         const remHours = (dueAtMs - nowMs) / HOUR_MS;
         out.push({
           patientId: p.id,
@@ -3020,6 +3352,8 @@
           remainingHours: remHours,
           titleZh,
           titleEn,
+          detailZh: detailZh || titleZh,
+          detailEn: detailEn || titleEn,
           targetDocTypeId
         });
       };
@@ -3027,41 +3361,51 @@
       const admission = p.admissionAtMs > 0 ? p.admissionAtMs : (p.createdAtMs || 0);
       if (admission > 0 && admission <= nowMs) {
         if (!completedAtOrAfter('first_course', admission)) {
-          add('FIRST_COURSE_8H', 'VETO_RED', admission + 8 * HOUR_MS, '首次病程记录', 'Initial Progress Note', 'first_course');
+          add('FIRST_COURSE_8H', 'VETO_RED', admission + 8 * HOUR_MS, '首次病程记录', 'Initial Progress Note', 'first_course',
+            '入院后8小时内完成首次病程记录。', 'Complete initial progress note within 8 hours of admission.');
         }
         if (!completedAtOrAfter('admission_record', admission)) {
-          add('ADMISSION_RECORD_24H', 'VETO_RED', admission + 24 * HOUR_MS, '入院记录', 'Admission Note', 'admission_record');
+          add('ADMISSION_RECORD_24H', 'VETO_RED', admission + 24 * HOUR_MS, '入院记录', 'Admission Note', 'admission_record',
+            '入院后24小时内完成入院记录。', 'Complete admission note within 24 hours of admission.');
         }
       }
       if (p.lastRescueAtMs > 0 && p.lastRescueAtMs <= nowMs && !completedAtOrAfter('rescue_cpr_note', p.lastRescueAtMs)) {
-        add('RESCUE_RECORD_6H', 'VETO_RED', p.lastRescueAtMs + 6 * HOUR_MS, '抢救记录', 'Resuscitation Record', 'rescue_cpr_note');
+        add('RESCUE_RECORD_6H', 'VETO_RED', p.lastRescueAtMs + 6 * HOUR_MS, '抢救记录', 'Resuscitation Record', 'rescue_cpr_note',
+          '抢救结束后6小时内据实补记。', 'Complete resuscitation record within 6 hours.');
       }
       if (p.lastInvasiveOpAtMs > 0 && p.lastInvasiveOpAtMs <= nowMs && !completedAtOrAfter('invasive_procedure_note', p.lastInvasiveOpAtMs)) {
-        add('INVASIVE_PROCEDURE_8H', 'VETO_RED', p.lastInvasiveOpAtMs + 8 * HOUR_MS, '有创操作记录', 'Invasive Procedure Note', 'invasive_procedure_note');
+        add('INVASIVE_PROCEDURE_8H', 'VETO_RED', p.lastInvasiveOpAtMs + 8 * HOUR_MS, '有创操作记录', 'Invasive Procedure Note', 'invasive_procedure_note',
+          '有创操作后8小时内完成操作记录。', 'Complete invasive procedure note within 8 hours.');
       }
       const grade = Math.max(0, Math.min(4, Number(p.operationGrade) || 0));
       if (p.surgeryAtMs > 0 && grade >= 2 && !completedBefore('preop_discussion', p.surgeryAtMs)) {
         add(grade >= 4 ? 'PREOP_MDT_GRADE4_BEFORE_SURGERY' : 'PREOP_DISCUSSION_BEFORE_SURGERY', 'VETO_RED', p.surgeryAtMs,
           grade >= 4 ? '术前讨论（四级MDT红线）' : '术前讨论',
           grade >= 4 ? 'Preop Discussion (Grade-4 MDT Redline)' : 'Preoperative Discussion',
-          'preop_discussion');
+          'preop_discussion',
+          grade >= 4 ? '四级手术须在术前完成四级MDT讨论。' : '二级及以上手术须在术前完成术前讨论。',
+          grade >= 4 ? 'Grade-4 surgery requires preoperative MDT discussion.' : 'Grade 2+ surgery requires preoperative discussion.');
       }
       if (p.surgeryAtMs > 0 && p.surgeryAtMs <= nowMs) {
         if (!completedAtOrAfter('operation_note', p.surgeryAtMs, nowMs)) {
-          add('OPERATION_RECORD_24H', 'VETO_RED', p.surgeryAtMs + 24 * HOUR_MS, '手术与介入治疗记录', 'Operative & Interventional Note', 'operation_note');
+          add('OPERATION_RECORD_24H', 'VETO_RED', p.surgeryAtMs + 24 * HOUR_MS, '手术与介入治疗记录', 'Operative & Interventional Note', 'operation_note',
+            '术后24小时内完成手术或介入记录。', 'Complete operative note within 24 hours.');
         }
         if (!completedAtOrAfter('postop_first_course', p.surgeryAtMs, nowMs)) {
-          add('SURGEON_PREPOSTOP_24H', 'VETO_RED', p.surgeryAtMs + 24 * HOUR_MS, '术后首次病程与术者24h查房', 'Post-op First Note & Surgeon 24h Rounds', 'postop_first_course');
+          add('SURGEON_PREPOSTOP_24H', 'VETO_RED', p.surgeryAtMs + 24 * HOUR_MS, '术后首次病程与术者24h查房', 'Post-op First Note & Surgeon 24h Rounds', 'postop_first_course',
+            '术后立即记录首次病程并完成24小时查房要素。', 'Complete post-op first note within 24 hours.');
         }
       }
       if (p.discharged && p.dischargedAtMs > 0 && p.dischargedAtMs <= nowMs
           && !completedAtOrAfter('discharge_record', p.dischargedAtMs)
           && !completedAtOrAfter('death_record_discussion', p.dischargedAtMs)) {
-        add('DISCHARGE_OR_DEATH_24H', 'VETO_RED', p.dischargedAtMs + 24 * HOUR_MS, '出院记录或死亡记录', 'Discharge or Death Record', 'discharge_record');
+        add('DISCHARGE_OR_DEATH_24H', 'VETO_RED', p.dischargedAtMs + 24 * HOUR_MS, '出院记录或死亡记录', 'Discharge or Death Record', 'discharge_record',
+          '出院后24小时内完成出院记录。', 'Complete discharge summary within 24 hours.');
       }
 
       if (admission > 0 && admission <= nowMs && !p.historyConfirmSigned) {
-        add('HISTORY_CONFIRMATION_48H', 'QC_AMBER', admission + 48 * HOUR_MS, '病史叙述确认/签名', 'History Narrator Confirmation', 'admission_record');
+        add('HISTORY_CONFIRMATION_48H', 'QC_AMBER', admission + 48 * HOUR_MS, '病史叙述确认/签名', 'History Narrator Confirmation', 'admission_record',
+          '入院后48小时内完成病史叙述者确认签名。', 'Obtain history narrator confirmation within 48 hours.');
       }
       if (admission > 0 && admission <= nowMs) {
         const isD = (p.caseType || '').toUpperCase() === 'D';
@@ -3069,40 +3413,96 @@
           add('FIRST_SENIOR_ROUND', 'QC_AMBER', admission + (isD ? 12 : 48) * HOUR_MS,
             isD ? '首次上级医师查房（D型12h）' : '首次上级医师查房',
             isD ? 'First Senior Round (Type D: 12h)' : 'First Senior Round',
-            'senior_rounds');
+            'senior_rounds',
+            isD ? 'D型病例须在入院12小时内完成首次上级查房。' : '入院后48小时内完成首次上级查房。',
+            isD ? 'Complete first senior round within 12h (Type D).' : 'Complete first senior round within 48h.');
         }
         const sev = (p.severityLevel || 'STABLE').toUpperCase();
         const freqH = sev === 'CRITICAL' ? 24 : (sev === 'SERIOUS' ? 48 : 72);
         const latestProg = latestAtOrAfter('daily_progress', admission, nowMs);
         const progDue = (latestProg > 0 ? latestProg : admission) + freqH * HOUR_MS;
         if (nowMs >= progDue && !p.discharged) {
-          add('DAILY_PROGRESS_FREQUENCY', 'QC_AMBER', progDue, '日常病程记录频次', 'Daily Progress Frequency', 'daily_progress');
+          add('DAILY_PROGRESS_FREQUENCY', 'QC_AMBER', progDue, '日常病程记录频次', 'Daily Progress Frequency', 'daily_progress',
+            '按病情严重程度记录：危重24h、病重48h、稳定72h。', 'Record daily progress every 24/48/72h by acuity.');
         }
         const latestStage = latestAtOrAfter('stage_summary', admission, nowMs);
         const stageDue = (latestStage > 0 ? latestStage : admission) + 720 * HOUR_MS;
         if (nowMs >= stageDue && !p.discharged) {
-          add('STAGE_SUMMARY_30D', 'QC_AMBER', stageDue, '30天阶段小结', '30-Day Stage Summary', 'stage_summary');
+          add('STAGE_SUMMARY_30D', 'QC_AMBER', stageDue, '30天阶段小结', '30-Day Stage Summary', 'stage_summary',
+            '住院每满30天应完成阶段小结。', 'Complete a 30-day stage summary.');
         }
       }
       if (p.lastTransfusionAtMs > 0 && p.lastTransfusionAtMs <= nowMs) {
         const openAt = p.lastTransfusionAtMs + 24 * HOUR_MS;
         if (nowMs >= openAt && !completedAtOrAfter('transfusion_note', openAt, nowMs)) {
           add('TRANSFUSION_OUTCOME_24_48H', 'QC_AMBER', p.lastTransfusionAtMs + 48 * HOUR_MS,
-            '输血后24-48h疗效评价', 'Transfusion Outcome Eval (24-48h)', 'transfusion_note');
+            '输血后24-48h疗效评价', 'Transfusion Outcome Eval (24-48h)', 'transfusion_note',
+            '输血后24-48小时内完成疗效评价。', 'Complete transfusion outcome evaluation within 24-48h.');
         }
       }
-      return out;
-    }
-
-    function evaluateAllReminders(patients, nowMs) {
-      const all = [];
-      (patients || []).forEach(p => all.push(...evaluatePatientReminders(p, nowMs)));
-      return all.sort((a, b) => {
+      out.sort((a, b) => {
         const sa = a.severity === 'VETO_RED' ? 0 : 1;
         const sb = b.severity === 'VETO_RED' ? 0 : 1;
         if (sa !== sb) return sa - sb;
         return a.remainingHours - b.remainingHours;
       });
+      return out;
+    }
+
+    function summarizePatients(patients, nowMs) {
+      return (patients || []).map(p => {
+        const items = evaluatePatientReminders(p, nowMs);
+        const redCount = items.filter(i => i.severity === 'VETO_RED').length;
+        const yellowCount = items.filter(i => i.severity === 'QC_AMBER').length;
+        const highestSeverity = redCount > 0 ? 0 : (yellowCount > 0 ? 1 : 2);
+        const admissionAtMs = p.admissionAtMs > 0 ? p.admissionAtMs : (p.createdAtMs || 0);
+        const sev = (p.severityLevel || 'STABLE').toUpperCase();
+        return {
+          patient: p,
+          patientId: p.id,
+          bed: p.bedNo || '',
+          name: p.name || '',
+          starred: !!p.starred,
+          redCount,
+          yellowCount,
+          totalPendingCount: redCount + yellowCount,
+          highestSeverity,
+          mostUrgentItem: items[0] || null,
+          pendingItems: items,
+          admittedToday: isSameLocalDay(admissionAtMs, nowMs),
+          critical: sev === 'SERIOUS' || sev === 'CRITICAL',
+          discharged: !!p.discharged,
+          admissionAtMs
+        };
+      });
+    }
+
+    function queryPatients(patients, filter, keyword, sortOrder, starredFirst, nowMs) {
+      const kw = String(keyword || '').trim().toLowerCase();
+      const summaries = summarizePatients(patients, nowMs).filter(s => {
+        if (filter === 'pending' && s.totalPendingCount === 0) return false;
+        if (filter === 'today' && !s.admittedToday) return false;
+        if (filter === 'critical' && !s.critical) return false;
+        if (filter === 'discharged' && !s.discharged) return false;
+        if (kw) {
+          const hay = `${s.bed} ${s.name} ${s.patient.admNo || ''} ${s.patient.diagnosis || ''}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+      summaries.sort((a, b) => {
+        if (starredFirst && a.starred !== b.starred) return a.starred ? -1 : 1;
+        let cmp = 0;
+        if (sortOrder === 'bed') {
+          cmp = compareBedNatural(a.bed, b.bed);
+        } else {
+          cmp = a.highestSeverity - b.highestSeverity;
+          if (cmp === 0) cmp = compareBedNatural(a.bed, b.bed);
+        }
+        if (cmp !== 0) return cmp;
+        return String(a.patientId).localeCompare(String(b.patientId));
+      });
+      return summaries;
     }
 
     function formatRemHoursCompact(item) {
@@ -3175,13 +3575,44 @@
         p.docTypeDrafts[canonical] = String(text);
       }
     }
-    function clearDraftForDocType(p, docType) {
-      if (!p || !p.docTypeDrafts) return;
+    function getDraftRecordTimeMillis(p, docType) {
+      if (!p || !p.docTypeDraftRecordTimeMillis) return 0;
+      const canonical = resolveDocTypeId(docType);
+      return Number(p.docTypeDraftRecordTimeMillis[canonical] || 0);
+    }
+    function setDraftRecordTimeMillis(p, docType, ms) {
+      if (!p) return;
+      if (!p.docTypeDraftRecordTimeMillis) p.docTypeDraftRecordTimeMillis = {};
       const canonical = resolveDocTypeId(docType);
       if (!canonical) return;
-      Object.keys(p.docTypeDrafts).forEach(k => {
-        if (resolveDocTypeId(k) === canonical) delete p.docTypeDrafts[k];
-      });
+      if (ms > 0) p.docTypeDraftRecordTimeMillis[canonical] = ms;
+      else delete p.docTypeDraftRecordTimeMillis[canonical];
+    }
+    function getDraftBackfill(p, docType) {
+      if (!p || !p.docTypeDraftBackfill) return false;
+      const canonical = resolveDocTypeId(docType);
+      return !!p.docTypeDraftBackfill[canonical];
+    }
+    function setDraftBackfill(p, docType, flag) {
+      if (!p) return;
+      if (!p.docTypeDraftBackfill) p.docTypeDraftBackfill = {};
+      const canonical = resolveDocTypeId(docType);
+      if (!canonical) return;
+      if (flag) p.docTypeDraftBackfill[canonical] = true;
+      else delete p.docTypeDraftBackfill[canonical];
+    }
+
+    function clearDraftForDocType(p, docType) {
+      if (!p) return;
+      const canonical = resolveDocTypeId(docType);
+      if (!canonical) return;
+      if (p.docTypeDrafts) {
+        Object.keys(p.docTypeDrafts).forEach(k => {
+          if (resolveDocTypeId(k) === canonical) delete p.docTypeDrafts[k];
+        });
+      }
+      if (p.docTypeDraftRecordTimeMillis) delete p.docTypeDraftRecordTimeMillis[canonical];
+      if (p.docTypeDraftBackfill) delete p.docTypeDraftBackfill[canonical];
       if (canonical === 'admission_record') p.draftText = '';
     }
 
@@ -3211,12 +3642,177 @@
       return deleted;
     }
 
+    // ==================== 32 Fictional Demo Beds (v0.8) ====================
+    function buildDemoPatients(nowMs) {
+      const diagnoses = [
+        '急性心肌炎', '冠心病 不稳定型心绞痛', '社区获得性肺炎', '胆囊结石伴急性胆囊炎',
+        '急性胰腺炎', '2型糖尿病伴酮症', '脑梗死恢复期', '慢性阻塞性肺疾病急性加重',
+        '心力衰竭 NYHA III级', '阵发性心房颤动', '消化道出血待查', '泌尿系结石伴感染',
+        '支气管哮喘急性发作', '高血压3级 极高危', '肝硬化失代偿期', '急性肾损伤',
+        '间质性肺疾病', '下肢深静脉血栓', '甲状腺功能亢进症', '急性阑尾炎术后',
+        '股骨颈骨折术后', '腰椎间盘突出症', '急性胃肠炎', '病毒性脑炎',
+        '骨髓增生异常综合征', '肺栓塞抗凝随访', '帕金森病', '系统性红斑狼疮',
+        '胆总管结石 ERCP 术后', '冠状动脉搭桥术后', '急性支气管炎', '眩晕综合征'
+      ];
+      const list = [];
+      const pad2 = n => String(n).padStart(2, '0');
+      const mkDoc = (id, type, ts, text, isBackfill = false) => {
+        const dt = formatRecordTime(ts);
+        return {
+          id, type, date: dt.slice(0, 10), time: dt.slice(11, 16),
+          createdAtMs: ts, updatedAtMs: ts, recordTimeMillis: ts, recordTime: dt, isBackfill, text
+        };
+      };
+
+      for (let i = 1; i <= 32; i++) {
+        const isAddOn = i > 30;
+        const bedNo = isAddOn ? `+${i - 30}床` : `${pad2(i)}床`;
+        const name = isAddOn ? `示例加${i - 30}` : `示例${pad2(i)}`;
+        const gender = i % 2 === 1 ? '男' : '女';
+        const age = `${28 + ((i * 7) % 52)}岁`;
+        const admNo = `202612${pad2(i)}${pad2((i * 3) % 90 + 10)}`;
+        const diagnosis = diagnoses[(i - 1) % diagnoses.length];
+        const starred = (i === 1 || i === 5 || i === 12 || i === 18);
+
+        let admissionAtMs = nowMs - (36 + i * 4) * HOUR_MS;
+        let discharged = false;
+        let dischargedAtMs = 0;
+        let severityLevel = 'STABLE';
+        let caseType = ['A', 'B', 'C', 'D'][i % 4];
+        let operationGrade = 0;
+        let surgeryAtMs = 0;
+        let lastInvasiveOpAtMs = 0;
+        let lastTransfusionAtMs = 0;
+        let lastRescueAtMs = 0;
+        let historyConfirmSigned = true;
+        const docs = [];
+        const docTypeDrafts = {};
+        const docTypeDraftRecordTimeMillis = {};
+        const docTypeDraftBackfill = {};
+
+        if (i === 1) {
+          // Starred, admitted 10h ago, missing first_course (RED overdue 2h) & history unsigned (YELLOW) & D-type senior round
+          admissionAtMs = nowMs - 10 * HOUR_MS;
+          severityLevel = 'SERIOUS';
+          caseType = 'D';
+          historyConfirmSigned = false;
+          docs.push(mkDoc('d_p1_adm', 'admission_record', nowMs - 9 * HOUR_MS,
+            '病历书写时间：' + formatRecordTime(nowMs - 9 * HOUR_MS) + '\n【主诉】胸闷伴心悸 3 天。\n【初步诊断】急性心肌炎。\n【诊疗计划】完善心肌酶谱及心脏彩超。'));
+          docTypeDrafts['admission_record'] = '【主诉】胸闷伴心悸 3 天。\n【现病史】患者 3 天前受凉后出现胸闷心悸，活动后气短，{{待核:无明显胸痛放射及晕厥}}。\n【既往史】{{待核:否认高血压、糖尿病及药物过敏史}}。\n【体格检查】{{待核:T 36.5℃，P 84次/分，双肺呼吸音清}}。\n【初步诊断】急性心肌炎。';
+        } else if (i === 2) {
+          // Today admitted (2h ago), missing first_course & admission_record
+          admissionAtMs = nowMs - 2 * HOUR_MS;
+          severityLevel = 'CRITICAL';
+          caseType = 'D';
+          operationGrade = 4;
+          surgeryAtMs = nowMs + 5 * HOUR_MS;
+          historyConfirmSigned = false;
+        } else if (i === 5) {
+          // Starred, Critical, Grade 4 surgery scheduled in 4h (MDT RED), daily progress overdue
+          admissionAtMs = nowMs - 30 * HOUR_MS;
+          severityLevel = 'CRITICAL';
+          caseType = 'B';
+          operationGrade = 4;
+          surgeryAtMs = nowMs + 4 * HOUR_MS;
+          docs.push(mkDoc('d_p5_adm', 'admission_record', nowMs - 29 * HOUR_MS, '【主诉】反复胸痛 3 天。\n【初步诊断】冠心病 不稳定型心绞痛。'));
+          docs.push(mkDoc('d_p5_fc', 'first_course', nowMs - 28 * HOUR_MS, '【病例特点】老年男性，胸痛加重。\n【诊疗计划】双抗调脂，准备 MDT 讨论。'));
+        } else if (i === 7) {
+          // Today admitted + transfusion 30h ago? Keep admitted 36h ago + transfusion 30h ago (YELLOW eval) + rescue 3h ago (RED)
+          admissionAtMs = nowMs - 40 * HOUR_MS;
+          severityLevel = 'CRITICAL';
+          lastTransfusionAtMs = nowMs - 30 * HOUR_MS;
+          lastRescueAtMs = nowMs - 3 * HOUR_MS;
+          docs.push(mkDoc('d_p7_adm', 'admission_record', nowMs - 38 * HOUR_MS, '【主诉】呕血黑便 1 天。\n【初步诊断】消化道出血待查。'));
+          docs.push(mkDoc('d_p7_fc', 'first_course', nowMs - 37 * HOUR_MS, '【病例特点】急性消化道出血，予止血输血。'));
+          docs.push(mkDoc('d_p7_sr', 'senior_rounds', nowMs - 30 * HOUR_MS, '【上级查房】监测血红蛋白与血压变化。'));
+        } else if (i === 12) {
+          // Starred, post-op 12h ago (RED operation_note & postop_first_course)
+          admissionAtMs = nowMs - 48 * HOUR_MS;
+          severityLevel = 'SERIOUS';
+          operationGrade = 3;
+          surgeryAtMs = nowMs - 12 * HOUR_MS;
+          docs.push(mkDoc('d_p12_adm', 'admission_record', nowMs - 46 * HOUR_MS, '【主诉】右上腹痛 2 天。\n【初步诊断】胆囊结石伴急性胆囊炎。'));
+          docs.push(mkDoc('d_p12_fc', 'first_course', nowMs - 45 * HOUR_MS, '【病例特点】胆囊结石伴急性炎症。'));
+          docs.push(mkDoc('d_p12_pre', 'preop_discussion', nowMs - 18 * HOUR_MS, '【术前讨论】拟行腹腔镜胆囊切除术，围术期风险已评估。'));
+          docs.push(mkDoc('d_p12_sr', 'senior_rounds', nowMs - 36 * HOUR_MS, '【上级查房】同意手术方案。'));
+        } else if (i === 18) {
+          // Starred, today admitted (1h ago), invasive op 2h? admitted 3h ago, invasive 1h ago
+          admissionAtMs = nowMs - 3 * HOUR_MS;
+          severityLevel = 'SERIOUS';
+          lastInvasiveOpAtMs = nowMs - 1 * HOUR_MS;
+          historyConfirmSigned = false;
+        } else if (i === 4 || i === 15 || i === 22) {
+          // Today admitted stable patients
+          admissionAtMs = nowMs - (1 + (i % 4)) * HOUR_MS;
+          historyConfirmSigned = false;
+          docs.push(mkDoc(`d_p${i}_adm`, 'admission_record', admissionAtMs + 30 * MINUTE_MS, `【主诉】因${diagnosis}入院。\n【初步诊断】${diagnosis}。`));
+        } else if (i === 8 || i === 25 || i === 31) {
+          // Discharged patients (within 14-day retention)
+          discharged = true;
+          admissionAtMs = nowMs - (10 + (i % 5)) * DAY_MS;
+          dischargedAtMs = nowMs - (2 + (i % 7)) * DAY_MS;
+          docs.push(mkDoc(`d_p${i}_adm`, 'admission_record', admissionAtMs + 2 * HOUR_MS, `【主诉】因${diagnosis}入院。`));
+          docs.push(mkDoc(`d_p${i}_fc`, 'first_course', admissionAtMs + 3 * HOUR_MS, `【病例特点】${diagnosis}。`));
+          docs.push(mkDoc(`d_p${i}_sr`, 'senior_rounds', admissionAtMs + 10 * HOUR_MS, '【上级查房】抗感染及对症支持有效。'));
+          docs.push(mkDoc(`d_p${i}_out`, 'discharge_record', dischargedAtMs + 2 * HOUR_MS, `【出院情况】症状缓解，准予出院。\n【出院诊断】${diagnosis}。`));
+        } else if (i % 5 === 0) {
+          // Yellow QC pending (daily progress overdue)
+          admissionAtMs = nowMs - 80 * HOUR_MS;
+          if (i === 10 || i === 20) severityLevel = 'SERIOUS';
+          docs.push(mkDoc(`d_p${i}_adm`, 'admission_record', admissionAtMs + 2 * HOUR_MS, `【主诉】因${diagnosis}入院。`));
+          docs.push(mkDoc(`d_p${i}_fc`, 'first_course', admissionAtMs + 4 * HOUR_MS, `【病例特点】${diagnosis}。`));
+          docs.push(mkDoc(`d_p${i}_sr`, 'senior_rounds', admissionAtMs + 20 * HOUR_MS, '【上级查房】维持原方案观察。'));
+        } else {
+          // Fully cleared stable inpatients (all core docs & recent daily progress confirmed)
+          admissionAtMs = nowMs - (30 + i * 2) * HOUR_MS;
+          docs.push(mkDoc(`d_p${i}_adm`, 'admission_record', admissionAtMs + 1 * HOUR_MS, `【主诉】因${diagnosis}入院。`));
+          docs.push(mkDoc(`d_p${i}_fc`, 'first_course', admissionAtMs + 2 * HOUR_MS, `【病例特点】${diagnosis}。`));
+          docs.push(mkDoc(`d_p${i}_sr`, 'senior_rounds', admissionAtMs + 8 * HOUR_MS, '【上级查房】病情平稳，继续观察。'));
+          docs.push(mkDoc(`d_p${i}_dp`, 'daily_progress', nowMs - 6 * HOUR_MS, '【主观症状与一般情况】生命体征平稳，症状持续改善。'));
+        }
+
+        list.push({
+          id: `p${i}`,
+          bedNo,
+          name,
+          gender,
+          age,
+          admNo,
+          diagnosis,
+          starred,
+          discharged,
+          dischargedAtMs,
+          createdAtMs: admissionAtMs,
+          admissionAtMs,
+          caseType,
+          severityLevel,
+          operationGrade,
+          surgeryAtMs,
+          lastInvasiveOpAtMs,
+          lastTransfusionAtMs,
+          lastRescueAtMs,
+          historyConfirmSigned,
+          draftText: '',
+          docTypeDrafts,
+          docTypeDraftRecordTimeMillis,
+          docTypeDraftBackfill,
+          docs
+        });
+      }
+      return list;
+    }
+
     // ==================== State ====================
     const NOW = Date.now();
     const state = {
       currentTab: 'home',
       homeFilter: 'all',
+      homeSort: 'urgency',
+      homeGridMode: true,
       homeQuery: '',
+      patPickerFilter: 'all',
+      patPickerSort: 'urgency',
+      patPickerQuery: '',
       libSection: 'drugs',
       selectedFanwenCat: Object.keys(D.fanwen)[0] || '',
       doctorName: localStorage.getItem('bt_doc_name') || '',
@@ -3268,6 +3864,9 @@
       aiBusy: false,
       editorForceExpanded: false,
       editingDocId: null,
+      selectedRecordTimeMillis: 0,
+      backfillChecked: false,
+      enteredFromHistoricalPending: false,
       activePatientId: 'p1',
       activeTemplateId: 'tpl_adm',
       diarizedSegments: [
@@ -3285,60 +3884,7 @@
         { id: 'tpl_daily', name: '日常病程记录', department: '通用', content: '【今日查房情况】\n【辅助检查回报】\n【诊疗调整意见】', createdAtMs: NOW - 86400000, updatedAtMs: NOW - 86400000 },
         { id: 'tpl_out', name: '出院记录', department: '通用', content: '【入院情况】\n【诊疗经过】\n【出院情况】\n【出院诊断】\n【出院医嘱】', createdAtMs: NOW - 86400000, updatedAtMs: NOW - 86400000 }
       ],
-      patients: [
-        {
-          id: 'p1', bedNo: '12床', name: '李四', gender: '男', age: '38岁', admNo: '2026120901', diagnosis: '急性心肌炎',
-          discharged: false, dischargedAtMs: 0, createdAtMs: NOW - 10 * HOUR_MS, admissionAtMs: NOW - 10 * HOUR_MS,
-          caseType: 'D', severityLevel: 'SERIOUS', operationGrade: 0, surgeryAtMs: 0,
-          lastInvasiveOpAtMs: 0, lastTransfusionAtMs: 0, lastRescueAtMs: 0, historyConfirmSigned: false,
-          draftText: '',
-          docTypeDrafts: {
-            'admission_record': '【主诉】胸闷伴心悸 3 天。\n【现病史】患者 3 天前受凉后出现胸闷心悸，活动后气短，{{待核:无明显胸痛放射及晕厥}}。\n【既往史】{{待核:否认高血压、糖尿病及药物过敏史}}。\n【体格检查】{{待核:T 36.5℃，P 84次/分，双肺呼吸音清，未闻及干湿性啰音}}。\n【辅助检查】肌钙蛋白 I 0.48 ng/mL，心电图示窦性心动过速。\n【初步诊断】急性心肌炎。'
-          },
-          docs: [
-            { id: 'd1', type: 'admission_record', date: '12月29日', time: '09:15', createdAtMs: NOW - 9 * HOUR_MS, updatedAtMs: NOW - 9 * HOUR_MS, text: '【主诉】胸闷伴心悸 3 天。\n【初步诊断】急性心肌炎。\n【诊疗计划】完善心脏彩超及心肌酶谱复查，予营养心肌治疗。' }
-          ]
-        },
-        {
-          id: 'p2', bedNo: '05床', name: '王五', gender: '男', age: '62岁', admNo: '2026121203', diagnosis: '冠心病 不稳定型心绞痛',
-          discharged: false, dischargedAtMs: 0, createdAtMs: NOW - 30 * HOUR_MS, admissionAtMs: NOW - 30 * HOUR_MS,
-          caseType: 'B', severityLevel: 'CRITICAL', operationGrade: 4, surgeryAtMs: NOW + 4 * HOUR_MS,
-          lastInvasiveOpAtMs: 0, lastTransfusionAtMs: 0, lastRescueAtMs: 0, historyConfirmSigned: true,
-          draftText: '',
-          docTypeDrafts: {},
-          docs: [
-            { id: 'd2', type: 'admission_record', date: '12月28日', time: '09:40', createdAtMs: NOW - 29 * HOUR_MS, updatedAtMs: NOW - 29 * HOUR_MS, text: '【主诉】反复胸闷胸痛 3 年，加重 3 天。\n【初步诊断】冠心病 不稳定型心绞痛。' },
-            { id: 'd2b', type: 'first_course', date: '12月28日', time: '11:00', createdAtMs: NOW - 28 * HOUR_MS, updatedAtMs: NOW - 28 * HOUR_MS, text: '【病例特点】老年男性，胸痛加重 3 天。\n【病例分型】B型。\n【诊疗计划】双抗、调脂、准备冠脉介入评估。' }
-          ]
-        },
-        {
-          id: 'p4', bedNo: '16床', name: '赵敏', gender: '女', age: '49岁', admNo: '2026122608', diagnosis: '胆囊结石伴急性胆囊炎',
-          discharged: false, dischargedAtMs: 0, createdAtMs: NOW - 76 * HOUR_MS, admissionAtMs: NOW - 76 * HOUR_MS,
-          caseType: 'C', severityLevel: 'STABLE', operationGrade: 0, surgeryAtMs: 0,
-          lastInvasiveOpAtMs: 0, lastTransfusionAtMs: 0, lastRescueAtMs: 0, historyConfirmSigned: true,
-          draftText: '',
-          docTypeDrafts: {},
-          docs: [
-            { id: 'd4a', type: 'admission_record', date: '12月26日', time: '11:20', createdAtMs: NOW - 75 * HOUR_MS, updatedAtMs: NOW - 75 * HOUR_MS, text: '【主诉】右上腹痛伴恶心 1 天。\n【初步诊断】胆囊结石伴急性胆囊炎。' },
-            { id: 'd4b', type: 'first_course', date: '12月26日', time: '14:00', createdAtMs: NOW - 73 * HOUR_MS, updatedAtMs: NOW - 73 * HOUR_MS, text: '【病例特点】中年女性，进食油腻后右上腹痛。\n【病例分型】C型。' },
-            { id: 'd4c', type: 'senior_rounds', date: '12月27日', time: '09:00', createdAtMs: NOW - 54 * HOUR_MS, updatedAtMs: NOW - 54 * HOUR_MS, text: '【上级医师诊疗意见】继续抗感染解痉补液，监测血象与腹痛演变。' }
-          ]
-        },
-        {
-          id: 'p3', bedNo: '08床', name: '陈明', gender: '女', age: '54岁', admNo: '2026112809', diagnosis: '社区获得性肺炎',
-          discharged: true, dischargedAtMs: NOW - 9 * DAY_MS, createdAtMs: NOW - 16 * DAY_MS, admissionAtMs: NOW - 16 * DAY_MS,
-          caseType: 'A', severityLevel: 'STABLE', operationGrade: 0, surgeryAtMs: 0,
-          lastInvasiveOpAtMs: 0, lastTransfusionAtMs: 0, lastRescueAtMs: 0, historyConfirmSigned: true,
-          draftText: '',
-          docTypeDrafts: {},
-          docs: [
-            { id: 'd3a', type: 'admission_record', date: '12月13日', time: '10:00', createdAtMs: NOW - 15 * DAY_MS, updatedAtMs: NOW - 15 * DAY_MS, text: '【主诉】咳嗽发热 4 天。' },
-            { id: 'd3b', type: 'first_course', date: '12月13日', time: '13:00', createdAtMs: NOW - 15 * DAY_MS, updatedAtMs: NOW - 15 * DAY_MS, text: '【病例特点】社区获得性肺炎，A型。' },
-            { id: 'd3c', type: 'senior_rounds', date: '12月14日', time: '09:00', createdAtMs: NOW - 14 * DAY_MS, updatedAtMs: NOW - 14 * DAY_MS, text: '【上级医师诊疗意见】抗感染有效，继续巩固治疗。' },
-            { id: 'd3', type: 'discharge_record', date: '12月20日', time: '11:00', createdAtMs: NOW - 8.8 * DAY_MS, updatedAtMs: NOW - 8.8 * DAY_MS, text: '【出院情况】咳嗽咳痰明显缓解，体温正常，准予出院。\n【出院诊断】社区获得性肺炎。' }
-          ]
-        }
-      ]
+      patients: buildDemoPatients(NOW)
     };
 
     function getActivePatient() {
@@ -3400,30 +3946,30 @@
     function applyStaticLanguageUi() {
       const en = state.lang === 'en';
       document.documentElement.lang = en ? 'en' : 'zh-CN';
-      document.title = en ? 'medpulse～HID v0.7 — Clinical Interactive Preview' : 'medpulse～HID v0.7 — 临床交互预览';
+      document.title = en ? 'MedPulse-HID v0.8 — Clinical Interactive Preview' : 'MedPulse-HID v0.8 — 临床交互预览';
       const setT = (id, zh, enStr) => { const el = $(id); if (el) el.textContent = en ? enStr : zh; };
       const setP = (id, zh, enStr) => { const el = $(id); if (el) el.placeholder = en ? enStr : zh; };
 
-      setT('pageHeaderTitle', 'medpulse～HID v0.7 — 安卓原生界面 1:1 交互预览', 'medpulse～HID v0.7 — Android Native 1:1 Interactive Preview');
+      setT('pageHeaderTitle', 'MedPulse-HID v0.8 — 安卓原生界面 1:1 交互预览', 'MedPulse-HID v0.8 — Android Native 1:1 Interactive Preview');
       setT('pageHeaderSub',
-        '2025 通用临床病历规范 20 类文书 · 红/黄时限提醒 · 录音提词卡 · 统一查房批量病程 · 中/英文双语切换',
-        '2025 Clinical Documentation Standard (20 Templates) · Red/Amber Deadlines · Inquiry Prompts · Batch Rounds · Bilingual UI');
+        '30+ 管床双列管理 · 按病人聚合待办提醒 · 病历时间与回补防倒挂校验 · 20 类标准文书 · 中/英文双语切换',
+        '30+ Bed Dual-Column Grid · Per-Patient Reminders · Clinical Record Time & Backfill Checks · 20 Templates · Bilingual UI');
       setT('sideLcdTitle', '硬件打字机 0.96 寸屏幕联动', 'Hardware Typer 0.96" LCD Live View');
       setT('sideLcdBadge', '2x 视图', '2x View');
-      setT('sideChecklistTitle', '临床质控与 v0.7 升级核对', 'Clinical QC & v0.7 Verification');
+      setT('sideChecklistTitle', '临床质控与 v0.8 升级核对', 'Clinical QC & v0.8 Verification');
       const sideBody = $('sideChecklistBody');
       if (sideBody) {
         sideBody.innerHTML = en
-          ? '<div>1. 5 groups, 20 standard bilingual clinical templates (2025 Clinical Documentation Standard): 6 pinned quick pills + All 20 searchable picker + collapsible QC checklist & skeleton loader.</div>'
-            + '<div>2. Patient-level Red/Amber deadlines: real-time VETO_RED & QC_AMBER evaluation on Home; tap to jump directly to target patient & template.</div>'
-            + '<div>3. Dynamic inquiry prompt cards in Recorder: 4-8 document-specific prompts with live check-off progress.</div>'
-            + '<div>4. Continuous Ward-Round Batch Progress Note: record without pre-selecting patients, split by bed, isolate unmatched clips, re-bind, and write daily_progress drafts safely.</div>'
-            + '<div>5. Full-page Bilingual ZH/EN switch (persisted) + Dual app icon switcher (Formal Clinical / Tired Maid) + headingless HIS section typing.</div>'
-          : '<div>1. 5 大类 20 套标准病历文书（2025 通用临床病历规范）：顶部高频 6 类置顶 + 全部 20 类分组搜索选择器 + 可折叠质控防扣分核对条与骨架载入。</div>'
-            + '<div>2. 首页红/黄时限提醒：实时计算单项否决红线与常规质控黄灯，点击直达目标患者与对应文书，归档确认后自动消红。</div>'
-            + '<div>3. 录音页动态要点提词卡：随所选文书切换 4～8 条必问/必录核对项并实时统计勾选进度。</div>'
-            + '<div>4. 一镜到底统一查房批量病程：免选患者连续录音，AI 切分归属并隔离未匹配片段，支持改绑与安全追加写入多床日常病程。</div>'
-            + '<div>5. 中/英文全页双语切换与双桌面图标：设置页即时切换简体中文 / English 并持久化，完整保留正式临床版与累趴下的女仆双图标及 HIS 无标题分段录入。</div>';
+          ? '<div>1. Per-patient deadline dashboard: aggregated Red/Yellow counts per patient; tap any badge or patient row for a dedicated pending-notes checklist.</div>'
+            + '<div>2. 30+ ward bed ergonomics: default 2-column compact grid (with Grid/List toggle), 5 clinical filters, instant search, urgency/bed sorting, and star pinning.</div>'
+            + '<div>3. Sticky 1-line Doc patient bar (Prev/Next bed + 2-column fast switcher drawer) and compact collapsible 30+ bed check-in grid in Batch Rounds.</div>'
+            + '<div>4. Record Time & Backfill verification: canonical YYYY-MM-DD HH:mm selector, isolated per-(patient, docType) backfill state, live non-blocking WARNING/INFO checks, and automatic header time alignment.</div>'
+            + '<div>5. Unified MedPulse-HID branding, text-only App Icon options (Clinical Formal / Weary Maid), and full Bilingual ZH/EN coverage across all tabs.</div>'
+          : '<div>1. 按病人管理时限提醒：首页按病人聚合红/黄计数，点击徽章或提醒项弹出该病人专属待办病历清单，点选直达书写并触发回补时间核对提醒。</div>'
+            + '<div>2. 30+ 管床双列布局：默认紧凑双列床位网格（支持双列/列表切换）、5 枚筛选胶囊、秒搜、紧急/床号排序与星标置顶。</div>'
+            + '<div>3. 文书页吸顶单行切床条（上一床 / 下一床 / 折叠双列速选抽屉）及统一查房紧凑点名网格。</div>'
+            + '<div>4. 病历时间与回补防倒挂校验：支持快捷/自定义日期时间与独立回补勾选，实时非阻塞校验临床顺序，生成与归档全链路透传文书头时间。</div>'
+            + '<div>5. 全量统一 MedPulse-HID 品牌名、设置纯文字图标选项（正式临床版 / 累趴女仆版）及全端中/英文双语覆盖。</div>';
       }
 
       setT('navLblHome', '首页', 'Home');
@@ -3441,15 +3987,34 @@
       setT('qaTplLbl', '病种模板', 'Diseases');
       setT('homeBleTitle', '硬件打字机', 'HID Typer');
       setT('homeModelTitle', '大模型', 'AI Model');
-      setP('homeSearch', '搜索床号、姓名、住院号或诊断', 'Search bed, name, admission ID, or diagnosis');
-      const filterMap = { all: ['全部', 'All'], admitted: ['在院', 'Admitted'], pending: ['待核', 'Pending'], discharged: ['已出院', 'Discharged'] };
+      setP('homeSearch', '秒搜床号或姓名', 'Search bed or name');
+      const filterMap = { all: ['全部', 'All'], pending: ['有待写', 'Pending'], today: ['今日新入', 'Today'], critical: ['病重危', 'Critical'], discharged: ['已出院', 'Discharged'] };
       $('homeFilters').querySelectorAll('.pill').forEach(p => {
         const pair = filterMap[p.dataset.filter];
         if (pair) p.textContent = en ? pair[1] : pair[0];
       });
+      if ($('patPickerFilters')) {
+        $('patPickerFilters').querySelectorAll('.pill').forEach(p => {
+          const pair = filterMap[p.dataset.filter];
+          if (pair) p.textContent = en ? pair[1] : pair[0];
+        });
+      }
+      setT('patPickerTitle', '切换管床患者', 'Switch Patient');
+      setT('btnPatPickerAdmit', '+ 新入院', '+ Admit');
+      setT('btnClosePatPicker', '关闭', 'Close');
+      setP('patPickerSearch', '秒搜床号或姓名', 'Search bed or name');
 
-      setT('btnDocSwitchPatient', '切换', 'Switch');
+      setT('btnDocPrevBed', '‹ 上一床', '‹ Prev');
+      setT('btnDocNextBed', '下一床 ›', 'Next ›');
+      setT('btnDocSwitchPatient', '▾ 切换', '▾ Switch');
       setT('btnDocEditPatient', '编辑', 'Edit');
+      setT('docRecordTimeTitle', '病历时间', 'Record Time');
+      setT('btnDocRecordTimeCustom', '自定义', 'Custom');
+      setT('rtPresetNow', '当前时间', 'Now');
+      setT('rtPreset1h', '1小时前', '1h Ago');
+      setT('rtPreset24h', '昨日此时', 'Yesterday');
+      setT('rtPresetCustom', '自定义日期', 'Pick Date');
+      setT('docBackfillLbl', '回补历史病历（按本患者本文书独立保存）', 'Backfill historical record (isolated per patient & note)');
       setT('docCourseHint', '高频置顶 6 类 + 全部 20 类标准病历文书', '6 Pinned Quick Templates + All 20 Standard Templates');
       setT('docMaterialsTitle', '临床素材采集', 'Clinical Materials');
       setT('docRecTileTitle', '问诊录音', 'Voice Record');
@@ -3522,8 +4087,8 @@
       setT('setBackupTitle', '本地 JSON 备份（不含 API Key）', 'Local JSON Backup (Zero API Keys)');
       setT('btnBackupExport', '导出 JSON 备份', 'Export JSON');
       setT('btnBackupImport', '从 JSON 导入', 'Import JSON');
-      setT('setBleTitle', 'medpulse～HID 硬件打字机', 'medpulse～HID Hardware Typer');
-      setT('setBleCompat', '兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机', 'Compatible with ESP32-S3 LCD / Mini / XIAO ESP32S3 / OLED medpulse～HID hardware typers');
+      setT('setBleTitle', 'MedPulse-HID 硬件打字机', 'MedPulse-HID Hardware Typer');
+      setT('setBleCompat', '兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 MedPulse-HID 硬件打字机', 'Compatible with ESP32-S3 LCD / Mini / XIAO ESP32S3 / OLED MedPulse-HID hardware typers');
       setT('setUsbBadge', 'USB 键盘: 就绪', 'USB HID: Ready');
       setT('setNumBadge', 'NumLock: 开启', 'NumLock: ON');
       setT('setSpeedLbl', '打字速度', 'Speed');
@@ -3541,8 +4106,8 @@
       setP('setLcdName', '屏幕名称（最多 12 位）', 'LCD label (max 12 chars)');
       setT('btnUpdateLcdName', '更新屏幕名', 'Update LCD');
       setT('setVersionFooter',
-        'medpulse～HID v0.7（v0.7.0） · 纯本地离线病历与蓝牙打字助手',
-        'medpulse～HID v0.7 (0.7.0) · Offline Clinical Notes & BLE HID Typer');
+        'MedPulse-HID v0.8（v0.8.0） · 纯本地离线病历与蓝牙打字助手',
+        'MedPulse-HID v0.8 (0.8.0) · Offline Clinical Notes & BLE HID Typer');
 
       setT('btnCloseAdmission', '关闭', 'Close');
       setT('admVoiceTitle', '问诊录音（语音自动识别填表）', 'Voice Intake (Auto-Fill Form)');
@@ -3643,6 +4208,7 @@
       syncBleUi();
       if ($('hisSectionOverlay').classList.contains('show')) renderHisModal();
       if ($('docPickerOverlay').classList.contains('show')) renderDocPickerList($('docPickerSearch').value);
+      if ($('patientPickerOverlay').classList.contains('show')) renderPatientPickerDrawer();
       if ($('recorderOverlay').classList.contains('show')) renderRecPrompts();
       if ($('batchRoundOverlay').classList.contains('show')) renderBatchStageUi();
       if (notify) toast(next === 'en' ? 'Language switched to English' : '界面语言已切换为简体中文');
@@ -3653,6 +4219,7 @@
       state.currentTab = tab;
       document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.tab === tab));
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
+      $('docStickyPatientBar').classList.toggle('hidden', tab !== 'doc');
       $('docStickyBar').classList.toggle('hidden', tab !== 'doc');
       if (tab === 'home') renderHome();
       if (tab === 'doc') renderDoc();
@@ -3660,6 +4227,78 @@
       if (tab === 'settings') renderSettings();
     }
     document.querySelectorAll('.nav-item').forEach(n => n.onclick = () => switchTab(n.dataset.tab));
+
+    const STAR_OUTLINE_SVG = '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.2 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.2 6.1-.9z"/></svg>';
+    const STAR_FILLED_SVG = '<svg class="icon icon-sm" viewBox="0 0 24 24" style="fill:currentColor;"><path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.2 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.2 6.1-.9z"/></svg>';
+
+    function togglePatientStar(patientId) {
+      const p = state.patients.find(x => x.id === patientId);
+      if (!p) return;
+      p.starred = !p.starred;
+      renderHome();
+      if ($('patientPickerOverlay').classList.contains('show')) renderPatientPickerDrawer();
+    }
+
+    function openPatientPendingDialog(summary) {
+      if (!summary) return;
+      const en = state.lang === 'en';
+      const items = summary.pendingItems || [];
+      const title = `${summary.bed} ${summary.name} · ${pickLang('待办病历清单', 'Pending Notes')}`;
+      const badgesHtml = `<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        ${summary.redCount > 0 ? `<span class="badge badge-red tnum">${en ? `${summary.redCount} Veto` : `红线 ${summary.redCount}`}</span>` : ''}
+        ${summary.yellowCount > 0 ? `<span class="badge badge-amber tnum">${en ? `${summary.yellowCount} QC` : `黄灯 ${summary.yellowCount}`}</span>` : ''}
+        ${summary.totalPendingCount === 0 ? `<span class="badge badge-green">${pickLang('当前无待写项', 'All Clear')}</span>` : ''}
+        <span class="muted" style="font-size:11.5px;">${pickLang('点击任意条目直接书写并触发回补时间核对提醒', 'Tap any item to write and verify clinical record time')}</span>
+      </div>`;
+      const listHtml = !items.length
+        ? `<div class="muted" style="padding:12px 0;">${pickLang('该患者当前病历书写均在时限要求内。', 'All documentation deadlines are currently satisfied.')}</div>`
+        : items.map((item, idx) => {
+            const isRed = item.severity === 'VETO_RED';
+            const iTitle = en ? item.titleEn : item.titleZh;
+            const iDetail = en ? item.detailEn : item.detailZh;
+            return `<div class="deadline-row ${isRed ? 'red' : 'amber'} pat-pend-item" data-idx="${idx}" style="flex-direction:column;align-items:stretch;gap:4px;margin-bottom:8px;">
+              <div class="between" style="gap:6px;">
+                <div class="row" style="gap:6px;min-width:0;flex:1;">
+                  <span class="deadline-dot ${isRed ? 'red' : 'amber'}"></span>
+                  <span style="font-size:13px;font-weight:700;color:${isRed ? 'var(--red-text)' : 'var(--amber-text)'};">${escapeHtml(iTitle)}</span>
+                </div>
+                <span class="badge ${isRed ? 'badge-red' : 'badge-amber'} tnum" style="background:#FFFFFF;">${escapeHtml(formatRemHoursCompact(item))}</span>
+              </div>
+              <div class="sub-text" style="font-size:12px;">${escapeHtml(iDetail)}</div>
+              <div class="between" style="margin-top:2px;">
+                <span class="muted" style="font-size:11px;">${isRed ? pickLang('单项否决红线', 'Veto Redline') : pickLang('质控提醒', 'QC Reminder')} · ${escapeHtml(docTitle(item.targetDocTypeId))}</span>
+                <span style="font-size:12px;font-weight:700;color:var(--accent);">${pickLang('去书写 ›', 'Write ›')}</span>
+              </div>
+            </div>`;
+          }).join('');
+
+      openDialog(title, badgesHtml + listHtml, [
+        { text: pickLang('关闭', 'Close'), cls: 'btn-secondary', fn: closeDialog },
+        { text: pickLang('进入患者工作台', 'Open Workspace'), cls: 'btn-primary', fn: () => {
+          closeDialog();
+          selectActivePatient(summary.patientId);
+          switchTab('doc');
+        }}
+      ], true);
+
+      $('dialogBody').querySelectorAll('.pat-pend-item').forEach(row => {
+        row.onclick = () => {
+          const item = items[Number(row.dataset.idx)];
+          if (!item) return;
+          if (state.aiBusy) return toast(pickLang('文书正在生成，请稍候切换', 'Please wait for generation to finish'));
+          closeDialog();
+          state.activePatientId = summary.patientId;
+          state.diarizedSegments = [];
+          state.ocrSnippets = [];
+          $('docNotesInput').value = '';
+          state.activeDocType = resolveDocTypeId(item.targetDocTypeId);
+          state.enteredFromHistoricalPending = true;
+          loadActiveCourseForPatient(getActivePatient());
+          switchTab('doc');
+          toast(pickLang(`已直达「${docTitle(item.targetDocTypeId)}」，请核对病历时间`, `Opened ${docTitle(item.targetDocTypeId)} · verify record time`));
+        };
+      });
+    }
 
     // ==================== TAB 1: Home ====================
     function renderHome() {
@@ -3702,60 +4341,65 @@
       $('kpiPendingDocs').textContent = pendingDocs;
       $('kpiPendingMarks').textContent = pendingMarks;
 
-      // Documentation Deadlines Card (VETO_RED + QC_AMBER)
+      // Per-Patient Aggregated Documentation Reminders Card
       const nowMs = Date.now();
-      const allReminders = evaluateAllReminders(state.patients, nowMs);
-      const redReminders = allReminders.filter(r => r.severity === 'VETO_RED');
-      const amberReminders = allReminders.filter(r => r.severity === 'QC_AMBER');
+      const allSummaries = summarizePatients(state.patients, nowMs);
+      const summaryMap = new Map(allSummaries.map(s => [s.patientId, s]));
+      const pendingPatients = allSummaries.filter(s => s.totalPendingCount > 0);
+      pendingPatients.sort((a, b) => {
+        if (a.starred !== b.starred) return a.starred ? -1 : 1;
+        if (a.highestSeverity !== b.highestSeverity) return a.highestSeverity - b.highestSeverity;
+        return compareBedNatural(a.bed, b.bed);
+      });
+      const redTotal = pendingPatients.reduce((acc, s) => acc + s.redCount, 0);
+      const yellowTotal = pendingPatients.reduce((acc, s) => acc + s.yellowCount, 0);
+
       const dlCard = $('homeDeadlineCard');
-      if (!allReminders.length) {
+      if (!pendingPatients.length) {
         dlCard.classList.add('hidden');
       } else {
         dlCard.classList.remove('hidden');
+        $('homeDeadlineTitle').textContent = en
+          ? `${pendingPatients.length} Patients Pending`
+          : `待写病人 ${pendingPatients.length} 人`;
         const redBadge = $('homeDeadlineRedBadge');
         const amberBadge = $('homeDeadlineAmberBadge');
-        redBadge.classList.toggle('hidden', redReminders.length === 0);
-        redBadge.textContent = en ? `${redReminders.length} Red` : `${redReminders.length} 红线`;
-        amberBadge.classList.toggle('hidden', amberReminders.length === 0);
-        amberBadge.textContent = en ? `${amberReminders.length} QC` : `${amberReminders.length} 质控`;
+        redBadge.classList.toggle('hidden', redTotal === 0);
+        redBadge.textContent = en ? `${redTotal} Veto` : `红线 ${redTotal}`;
+        amberBadge.classList.toggle('hidden', yellowTotal === 0);
+        amberBadge.textContent = en ? `${yellowTotal} QC` : `黄灯 ${yellowTotal}`;
 
-        const shown = state.deadlinesExpanded ? allReminders : allReminders.slice(0, 4);
+        const shown = state.deadlinesExpanded ? pendingPatients : pendingPatients.slice(0, 4);
         const dlList = $('homeDeadlineList');
-        dlList.innerHTML = shown.map((item, idx) => {
-          const isRed = item.severity === 'VETO_RED';
-          const title = en ? item.titleEn : item.titleZh;
-          return `<div class="deadline-row ${isRed ? 'red' : 'amber'}" data-ridx="${idx}" data-pid="${item.patientId}" data-doc="${item.targetDocTypeId}">
+        dlList.innerHTML = shown.map(s => {
+          const isRed = s.highestSeverity === 0;
+          const urg = s.mostUrgentItem;
+          const urgTxt = urg ? `${en ? urg.titleEn : urg.titleZh} · ${formatRemHoursCompact(urg)}` : '';
+          return `<div class="deadline-row ${isRed ? 'red' : 'amber'}" data-pid="${s.patientId}">
             <span class="deadline-dot ${isRed ? 'red' : 'amber'}"></span>
             <div class="col" style="flex:1;min-width:0;">
-              <div class="tnum" style="font-size:12.5px;font-weight:700;color:${isRed ? 'var(--red-text)' : 'var(--amber-text)'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${escapeHtml(item.patientLabel)} · ${escapeHtml(title)}
-              </div>
+              <div class="tnum" style="font-size:12.5px;font-weight:700;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.bed)} ${escapeHtml(s.name)}</div>
+              <div class="tnum" style="font-size:11px;color:${isRed ? 'var(--red-text)' : 'var(--amber-text)'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(urgTxt)}</div>
             </div>
-            <span class="badge ${isRed ? 'badge-red' : 'badge-amber'} tnum" style="font-size:10.5px;">${escapeHtml(formatRemHoursCompact(item))}</span>
+            <div class="row" style="gap:4px;flex-shrink:0;">
+              ${s.redCount > 0 ? `<span class="badge badge-red tnum" style="background:#FFFFFF;padding:2px 6px;">${en ? `R${s.redCount}` : `红${s.redCount}`}</span>` : ''}
+              ${s.yellowCount > 0 ? `<span class="badge badge-amber tnum" style="background:#FFFFFF;padding:2px 6px;">${en ? `Y${s.yellowCount}` : `黄${s.yellowCount}`}</span>` : ''}
+            </div>
           </div>`;
         }).join('');
         dlList.querySelectorAll('.deadline-row').forEach(row => {
           row.onclick = () => {
-            const pid = row.dataset.pid;
-            const targetDoc = row.dataset.doc || 'admission_record';
-            if (state.aiBusy) return toast(pickLang('文书正在生成，请稍候切换', 'Please wait for streaming generation to finish'));
-            state.activePatientId = pid;
-            state.diarizedSegments = [];
-            state.ocrSnippets = [];
-            $('docNotesInput').value = '';
-            state.activeDocType = resolveDocTypeId(targetDoc);
-            loadActiveCourseForPatient(getActivePatient());
-            switchTab('doc');
-            toast(pickLang(`已直达「${docTitle(targetDoc)}」`, `Opened ${docTitle(targetDoc)}`));
+            const s = summaryMap.get(row.dataset.pid);
+            if (s) openPatientPendingDialog(s);
           };
         });
 
         const moreEl = $('homeDeadlineMore');
-        if (allReminders.length > 4) {
+        if (pendingPatients.length > 4) {
           moreEl.classList.remove('hidden');
           moreEl.textContent = state.deadlinesExpanded
-            ? pickLang('收起时限提醒', 'Collapse deadlines')
-            : pickLang(`展开其余 ${allReminders.length - 4} 条提醒`, `Show ${allReminders.length - 4} more`);
+            ? pickLang('收起待写病人清单', 'Collapse pending patients')
+            : pickLang(`展开全部 ${pendingPatients.length} 位待写病人`, `Show all ${pendingPatients.length} pending patients`);
           moreEl.onclick = () => { state.deadlinesExpanded = !state.deadlinesExpanded; renderHome(); };
         } else {
           moreEl.classList.add('hidden');
@@ -3768,63 +4412,107 @@
       $('homeBleDot').className = 'status-dot ' + (state.typing ? 'accent' : (state.bleConnected ? 'green' : ''));
       $('homeModelText').textContent = presetDisplayName(getPreset(state.apiConfig.presetId));
 
-      const kw = state.homeQuery.toLowerCase();
-      const filtered = state.patients.filter(p => {
-        const pMarks = countPatientPendingMarks(p);
-        if (state.homeFilter === 'admitted' && p.discharged) return false;
-        if (state.homeFilter === 'discharged' && !p.discharged) return false;
-        if (state.homeFilter === 'pending' && pMarks === 0) return false;
-        if (kw && !`${p.bedNo} ${p.name} ${p.admNo} ${p.diagnosis}`.toLowerCase().includes(kw)) return false;
-        return true;
-      });
+      $('btnHomeSortToggle').textContent = state.homeSort === 'urgency'
+        ? pickLang('紧急优先 ▾', 'Urgency ▾')
+        : pickLang('按床号 ▾', 'By Bed ▾');
+      $('btnHomeLayoutToggle').textContent = state.homeGridMode
+        ? pickLang('双列', 'Grid')
+        : pickLang('列表', 'List');
 
+      const queried = queryPatients(state.patients, state.homeFilter, state.homeQuery, state.homeSort, true, nowMs);
       const listEl = $('homePatientList');
-      if (!filtered.length) {
+      if (!queried.length) {
+        listEl.className = 'col';
         listEl.innerHTML = `<div class="card" style="text-align:center;padding:24px;"><span class="muted">${pickLang('当前筛选条件下暂无患者记录', 'No matching patient records')}</span></div>`;
         return;
       }
-      listEl.innerHTML = filtered.map(p => {
-        const marks = countPatientPendingMarks(p);
-        const isCurrent = p.id === state.activePatientId;
-        const remDays = remainingRetentionDays(p, nowMs);
-        const pRems = evaluatePatientReminders(p, nowMs);
-        const pRed = pRems.filter(r => r.severity === 'VETO_RED').length;
-        const pAmber = pRems.filter(r => r.severity === 'QC_AMBER').length;
-        const sevLabel = p.severityLevel === 'CRITICAL'
-          ? pickLang('病危', 'Critical')
-          : (p.severityLevel === 'SERIOUS' ? pickLang('病重', 'Serious') : '');
-        return `<div class="patient-card" data-pid="${p.id}">
-          <div class="between" style="align-items:flex-start;">
-            <div class="row" style="align-items:flex-start;gap:10px;flex:1;min-width:0;">
-              <div class="patient-bed tnum ${p.discharged ? 'discharged' : (isCurrent ? 'active' : '')}">${escapeHtml(p.bedNo)}</div>
-              <div class="col" style="min-width:0;flex:1;">
-                <div class="tnum" style="font-size:15px;font-weight:700;color:${p.discharged ? 'var(--text-secondary)' : 'var(--text-primary)'};">
-                  ${escapeHtml(p.name)} <span style="font-weight:500;font-size:12.5px;color:var(--text-secondary);">${escapeHtml(p.gender)} · ${escapeHtml(p.age)}</span>
+
+      if (state.homeGridMode) {
+        listEl.className = 'bed-grid-2';
+        listEl.innerHTML = queried.map(s => {
+          const p = s.patient;
+          const isCurrent = p.id === state.activePatientId;
+          const remDays = remainingRetentionDays(p, nowMs);
+          const marks = countPatientPendingMarks(p);
+          return `<div class="bed-card ${isCurrent ? 'active' : ''}" data-pid="${p.id}">
+            <div class="between" style="gap:4px;">
+              <div class="row" style="gap:5px;min-width:0;flex:1;">
+                <span class="tnum" style="font-size:13.5px;font-weight:700;color:${p.discharged ? 'var(--text-muted)' : (isCurrent ? 'var(--accent)' : 'var(--text-primary)')};white-space:nowrap;">${escapeHtml(p.bedNo)}</span>
+                <span style="font-size:13px;font-weight:700;color:${p.discharged ? 'var(--text-secondary)' : 'var(--text-primary)'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.name)}</span>
+              </div>
+              <button type="button" class="star-btn ${p.starred ? 'starred' : ''}" data-pid="${p.id}" title="${pickLang('星标置顶', 'Star bed')}">${p.starred ? STAR_FILLED_SVG : STAR_OUTLINE_SVG}</button>
+            </div>
+            <div class="muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.diagnosis)}</div>
+            <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:2px;">
+              ${s.redCount > 0 ? `<span class="badge badge-red tnum btn-pat-rem" data-pid="${p.id}" style="padding:2px 5px;font-size:10.5px;cursor:pointer;">${en ? `R${s.redCount}` : `红${s.redCount}`}</span>` : ''}
+              ${s.yellowCount > 0 ? `<span class="badge badge-amber tnum btn-pat-rem" data-pid="${p.id}" style="padding:2px 5px;font-size:10.5px;cursor:pointer;">${en ? `Y${s.yellowCount}` : `黄${s.yellowCount}`}</span>` : ''}
+              ${s.totalPendingCount === 0 && !p.discharged ? `<span class="badge badge-green" style="padding:2px 5px;font-size:10.5px;">${pickLang('已清', 'Clear')}</span>` : ''}
+              ${p.discharged ? `<span class="badge badge-neutral tnum" style="padding:2px 5px;font-size:10.5px;">${en ? `Disch ${remDays}d` : `出院 ${remDays}d`}</span>`
+                : (s.critical ? `<span class="badge badge-red" style="padding:2px 5px;font-size:10px;">${p.severityLevel === 'CRITICAL' ? pickLang('病危', 'Crit') : pickLang('病重', 'Ser')}</span>`
+                : (s.admittedToday ? `<span class="badge badge-accent" style="padding:2px 5px;font-size:10px;">${pickLang('新入', 'New')}</span>`
+                : (marks > 0 ? `<span class="badge badge-neutral tnum" style="padding:2px 5px;font-size:10px;">${en ? `V${marks}` : `核${marks}`}</span>` : '')))}
+            </div>
+          </div>`;
+        }).join('');
+      } else {
+        listEl.className = 'col';
+        listEl.style.gap = '8px';
+        listEl.innerHTML = queried.map(s => {
+          const p = s.patient;
+          const marks = countPatientPendingMarks(p);
+          const isCurrent = p.id === state.activePatientId;
+          const remDays = remainingRetentionDays(p, nowMs);
+          const sevLabel = p.severityLevel === 'CRITICAL'
+            ? pickLang('病危', 'Critical')
+            : (p.severityLevel === 'SERIOUS' ? pickLang('病重', 'Serious') : '');
+          return `<div class="patient-card" data-pid="${p.id}" style="padding:12px 14px;">
+            <div class="between" style="align-items:flex-start;">
+              <div class="row" style="align-items:flex-start;gap:10px;flex:1;min-width:0;">
+                <div class="patient-bed tnum ${p.discharged ? 'discharged' : (isCurrent ? 'active' : '')}">${escapeHtml(p.bedNo)}</div>
+                <div class="col" style="min-width:0;flex:1;">
+                  <div class="tnum" style="font-size:14.5px;font-weight:700;color:${p.discharged ? 'var(--text-secondary)' : 'var(--text-primary)'};">
+                    ${escapeHtml(p.name)} <span style="font-weight:500;font-size:12px;color:var(--text-secondary);">${escapeHtml(p.gender)} · ${escapeHtml(p.age)}</span>
+                  </div>
+                  <div class="sub-text tnum" style="font-size:12px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.diagnosis)}${p.admNo ? ' · ' + escapeHtml(p.admNo) : ''}</div>
                 </div>
-                <div class="sub-text tnum" style="font-size:12.5px;margin-top:2px;">${escapeHtml(p.diagnosis)}${p.admNo ? ' · ' + escapeHtml(p.admNo) : ''}</div>
+              </div>
+              <div class="row" style="gap:4px;">
+                <button type="button" class="star-btn ${p.starred ? 'starred' : ''}" data-pid="${p.id}">${p.starred ? STAR_FILLED_SVG : STAR_OUTLINE_SVG}</button>
+                ${p.discharged
+                  ? `<button class="btn-compact accent-soft btn-recall-card" data-pid="${p.id}">${pickLang('召回', 'Recall')}</button>`
+                  : `<button class="mic-icon-btn btn-quick-mic" data-pid="${p.id}" title="${pickLang('快捷录音', 'Quick Voice Record')}"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3.5M9 20.5h6"/></svg></button>`
+                }
               </div>
             </div>
-            ${p.discharged
-              ? `<button class="btn-compact accent-soft btn-recall-card" data-pid="${p.id}">${pickLang('召回住院', 'Recall')}</button>`
-              : `<button class="mic-icon-btn btn-quick-mic" data-pid="${p.id}" title="${pickLang('快捷录音', 'Quick Voice Record')}"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3.5M9 20.5h6"/></svg></button>`
-            }
-          </div>
-          <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px;">
-            <span class="badge badge-neutral tnum">${en ? `${p.docs.length} docs` : `${p.docs.length} 份文书`}</span>
-            ${pRed > 0 ? `<span class="badge badge-red tnum">${en ? `${pRed} Red` : `${pRed} 红线`}</span>` : ''}
-            ${pAmber > 0 ? `<span class="badge badge-amber tnum">${en ? `${pAmber} QC` : `${pAmber} 质控`}</span>` : ''}
-            ${marks > 0 ? `<span class="badge badge-amber tnum">${en ? `${marks} verify` : `${marks} 处待核`}</span>` : ''}
-            ${p.caseType ? `<span class="badge badge-neutral tnum">${en ? `Type ${escapeHtml(p.caseType)}` : `${escapeHtml(p.caseType)}型`}</span>` : ''}
-            ${sevLabel ? `<span class="badge ${p.severityLevel === 'CRITICAL' ? 'badge-red' : 'badge-amber'}">${sevLabel}</span>` : ''}
-            ${p.discharged ? `<span class="muted tnum">${en ? `Discharged · auto-purge in ${remDays}d` : `已出院 · ${remDays} 天后自动清理`}</span>` : ''}
-          </div>
-        </div>`;
-      }).join('');
+            <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px;">
+              <span class="badge badge-neutral tnum">${en ? `${p.docs.length} docs` : `${p.docs.length} 份文书`}</span>
+              ${s.redCount > 0 ? `<span class="badge badge-red tnum btn-pat-rem" data-pid="${p.id}" style="cursor:pointer;">${en ? `${s.redCount} Veto` : `红${s.redCount}`}</span>` : ''}
+              ${s.yellowCount > 0 ? `<span class="badge badge-amber tnum btn-pat-rem" data-pid="${p.id}" style="cursor:pointer;">${en ? `${s.yellowCount} QC` : `黄${s.yellowCount}`}</span>` : ''}
+              ${marks > 0 ? `<span class="badge badge-amber tnum">${en ? `${marks} verify` : `${marks} 处待核`}</span>` : ''}
+              ${sevLabel ? `<span class="badge ${p.severityLevel === 'CRITICAL' ? 'badge-red' : 'badge-amber'}">${sevLabel}</span>` : ''}
+              ${p.discharged ? `<span class="muted tnum">${en ? `Discharged · purge in ${remDays}d` : `已出院 · ${remDays} 天后清理`}</span>` : ''}
+            </div>
+          </div>`;
+        }).join('');
+      }
 
-      listEl.querySelectorAll('.patient-card').forEach(el => {
+      listEl.querySelectorAll('.bed-card, .patient-card').forEach(el => {
         el.onclick = () => {
           selectActivePatient(el.dataset.pid);
           switchTab('doc');
+        };
+      });
+      listEl.querySelectorAll('.star-btn').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          togglePatientStar(btn.dataset.pid);
+        };
+      });
+      listEl.querySelectorAll('.btn-pat-rem').forEach(badge => {
+        badge.onclick = (e) => {
+          e.stopPropagation();
+          const s = summaryMap.get(badge.dataset.pid);
+          if (s) openPatientPendingDialog(s);
         };
       });
       listEl.querySelectorAll('.btn-quick-mic').forEach(btn => {
@@ -3854,6 +4542,14 @@
     }
 
     $('homeSearch').oninput = (e) => { state.homeQuery = e.target.value.trim(); renderHome(); };
+    $('btnHomeSortToggle').onclick = () => {
+      state.homeSort = state.homeSort === 'urgency' ? 'bed' : 'urgency';
+      renderHome();
+    };
+    $('btnHomeLayoutToggle').onclick = () => {
+      state.homeGridMode = !state.homeGridMode;
+      renderHome();
+    };
     $('homeFilters').querySelectorAll('.pill').forEach(pill => {
       pill.onclick = () => {
         state.homeFilter = pill.dataset.filter;
@@ -3888,18 +4584,35 @@
       }
     }
 
+    function getEffectiveRecordTimeMillis() {
+      return state.selectedRecordTimeMillis > 0 ? state.selectedRecordTimeMillis : Date.now();
+    }
+
     function loadActiveCourseForPatient(p) {
       state.editingDocId = null;
       state.editorForceExpanded = false;
+      state.selectedRecordTimeMillis = 0;
+      state.backfillChecked = false;
       if (!p) return;
       const normType = normalizeDocType(state.activeDocType) || 'admission_record';
       state.activeDocType = normType;
       migrateLegacyDraftIfNeeded(p);
+      const savedTime = getDraftRecordTimeMillis(p, normType);
+      const savedBackfill = getDraftBackfill(p, normType);
       const draft = getDraftForDocType(p, normType);
-      if (draft && draft.trim()) return;
+      if (draft && draft.trim()) {
+        state.selectedRecordTimeMillis = savedTime;
+        state.backfillChecked = savedBackfill;
+        return;
+      }
       const pendingDoc = (p.docs || []).find(d => docMatchesType(d.type, normType) && countPendingMarks(d.text) > 0);
       if (pendingDoc) {
         state.editingDocId = pendingDoc.id;
+        state.selectedRecordTimeMillis = pendingDoc.recordTimeMillis || savedTime;
+        state.backfillChecked = !!pendingDoc.isBackfill || savedBackfill;
+      } else {
+        state.selectedRecordTimeMillis = savedTime;
+        state.backfillChecked = savedBackfill;
       }
     }
 
@@ -3910,6 +4623,7 @@
       }
       if (!patientId || patientId === state.activePatientId) return;
       state.activePatientId = patientId;
+      state.enteredFromHistoricalPending = false;
       state.diarizedSegments = [];
       state.ocrSnippets = [];
       $('docNotesInput').value = '';
@@ -3935,23 +4649,33 @@
         if (doc) {
           doc.text = safe;
           doc.updatedAtMs = Date.now();
+          if (state.selectedRecordTimeMillis > 0) {
+            doc.recordTimeMillis = state.selectedRecordTimeMillis;
+            doc.recordTime = formatRecordTime(state.selectedRecordTimeMillis);
+          }
+          doc.isBackfill = !!state.backfillChecked;
           clearDraftForDocType(p, normType);
-          if (normType === '入院记录') p.draftText = '';
+          if (normType === 'admission_record') p.draftText = '';
           return;
         }
       }
       setDraftForDocType(p, normType, safe);
-      if (normType === '入院记录') p.draftText = '';
+      setDraftRecordTimeMillis(p, normType, state.selectedRecordTimeMillis);
+      setDraftBackfill(p, normType, state.backfillChecked);
+      if (normType === 'admission_record') p.draftText = '';
     }
 
     function loadArchivedDocIntoEditor(doc) {
       if (!doc) return;
-      if (state.aiBusy) return toast('文书正在流式生成，请等待完成后再载入其他文书');
+      if (state.aiBusy) return toast(pickLang('文书正在流式生成，请等待完成后再载入其他文书', 'Please wait for generation to finish'));
       state.activeDocType = resolveDocTypeForDoc(doc.type);
       const foundTpl = state.templates.find(t => docMatchesType(t.name, state.activeDocType));
       if (foundTpl) state.activeTemplateId = foundTpl.id;
       state.editingDocId = doc.id;
       state.editorForceExpanded = true;
+      state.enteredFromHistoricalPending = false;
+      state.selectedRecordTimeMillis = doc.recordTimeMillis || doc.createdAtMs || 0;
+      state.backfillChecked = !!doc.isBackfill;
       state.reviewMode = countPendingMarks(doc.text) > 0;
       renderDoc();
     }
@@ -3980,12 +4704,19 @@
       }
       const html = p.docs.map(doc => {
         const pending = countPendingMarks(doc.text);
+        const tsDisplay = doc.recordTime || (doc.recordTimeMillis ? formatRecordTime(doc.recordTimeMillis) : `${doc.date} ${doc.time}`);
+        const backfillTag = doc.isBackfill
+          ? `<span class="badge badge-neutral" style="font-size:10px;padding:1px 6px;">${pickLang('回补', 'Backfill')}</span>`
+          : '';
         const badge = pending > 0
           ? `<span class="badge badge-amber tnum">${en ? `${pending} verify` : `${pending} 处待核`}</span>`
           : `<span class="badge badge-green">${pickLang('已核对', 'Verified')}</span>`;
         return `<div class="sub-item" style="margin-bottom:8px;">
-          <div class="between">
-            <span class="tnum" style="font-weight:700;color:var(--text-primary);">${escapeHtml(docTitle(doc.type))} · ${escapeHtml(doc.date)} ${escapeHtml(doc.time)}</span>
+          <div class="between" style="gap:6px;">
+            <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0;">
+              <span class="tnum" style="font-weight:700;color:var(--text-primary);">${escapeHtml(docTitle(doc.type))} · ${escapeHtml(tsDisplay)}</span>
+              ${backfillTag}
+            </div>
             ${badge}
           </div>
           <div class="muted" style="margin-top:4px;">${escapeHtml(doc.text.replace(/\n/g, ' ').slice(0, 62))}...</div>
@@ -4129,7 +4860,7 @@
     $('btnCloseDocPicker').onclick = closeDocTypePicker;
     $('docPickerSearch').oninput = (e) => renderDocPickerList(e.target.value);
 
-    function switchActiveDocType(targetId) {
+    function switchActiveDocType(targetId, fromHistoricalPending = false) {
       if (state.aiBusy) return toast(pickLang('文书正在流式生成，请等待完成后再切换病程', 'Wait for streaming generation to finish before switching'));
       const p = getActivePatient();
       const target = resolveDocTypeId(targetId);
@@ -4137,6 +4868,7 @@
       if (p) setActiveEditorText(p, $('docSourceEdit').value);
       state.editingDocId = null;
       state.editorForceExpanded = false;
+      state.enteredFromHistoricalPending = !!fromHistoricalPending;
       state.activeDocType = target;
       const found = state.templates.find(t => docMatchesType(t.name, target));
       if (found) state.activeTemplateId = found.id;
@@ -4178,10 +4910,278 @@
     }
     $('btnLoadSkeleton').onclick = loadActiveDocSkeleton;
 
+    // ==================== Sticky 1-Line Patient Bar & 2-Column Fast Bed Picker Drawer ====================
+    function getOrderedPatientsForStepping() {
+      const admitted = queryPatients(state.patients, 'all', '', state.homeSort, true, Date.now())
+        .filter(s => !s.discharged);
+      if (admitted.length) return admitted;
+      return queryPatients(state.patients, 'all', '', state.homeSort, true, Date.now());
+    }
+
+    function renderDocStickyBar() {
+      const p = getActivePatient();
+      if (!p) return;
+      const en = state.lang === 'en';
+      const nowMs = Date.now();
+      const summaries = summarizePatients([p], nowMs);
+      const summary = summaries[0];
+      const prefix = en ? 'Bed: ' : '当前：';
+      $('docStickyPatientName').textContent = `${prefix}${p.bedNo} ${p.name}`;
+
+      const badgeWrap = $('docStickyPendingBadges');
+      const redEl = $('docStickyRedBadge');
+      const yelEl = $('docStickyYellowBadge');
+      if (summary && summary.totalPendingCount > 0) {
+        badgeWrap.classList.remove('hidden');
+        if (summary.redCount > 0) {
+          redEl.classList.remove('hidden');
+          redEl.textContent = en ? `R${summary.redCount}` : `红${summary.redCount}`;
+        } else {
+          redEl.classList.add('hidden');
+        }
+        if (summary.yellowCount > 0) {
+          yelEl.classList.remove('hidden');
+          yelEl.textContent = en ? `Y${summary.yellowCount}` : `黄${summary.yellowCount}`;
+        } else {
+          yelEl.classList.add('hidden');
+        }
+        badgeWrap.onclick = () => openPatientPendingDialog(summary);
+      } else {
+        badgeWrap.classList.add('hidden');
+      }
+      $('docStickyPatientName').onclick = () => {
+        if (summary && summary.totalPendingCount > 0) openPatientPendingDialog(summary);
+        else openPatientPickerDrawer();
+      };
+    }
+
+    function stepPatientBed(delta) {
+      if (state.aiBusy) return toast(pickLang('文书正在流式生成，请等待完成后再切换患者', 'Please wait for generation to finish'));
+      const list = getOrderedPatientsForStepping();
+      if (list.length <= 1) return;
+      const curIdx = list.findIndex(s => s.patientId === state.activePatientId);
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + list.length) % list.length;
+      const next = list[nextIdx];
+      if (!next) return;
+      selectActivePatient(next.patientId);
+      renderDoc();
+      toast(pickLang(`已切至 ${next.bed} ${next.name}`, `Switched to ${next.bed} ${next.name}`));
+    }
+
+    $('btnDocPrevBed').onclick = () => stepPatientBed(-1);
+    $('btnDocNextBed').onclick = () => stepPatientBed(1);
+
+    function openPatientPickerDrawer() {
+      $('patPickerSearch').value = state.pickerSearch || '';
+      $('patientPickerOverlay').classList.add('show');
+      renderPatientPickerDrawer();
+    }
+
+    function closePatientPickerDrawer() {
+      $('patientPickerOverlay').classList.remove('show');
+    }
+
+    function renderPatientPickerDrawer() {
+      const en = state.lang === 'en';
+      const nowMs = Date.now();
+      const allAdmittedCount = state.patients.filter(p => !p.discharged).length;
+      const filtered = queryPatients(state.patients, state.pickerFilter, state.pickerSearch, state.pickerSort, true, nowMs);
+      $('patPickerMeta').textContent = en
+        ? `${filtered.length}/${state.patients.length} beds · ${allAdmittedCount} admitted · Starred pinned`
+        : `显示 ${filtered.length}/${state.patients.length} 床 · 在院 ${allAdmittedCount} · 星标自动置顶`;
+      $('btnPatPickerSort').textContent = state.pickerSort === 'bed'
+        ? pickLang('按床号 ▾', 'By Bed ▾')
+        : pickLang('紧急优先 ▾', 'Urgency ▾');
+      $('patPickerFilters').querySelectorAll('.pill').forEach(pill => {
+        pill.classList.toggle('active', pill.dataset.filter === state.pickerFilter);
+      });
+
+      const grid = $('patPickerGrid');
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="card" style="text-align:center;padding:24px;"><span class="muted">${pickLang('未找到匹配的床位患者', 'No matching ward patients')}</span></div>`;
+        return;
+      }
+      grid.innerHTML = `<div class="bed-grid-2">${filtered.map(s => {
+        const isActive = s.patientId === state.activePatientId;
+        const microBadges = [];
+        if (s.redCount > 0) microBadges.push(`<span class="badge badge-red tnum" style="padding:1px 5px;font-size:10px;">${en ? `R${s.redCount}` : `红${s.redCount}`}</span>`);
+        if (s.yellowCount > 0) microBadges.push(`<span class="badge badge-amber tnum" style="padding:1px 5px;font-size:10px;">${en ? `Y${s.yellowCount}` : `黄${s.yellowCount}`}</span>`);
+        if (!microBadges.length && !s.discharged) microBadges.push(`<span class="badge badge-green" style="padding:1px 5px;font-size:10px;">${pickLang('正常', 'OK')}</span>`);
+        if (s.discharged) microBadges.push(`<span class="badge badge-neutral" style="padding:1px 5px;font-size:10px;">${pickLang('出院', 'Disch.')}</span>`);
+        return `<div class="bed-card picker-bed-card ${isActive ? 'selected' : ''} ${s.discharged ? 'discharged' : ''}" data-pid="${s.patientId}">
+          <div class="between" style="gap:4px;">
+            <span class="bed-num tnum">${escapeHtml(s.bed)}</span>
+            <button class="star-btn picker-star-btn ${s.starred ? 'starred' : ''}" data-pid="${s.patientId}" title="${pickLang('星标置顶', 'Pin patient')}">${s.starred ? STAR_FILLED_SVG : STAR_OUTLINE_SVG}</button>
+          </div>
+          <div class="bed-name">${escapeHtml(s.name)}</div>
+          <div class="bed-diag">${escapeHtml(s.patient.diagnosis)}</div>
+          <div class="row" style="gap:4px;margin-top:2px;flex-wrap:wrap;">${microBadges.join('')}</div>
+        </div>`;
+      }).join('')}</div>`;
+
+      grid.querySelectorAll('.picker-star-btn').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          togglePatientStar(btn.dataset.pid);
+        };
+      });
+      grid.querySelectorAll('.picker-bed-card').forEach(card => {
+        card.onclick = () => {
+          selectActivePatient(card.dataset.pid);
+          closePatientPickerDrawer();
+          renderDoc();
+        };
+      });
+    }
+
+    $('btnClosePatPicker').onclick = closePatientPickerDrawer;
+    $('btnPatPickerAdmit').onclick = () => { closePatientPickerDrawer(); openAdmissionModal(null); };
+    $('patPickerSearch').oninput = (e) => { state.pickerSearch = e.target.value; renderPatientPickerDrawer(); };
+    $('btnPatPickerSort').onclick = () => {
+      state.pickerSort = state.pickerSort === 'urgency' ? 'bed' : 'urgency';
+      renderPatientPickerDrawer();
+    };
+    $('patPickerFilters').querySelectorAll('.pill').forEach(pill => {
+      pill.onclick = () => {
+        state.pickerFilter = pill.dataset.filter;
+        renderPatientPickerDrawer();
+      };
+    });
+
+    // ==================== Record Time & Backfill Controls ====================
+    function applyRecordTimeSelection(ms, autoSuggestBackfill = false) {
+      const p = getActivePatient();
+      const nowMs = Date.now();
+      state.selectedRecordTimeMillis = ms > 0 ? ms : 0;
+      if (autoSuggestBackfill && ms > 0 && (nowMs - ms) > 30 * 60 * 1000) {
+        state.backfillChecked = true;
+      } else if (ms === 0 && !state.enteredFromHistoricalPending) {
+        state.backfillChecked = false;
+      }
+      if (p) {
+        const normType = normalizeDocType(state.activeDocType);
+        setDraftRecordTimeMillis(p, normType, state.selectedRecordTimeMillis);
+        setDraftBackfill(p, normType, state.backfillChecked);
+        if (state.editingDocId) {
+          const doc = (p.docs || []).find(d => d.id === state.editingDocId);
+          if (doc) {
+            const eff = getEffectiveRecordTimeMillis();
+            doc.recordTimeMillis = eff;
+            doc.recordTime = formatRecordTime(eff);
+            doc.isBackfill = !!state.backfillChecked;
+          }
+        }
+      }
+      renderRecordTimeCard();
+    }
+
+    function renderRecordTimeCard() {
+      const p = getActivePatient();
+      if (!p) return;
+      const en = state.lang === 'en';
+      const nowMs = Date.now();
+      const effectiveMs = getEffectiveRecordTimeMillis();
+      const formatted = formatRecordTime(effectiveMs);
+      const isDefaultNow = state.selectedRecordTimeMillis <= 0;
+      $('docRecordTimeValue').textContent = isDefaultNow
+        ? (en ? `${formatted} (Now)` : `${formatted}（当前）`)
+        : formatted;
+      $('docBackfillCheck').checked = !!state.backfillChecked;
+      $('docRecordTimeInput').value = toDateTimeLocalValue(effectiveMs);
+
+      const diffMin = (nowMs - effectiveMs) / 60000;
+      $('rtPresetNow').classList.toggle('active', isDefaultNow);
+      $('rtPreset1h').classList.toggle('active', !isDefaultNow && Math.abs(diffMin - 60) <= 5);
+      $('rtPreset24h').classList.toggle('active', !isDefaultNow && Math.abs(diffMin - 1440) <= 15);
+      $('rtPresetCustom').classList.toggle('active', !$('docRecordTimeCustomWrap').classList.contains('hidden'));
+
+      const validation = validateRecordTime(
+        p,
+        state.activeDocType,
+        effectiveMs,
+        state.backfillChecked,
+        state.enteredFromHistoricalPending,
+        nowMs
+      );
+      const alertsBox = $('docRecordTimeAlerts');
+      const alertRows = [];
+      if (validation.backfillReminderRequired) {
+        alertRows.push(`<div class="rt-alert warn">
+          <span style="font-weight:700;">${pickLang('回补时间核对：', 'Backfill Time Check: ')}</span>
+          <span>${escapeHtml(en ? validation.backfillReminderEn : validation.backfillReminderZh)}</span>
+        </div>`);
+      }
+      (validation.issues || []).forEach(issue => {
+        const cls = issue.level === 'WARNING' ? 'warn' : 'info';
+        const tag = issue.level === 'WARNING'
+          ? pickLang('时序提醒：', 'Timeline Warning: ')
+          : pickLang('临床提示：', 'Clinical Note: ');
+        alertRows.push(`<div class="rt-alert ${cls}">
+          <span style="font-weight:700;">${tag}</span>
+          <span>${escapeHtml(en ? issue.messageEn : issue.messageZh)}</span>
+        </div>`);
+      });
+
+      if (alertRows.length) {
+        alertsBox.classList.remove('hidden');
+        alertsBox.innerHTML = alertRows.join('');
+      } else {
+        alertsBox.classList.add('hidden');
+        alertsBox.innerHTML = '';
+      }
+    }
+
+    $('btnDocRecordTimeCustom').onclick = () => {
+      $('docRecordTimeCustomWrap').classList.toggle('hidden');
+      renderRecordTimeCard();
+    };
+    $('docRecordTimeValue').onclick = () => {
+      $('docRecordTimeCustomWrap').classList.toggle('hidden');
+      renderRecordTimeCard();
+    };
+    $('docRecordTimePresets').querySelectorAll('.rt-preset-btn').forEach(btn => {
+      btn.onclick = () => {
+        const preset = btn.dataset.preset;
+        const nowMs = Date.now();
+        if (preset === 'now') {
+          $('docRecordTimeCustomWrap').classList.add('hidden');
+          applyRecordTimeSelection(0, false);
+        } else if (preset === '1h') {
+          $('docRecordTimeCustomWrap').classList.add('hidden');
+          applyRecordTimeSelection(nowMs - HOUR_MS, true);
+        } else if (preset === '24h') {
+          $('docRecordTimeCustomWrap').classList.add('hidden');
+          applyRecordTimeSelection(nowMs - 24 * HOUR_MS, true);
+        } else if (preset === 'custom') {
+          $('docRecordTimeCustomWrap').classList.remove('hidden');
+          renderRecordTimeCard();
+          $('docRecordTimeInput').focus();
+        }
+      };
+    });
+    $('docRecordTimeInput').onchange = (e) => {
+      const parsed = fromDateTimeLocalValue(e.target.value);
+      if (parsed > 0) applyRecordTimeSelection(parsed, true);
+    };
+    $('docBackfillCheck').onchange = (e) => {
+      state.backfillChecked = !!e.target.checked;
+      const p = getActivePatient();
+      if (p) {
+        const normType = normalizeDocType(state.activeDocType);
+        setDraftBackfill(p, normType, state.backfillChecked);
+        if (state.editingDocId) {
+          const doc = (p.docs || []).find(d => d.id === state.editingDocId);
+          if (doc) doc.isBackfill = state.backfillChecked;
+        }
+      }
+      renderRecordTimeCard();
+    };
+
     // ==================== TAB 2: Doc Workspace ====================
     function renderDoc() {
       const p = getActivePatient();
       if (!p) return;
+      renderDocStickyBar();
       const en = state.lang === 'en';
       const spec = resolveCatalogSpec(state.activeDocType) || CATALOG_BY_ID.get('admission_record');
       state.activeDocType = spec.id;
@@ -4207,14 +5207,15 @@
         + `<span class="pill" id="btnAll20Templates" style="border-color:var(--accent-border);color:var(--accent);font-weight:700;">${en ? 'All 20 Templates ▾' : '全部 20 类文书 ▾'}</span>`;
       courseRow.innerHTML = pillsHtml;
       courseRow.querySelectorAll('.doc-course-pill').forEach(el => {
-        el.onclick = () => switchActiveDocType(el.dataset.docid);
+        el.onclick = () => switchActiveDocType(el.dataset.docid, false);
       });
       const allBtn = $('btnAll20Templates');
       if (allBtn) {
-        allBtn.onclick = () => openDocTypePicker(state.activeDocType, (picked) => switchActiveDocType(picked.id));
+        allBtn.onclick = () => openDocTypePicker(state.activeDocType, (picked) => switchActiveDocType(picked.id, false));
       }
 
       renderDocQcChecklist(spec);
+      renderRecordTimeCard();
 
       // Secondary menu entry for confirmed & archived documents
       const confirmedCount = (p.docs || []).filter(d => countPendingMarks(d.text) === 0).length;
@@ -4294,15 +5295,23 @@
       if (!p) return;
       const cur = getActiveEditorText(p).trim();
       if (!cur) return toast(pickLang('当前没有可确认的文书内容', 'No clinical note content to confirm'));
-      const clean = confirmAllMarks(cur).trim();
-      const now = new Date();
-      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const effectiveRecordMs = getEffectiveRecordTimeMillis();
+      const formattedRecordTime = formatRecordTime(effectiveRecordMs);
+      const isBackfill = !!state.backfillChecked;
+      const clean = applyRecordTimeToDocumentHeader(confirmAllMarks(cur).trim(), effectiveRecordMs);
+      const recDate = new Date(effectiveRecordMs);
+      const timeStr = `${String(recDate.getHours()).padStart(2, '0')}:${String(recDate.getMinutes()).padStart(2, '0')}`;
+      const dateStr = `${recDate.getMonth() + 1}月${recDate.getDate()}日`;
       let updated = false;
       if (state.editingDocId) {
         const doc = p.docs.find(d => d.id === state.editingDocId);
         if (doc) {
           doc.text = clean;
+          doc.date = dateStr;
           doc.time = timeStr;
+          doc.recordTimeMillis = effectiveRecordMs;
+          doc.recordTime = formattedRecordTime;
+          doc.isBackfill = isBackfill;
           doc.updatedAtMs = Date.now();
           updated = true;
         }
@@ -4311,10 +5320,13 @@
         p.docs.unshift({
           id: 'd_' + Date.now(),
           type: resolveDocTypeId(state.activeDocType),
-          date: `${now.getMonth() + 1}月${now.getDate()}日`,
+          date: dateStr,
           time: timeStr,
           createdAtMs: Date.now(),
           updatedAtMs: Date.now(),
+          recordTimeMillis: effectiveRecordMs,
+          recordTime: formattedRecordTime,
+          isBackfill,
           text: clean
         });
       }
@@ -4322,10 +5334,14 @@
       if (resolveDocTypeId(state.activeDocType) === 'admission_record') p.draftText = '';
       state.editingDocId = null;
       state.editorForceExpanded = false;
+      state.selectedRecordTimeMillis = 0;
+      state.backfillChecked = false;
+      state.enteredFromHistoricalPending = false;
+      $('docRecordTimeCustomWrap').classList.add('hidden');
       $('docSourceEdit').value = '';
       renderDoc();
       renderHome();
-      toast(pickLang('已核对完成并收纳入「已确认病历」', 'Verified and archived into Confirmed Notes'));
+      toast(pickLang(`已按 ${formattedRecordTime} 归档至「已确认病历」`, `Archived at ${formattedRecordTime} into Confirmed Notes`));
     }
 
     $('btnFullscreenProofread').onclick = () => {
@@ -4409,20 +5425,7 @@
     };
     $('btnConfirmAllMarks').onclick = () => confirmAllAndArchive();
 
-    $('btnDocSwitchPatient').onclick = () => {
-      const html = state.patients.map(p => `<div class="sub-item between pick-pat-row" data-pid="${p.id}" style="margin-bottom:8px;cursor:pointer;">
-        <span class="tnum" style="font-weight:600;">${escapeHtml(p.bedNo)} ${escapeHtml(p.name)}${p.discharged ? pickLang(' [已出院]', ' [Discharged]') : ''}</span>
-        <span class="muted">${escapeHtml(p.diagnosis)}</span>
-      </div>`).join('');
-      openDialog(pickLang('切换当前患者', 'Switch Active Patient'), html, [{ text: pickLang('新入院建档', 'Admit Patient'), cls: 'btn-primary', fn: () => { closeDialog(); openAdmissionModal(null); } }], true);
-      $('dialogBody').querySelectorAll('.pick-pat-row').forEach(row => {
-        row.onclick = () => {
-          selectActivePatient(row.dataset.pid);
-          closeDialog();
-          renderDoc();
-        };
-      });
-    };
+    $('btnDocSwitchPatient').onclick = () => openPatientPickerDrawer();
 
     $('btnDocDischarge').onclick = () => {
       const p = getActivePatient();
@@ -4489,7 +5492,8 @@
       const ocrTxt = state.ocrSnippets.join(en ? '; ' : '；') || (en ? '{{VERIFY:Complete CBC, cardiac enzymes, and ECG}}' : '{{待核:完善血常规、心肌酶谱及心电图}}');
       const notesTxt = ($('docNotesInput').value || '').trim();
       const skeletonLines = (en ? spec.skeletonEn : spec.skeletonZh).split('\n').filter(Boolean);
-      const generated = skeletonLines.map(h => {
+      const effectiveRecordMs = getEffectiveRecordTimeMillis();
+      const rawGenerated = skeletonLines.map(h => {
         const hl = h.toLowerCase();
         if (h.includes('主诉') || hl.includes('chief complaint')) {
           return en ? `${h} Chest tightness and palpitations for 3 days.` : `${h} 胸闷心悸 3 天。`;
@@ -4519,6 +5523,7 @@
           ? `${h} {{VERIFY:Monitor vital signs closely and continue evidence-based supportive care}}.`
           : `${h} {{待核:密切监测生命体征，予规范对症支持治疗}}。`;
       }).join('\n');
+      const generated = applyRecordTimeToDocumentHeader(rawGenerated, effectiveRecordMs);
 
       if (state.genMode !== '润色纠错') state.editingDocId = null;
       state.aiBusy = true;
@@ -4675,7 +5680,7 @@
       if (!state.bleConnected) {
         closeHisModal();
         switchTab('settings');
-        toast(pickLang('请先在设置中连接 medpulse～HID 蓝牙打字机', 'Please connect medpulse～HID hardware typer in Settings first'));
+        toast(pickLang('请先在设置中连接 MedPulse-HID 蓝牙打字机', 'Please connect MedPulse-HID hardware typer in Settings first'));
         return false;
       }
       return true;
@@ -5035,50 +6040,78 @@
 
     $('btnArchiveDoc').onclick = () => {
       const p = getActivePatient();
-      const txt = getActiveEditorText(p).trim();
-      if (!txt) return toast('文书正文为空，无法归档');
-      const now = new Date();
-      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const rawTxt = getActiveEditorText(p).trim();
+      if (!rawTxt) return toast(pickLang('文书正文为空，无法归档', 'Note text is empty'));
+      const effectiveRecordMs = getEffectiveRecordTimeMillis();
+      const formattedRecordTime = formatRecordTime(effectiveRecordMs);
+      const isBackfill = !!state.backfillChecked;
+      const txt = applyRecordTimeToDocumentHeader(rawTxt, effectiveRecordMs);
+      const recDate = new Date(effectiveRecordMs);
+      const timeStr = `${String(recDate.getHours()).padStart(2, '0')}:${String(recDate.getMinutes()).padStart(2, '0')}`;
+      const dateStr = `${recDate.getMonth() + 1}月${recDate.getDate()}日`;
       const pending = countPendingMarks(txt);
       if (state.editingDocId) {
         const doc = p.docs.find(d => d.id === state.editingDocId);
         if (doc) {
           doc.text = txt;
-          doc.time = timeStr + '(改)';
+          doc.date = dateStr;
+          doc.time = timeStr;
+          doc.recordTimeMillis = effectiveRecordMs;
+          doc.recordTime = formattedRecordTime;
+          doc.isBackfill = isBackfill;
           doc.updatedAtMs = Date.now();
           clearDraftForDocType(p, state.activeDocType);
-          if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+          if (resolveDocTypeId(state.activeDocType) === 'admission_record') p.draftText = '';
           if (pending === 0) {
             state.editingDocId = null;
             state.editorForceExpanded = false;
+            state.selectedRecordTimeMillis = 0;
+            state.backfillChecked = false;
+            state.enteredFromHistoricalPending = false;
+            $('docRecordTimeCustomWrap').classList.add('hidden');
             $('docSourceEdit').value = '';
             renderDoc();
             renderHome();
-            toast('已核对完成并收纳入「已确认病历」');
+            toast(pickLang(`已按 ${formattedRecordTime} 归档至「已确认病历」`, `Archived at ${formattedRecordTime} into Confirmed Notes`));
           } else {
             renderDoc();
             renderHome();
-            toast('已覆盖更新原记录');
+            toast(pickLang('已更新归档记录', 'Updated archived note'));
           }
           return;
         }
       }
-      const doc = { id: 'd_' + Date.now(), type: state.activeDocType || getActiveTemplate().name, date: `${now.getMonth() + 1}月${now.getDate()}日`, time: timeStr, updatedAtMs: Date.now(), text: txt };
+      const doc = {
+        id: 'd_' + Date.now(),
+        type: resolveDocTypeId(state.activeDocType),
+        date: dateStr,
+        time: timeStr,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+        recordTimeMillis: effectiveRecordMs,
+        recordTime: formattedRecordTime,
+        isBackfill,
+        text: txt
+      };
       p.docs.unshift(doc);
       clearDraftForDocType(p, state.activeDocType);
-      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+      if (resolveDocTypeId(state.activeDocType) === 'admission_record') p.draftText = '';
       if (pending === 0) {
         state.editingDocId = null;
         state.editorForceExpanded = false;
+        state.selectedRecordTimeMillis = 0;
+        state.backfillChecked = false;
+        state.enteredFromHistoricalPending = false;
+        $('docRecordTimeCustomWrap').classList.add('hidden');
         $('docSourceEdit').value = '';
         renderDoc();
         renderHome();
-        toast('已核对完成并收纳入「已确认病历」');
+        toast(pickLang(`已按 ${formattedRecordTime} 归档至「已确认病历」`, `Archived at ${formattedRecordTime} into Confirmed Notes`));
       } else {
         state.editingDocId = doc.id;
         renderDoc();
         renderHome();
-        toast(`已归档至 ${p.bedNo} ${p.name}`);
+        toast(pickLang(`已归档至 ${p.bedNo} ${p.name}（${formattedRecordTime}）`, `Archived to ${p.bedNo} ${p.name} (${formattedRecordTime})`));
       }
     };
 
@@ -5086,8 +6119,12 @@
       const p = getActivePatient();
       state.editingDocId = null;
       state.editorForceExpanded = false;
+      state.selectedRecordTimeMillis = 0;
+      state.backfillChecked = false;
+      state.enteredFromHistoricalPending = false;
+      $('docRecordTimeCustomWrap').classList.add('hidden');
       clearDraftForDocType(p, state.activeDocType);
-      if (normalizeDocType(state.activeDocType) === '入院记录') p.draftText = '';
+      if (resolveDocTypeId(state.activeDocType) === 'admission_record') p.draftText = '';
       $('docSourceEdit').value = '';
       renderDoc();
     };
@@ -5152,7 +6189,7 @@
       $('btnSetBleConn').textContent = state.bleConnected ? pickLang('断开连接', 'Disconnect') : pickLang('连接设备', 'Connect');
       $('btnSetBleConn').className = 'btn-compact ' + (state.bleConnected ? '' : 'accent');
       $('setBleSub').textContent = state.bleConnected
-        ? pickLang('已连接 medpulse～HID · 单包 180 B', 'Connected medpulse～HID · 180 B MTU')
+        ? pickLang('已连接 MedPulse-HID · 单包 180 B', 'Connected MedPulse-HID · 180 B MTU')
         : pickLang('未连接 · 点击右上角扫描兼容开发板', 'Disconnected · Tap Connect to scan compatible boards');
     }
 
@@ -5162,19 +6199,24 @@
     function sendWithYellowGuard(text, onConfirmClean) {
       if (!state.bleConnected) {
         switchTab('settings');
-        toast('请先在设置中连接 medpulse～HID 蓝牙打字机');
+        toast(pickLang('请先在设置中连接 MedPulse-HID 蓝牙打字机', 'Please connect MedPulse-HID hardware typer in Settings first'));
         return;
       }
-      if (!text || !text.trim()) return toast('待发送内容为空');
+      if (!text || !text.trim()) return toast(pickLang('待发送内容为空', 'No text to type'));
       const guard = checkBeforeTyping(text);
       const sanitizedText = sanitizeForTyping(guard.cleanText);
       if (!guard.canSendDirectly) {
-        const listText = `检测到 ${guard.pendingCount} 处未确认标黄待核内容：\n\n`
-          + guard.pendingSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')
-          + '\n\n建议返回校对视图核对后再发送，或确认去标记后直接发送。';
-        openDialog('发送前标黄待核拦截', listText, [
-          { text: '返回核对', cls: 'btn-secondary', fn: () => { closeDialog(); state.reviewMode = true; renderYellowReview(); } },
-          { text: '确认并去标记后发送', cls: 'btn-primary', fn: () => {
+        const listText = pickLang(
+          `检测到 ${guard.pendingCount} 处未确认标黄待核内容：\n\n`
+            + guard.pendingSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')
+            + '\n\n建议返回校对视图核对后再发送，或确认去标记后直接发送。',
+          `Detected ${guard.pendingCount} unconfirmed highlighted item(s):\n\n`
+            + guard.pendingSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')
+            + '\n\nReturn to review first, or confirm and strip markers before typing.'
+        );
+        openDialog(pickLang('发送前标黄待核拦截', 'Review Highlights Before Typing'), listText, [
+          { text: pickLang('返回核对', 'Back to Review'), cls: 'btn-secondary', fn: () => { closeDialog(); state.reviewMode = true; renderYellowReview(); } },
+          { text: pickLang('确认并去标记后发送', 'Confirm & Type'), cls: 'btn-primary', fn: () => {
             closeDialog();
             if (typeof onConfirmClean === 'function') {
               onConfirmClean();
@@ -5516,11 +6558,6 @@
       try {
         localStorage.setItem('app_icon_style', next);
       } catch (_) {}
-      const meta = APP_ICONS.find(x => x.id === next) || APP_ICONS[0];
-      const hdr = $('headerBrandIcon');
-      if (hdr) hdr.src = meta.src;
-      const fav = $('appFavicon');
-      if (fav) fav.href = meta.src;
       renderSettingsIcons();
       if (notify && changed) {
         toast(pickLang('桌面图标已切换，返回桌面数秒后生效', 'Launcher icon switched; takes effect on home screen shortly'));
@@ -5534,15 +6571,12 @@
       grid.innerHTML = APP_ICONS.map(ic => {
         const active = ic.id === state.appIconStyle;
         const title = en ? (ic.titleEn || ic.title) : ic.title;
-        const sub = en ? (ic.subEn || ic.sub) : ic.sub;
-        return `<div class="icon-tile ${active ? 'active' : ''}" data-icon="${ic.id}">
-          <img class="icon-thumb" src="${ic.src}" alt="${escapeHtml(title)}" />
-          <div style="font-size:13px;font-weight:700;color:${active ? 'var(--accent)' : 'var(--text-primary)'};">${escapeHtml(title)}</div>
-          <div class="muted" style="font-size:11px;">${escapeHtml(sub)}</div>
-          ${active ? `<span class="badge badge-accent" style="margin-top:4px;">${en ? 'Active' : '当前使用'}</span>` : ''}
+        return `<div class="icon-radio-tile ${active ? 'active' : ''}" data-icon="${ic.id}">
+          <span class="icon-radio-dot"></span>
+          <span style="font-size:13px;font-weight:${active ? '700' : '600'};color:${active ? 'var(--accent)' : 'var(--text-primary)'};">${escapeHtml(title)}</span>
         </div>`;
       }).join('');
-      grid.querySelectorAll('.icon-tile').forEach(el => {
+      grid.querySelectorAll('.icon-radio-tile').forEach(el => {
         el.onclick = () => applyAppIconStyle(el.dataset.icon, true);
       });
     }
@@ -5701,7 +6735,7 @@
     };
 
     $('btnPasteApiKey').onclick = () => {
-      const demoKey = 'sk-medpulse-demo-key-v07';
+      const demoKey = 'sk-medpulse-demo-key-v08';
       const curId = state.apiConfig.presetId;
       $('setApiKey').value = demoKey;
       state.apiKeys[curId] = demoKey;
@@ -5845,11 +6879,17 @@
           lastTransfusionAtMs: Number(p.lastTransfusionAtMs) || 0,
           lastRescueAtMs: Number(p.lastRescueAtMs) || 0,
           historyConfirmSigned: !!p.historyConfirmSigned,
+          starred: !!p.starred,
           draftText: p.draftText || '',
           docTypeDrafts: Object.assign({}, p.docTypeDrafts || {}),
+          docTypeDraftRecordTimeMillis: Object.assign({}, p.docTypeDraftRecordTimeMillis || {}),
+          docTypeDraftBackfill: Object.assign({}, p.docTypeDraftBackfill || {}),
           records: (p.docs || []).map(d => ({
             id: d.id, docType: d.type, title: d.type, content: d.text,
             createdAtMs: d.createdAtMs || d.updatedAtMs || 0, updatedAtMs: d.updatedAtMs || 0,
+            recordTimeMillis: d.recordTimeMillis || d.createdAtMs || 0,
+            recordTime: d.recordTime || formatRecordTime(d.recordTimeMillis || d.createdAtMs || 0),
+            isBackfill: !!d.isBackfill,
             pendingYellowCount: countPendingMarks(d.text), date: d.date, time: d.time
           }))
         })),
@@ -5908,12 +6948,19 @@
           lastTransfusionAtMs: Number(p.lastTransfusionAtMs) || 0,
           lastRescueAtMs: Number(p.lastRescueAtMs) || 0,
           historyConfirmSigned: !!p.historyConfirmSigned,
+          starred: !!p.starred,
           draftText: p.draftText || '',
           docTypeDrafts: Object.assign({}, p.docTypeDrafts || {}),
+          docTypeDraftRecordTimeMillis: Object.assign({}, p.docTypeDraftRecordTimeMillis || {}),
+          docTypeDraftBackfill: Object.assign({}, p.docTypeDraftBackfill || {}),
           docs: (p.records || []).map(r => ({
             id: r.id, type: r.docType || r.title || 'admission_record', date: r.date || '导入', time: r.time || '',
             createdAtMs: r.createdAtMs || r.updatedAtMs || 0,
-            updatedAtMs: r.updatedAtMs || 0, text: r.content || ''
+            updatedAtMs: r.updatedAtMs || 0,
+            recordTimeMillis: r.recordTimeMillis || r.createdAtMs || 0,
+            recordTime: r.recordTime || formatRecordTime(r.recordTimeMillis || r.createdAtMs || 0),
+            isBackfill: !!r.isBackfill,
+            text: r.content || ''
           }))
         }));
         if (mode === 'REPLACE') {
@@ -5942,7 +6989,9 @@
     $('btnSetBleConn').onclick = () => {
       state.bleConnected = !state.bleConnected;
       syncBleUi();
-      toast(state.bleConnected ? '已连接 medpulse～HID 硬件打字机' : '已断开蓝牙打字机');
+      toast(state.bleConnected
+        ? pickLang('已连接 MedPulse-HID 硬件打字机', 'Connected to MedPulse-HID hardware typer')
+        : pickLang('已断开蓝牙打字机', 'Disconnected Bluetooth typer'));
     };
     document.querySelectorAll('.spd-pill').forEach(el => {
       el.onclick = () => {
@@ -6191,7 +7240,10 @@
         time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
         createdAtMs: nowTs,
         updatedAtMs: nowTs,
-        text: generated
+        recordTimeMillis: nowTs,
+        recordTime: formatRecordTime(nowTs),
+        isBackfill: false,
+        text: applyRecordTimeToDocumentHeader(generated, nowTs)
       };
       const newPat = {
         id: 'p_' + nowTs, bedNo, name, gender, age, admNo, diagnosis,
@@ -6202,8 +7254,11 @@
         lastTransfusionAtMs: admTransfusionAtMs,
         lastRescueAtMs: admRescueAtMs,
         historyConfirmSigned,
+        starred: false,
         draftText: '',
         docTypeDrafts: {},
+        docTypeDraftRecordTimeMillis: {},
+        docTypeDraftBackfill: {},
         docs: [newDoc]
       };
       state.patients.unshift(newPat);
@@ -6403,6 +7458,8 @@
       timer: null,
       stage: 'record',
       transExpanded: false,
+      rosterExpanded: false,
+      checkedRosterIds: new Set(),
       committed: false,
       checkedPrompts: new Set(),
       matchedCards: [],
@@ -6410,17 +7467,62 @@
     };
 
     function getAdmittedPatients() {
-      return state.patients.filter(p => !p.discharged);
+      return state.patients
+        .filter(p => !p.discharged)
+        .slice()
+        .sort((a, b) => {
+          if (!!a.starred !== !!b.starred) return a.starred ? -1 : 1;
+          return compareBedNatural(a.bedNo, b.bedNo);
+        });
     }
 
     function renderBatchRoster() {
+      const en = state.lang === 'en';
       const admitted = getAdmittedPatients();
       const box = $('batchRosterChips');
+      const matchedIds = new Set(batchCtx.matchedCards.map(c => c.patientId));
+      const doneCount = admitted.filter(p => batchCtx.checkedRosterIds.has(p.id) || matchedIds.has(p.id)).length;
+      $('batchRosterLbl').textContent = en
+        ? `Ward Roll-Call (${admitted.length} beds · ${doneCount} checked)`
+        : `在院点名（共 ${admitted.length} 床 · 已点名 ${doneCount}）`;
+
+      const toggleBtn = $('btnBatchToggleRoster');
+      if (admitted.length <= 6) {
+        toggleBtn.classList.add('hidden');
+      } else {
+        toggleBtn.classList.remove('hidden');
+        toggleBtn.textContent = batchCtx.rosterExpanded
+          ? pickLang('收起 ▴', 'Collapse ▴')
+          : pickLang(`展开全部 (${admitted.length}) ▾`, `Show all (${admitted.length}) ▾`);
+      }
+
       if (!admitted.length) {
         box.innerHTML = `<span class="muted">${pickLang('暂无在院患者', 'No admitted patients')}</span>`;
         return;
       }
-      box.innerHTML = admitted.map(p => `<span class="pill tnum" data-pid="${p.id}">${escapeHtml(p.bedNo)} ${escapeHtml(p.name)}</span>`).join('');
+      const visible = batchCtx.rosterExpanded ? admitted : admitted.slice(0, 6);
+      box.innerHTML = visible.map(p => {
+        const isDone = batchCtx.checkedRosterIds.has(p.id) || matchedIds.has(p.id);
+        return `<div class="batch-roster-chip tnum ${isDone ? 'done' : ''}" data-pid="${p.id}">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${p.starred ? '★ ' : ''}${escapeHtml(p.bedNo)} ${escapeHtml(p.name)}</span>
+          <span style="font-size:10.5px;flex-shrink:0;">${isDone ? '✓' : ''}</span>
+        </div>`;
+      }).join('');
+      box.querySelectorAll('.batch-roster-chip').forEach(chip => {
+        chip.onclick = () => {
+          const pid = chip.dataset.pid;
+          if (batchCtx.checkedRosterIds.has(pid)) batchCtx.checkedRosterIds.delete(pid);
+          else batchCtx.checkedRosterIds.add(pid);
+          renderBatchRoster();
+        };
+      });
+    }
+
+    if ($('btnBatchToggleRoster')) {
+      $('btnBatchToggleRoster').onclick = () => {
+        batchCtx.rosterExpanded = !batchCtx.rosterExpanded;
+        renderBatchRoster();
+      };
     }
 
     function renderBatchPrompts() {
@@ -6509,6 +7611,7 @@
       });
       batchCtx.committed = false;
       batchCtx.matchedCards = cards;
+      cards.forEach(c => batchCtx.checkedRosterIds.add(c.patientId));
       batchCtx.unmatchedClips = unmatched.map((txt, idx) => ({
         id: 'bu_' + Date.now() + '_' + idx,
         text: txt,
@@ -6655,6 +7758,8 @@
       batchCtx.recording = false;
       batchCtx.sec = 0;
       batchCtx.stage = 'record';
+      batchCtx.rosterExpanded = false;
+      batchCtx.checkedRosterIds = new Set();
       batchCtx.committed = false;
       batchCtx.matchedCards = [];
       batchCtx.unmatchedClips = [];

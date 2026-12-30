@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * BLE HID typer protocol controller synchronized with {@link BleSessionManager}.
- * Discovers the compile-verified ESP32-S3 medpulse～HID hardware families (color TFT,
+ * Discovers the compile-verified ESP32-S3 MedPulse-HID hardware families (color TFT,
  * headless mini, XIAO ESP32S3, and OLED). The Android encoder uses only legacy NUS
  * opcodes, so NUS is bound preferentially whenever both NUS and the v0.6 shared service
  * are present; shared-only v0.6 devices are rejected without writing NUS opcodes.
@@ -354,9 +354,13 @@ public final class BleHidController {
                         session.updateState(BleSessionManager.ConnectionState.DISCONNECTED);
                         List<DiscoveredDevice> found = getDiscoveredDevices();
                         if (found.isEmpty()) {
-                            coordinator.toast("未发现 medpulse～HID 硬件打字机，请确认开发板已通电");
+                            coordinator.toast(UiI18n.pick(coordinator.getAppLanguage(),
+                                    "未发现 MedPulse-HID 硬件打字机，请确认开发板已通电",
+                                    "No MedPulse-HID typer found. Confirm the board is powered on."));
                         } else {
-                            coordinator.toast("已发现 " + found.size() + " 台硬件打字机，请在列表中点选连接");
+                            coordinator.toast(UiI18n.pick(coordinator.getAppLanguage(),
+                                    "已发现 " + found.size() + " 台硬件打字机，请在列表中点选连接",
+                                    "Found " + found.size() + " hardware typer(s); select one in the list."));
                         }
                     }
                 }

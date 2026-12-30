@@ -1121,8 +1121,8 @@ public final class HisSectionModal {
             dismiss();
             coordinator.switchTab(AppCoordinator.TAB_SETTINGS);
             coordinator.toast(UiI18n.pick(lang(),
-                    "请先在设置中连接 medpulse～HID 蓝牙打字机",
-                    "Connect medpulse～HID typer in Settings first"));
+                    "请先在设置中连接 MedPulse-HID 蓝牙打字机",
+                    "Connect MedPulse-HID typer in Settings first"));
             return false;
         }
         return true;

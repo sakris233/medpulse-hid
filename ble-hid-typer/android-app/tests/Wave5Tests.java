@@ -83,7 +83,7 @@ public final class Wave5Tests {
         runner.accept("Wave6 BLE matcher falls back to case-insensitive device names", checked(Wave5Tests::testBleMatcherDeviceNameFallback));
         runner.accept("Wave6 BLE matcher rejects unrelated devices and handles nulls safely", checked(Wave5Tests::testBleMatcherRejectsUnrelatedAndNulls));
         runner.accept("Wave6 BLE matcher formats broadcast display names cleanly", checked(Wave5Tests::testBleMatcherDisplayNameFormatting));
-        runner.accept("Wave6 unified brand name uses full-width tilde U+FF5E", checked(Wave5Tests::testBrandNameContract));
+        runner.accept("Wave7 unified core brand uses MedPulse-HID", checked(Wave5Tests::testBrandNameContract));
         runner.accept("Wave6 BLE GATT binding prefers legacy NUS and rejects shared-only legacy writes", checked(Wave5Tests::testGattBindingPriorityAndSharedOnlyContract));
         runner.accept("Wave6 supported hardware copy lists only compile-verified ESP32-S3 families", checked(Wave5Tests::testHonestSupportedHardwareCopy));
     }
@@ -1244,15 +1244,15 @@ public final class Wave5Tests {
 
     private static void testBleMatcherDisplayNameFormatting() {
         assertEquals("MedPulse-OLED", BleDeviceMatcher.formatDisplayName("  MedPulse-OLED ", "AA:BB:CC:DD:EE:FF"));
-        assertEquals("medpulse～HID (AA:BB:CC:DD:EE:FF)", BleDeviceMatcher.formatDisplayName("", "AA:BB:CC:DD:EE:FF"));
-        assertEquals("medpulse～HID 硬件打字机", BleDeviceMatcher.formatDisplayName(null, null));
+        assertEquals("MedPulse-HID (AA:BB:CC:DD:EE:FF)", BleDeviceMatcher.formatDisplayName("", "AA:BB:CC:DD:EE:FF"));
+        assertEquals("MedPulse-HID 硬件打字机", BleDeviceMatcher.formatDisplayName(null, null));
     }
 
     private static void testBrandNameContract() {
-        assertEquals("medpulse\uFF5EHID", BleDeviceMatcher.APP_BRAND_NAME,
-                "brand name must use full-width tilde U+FF5E");
-        assertFalse(BleDeviceMatcher.APP_BRAND_NAME.contains("~"),
-                "brand name must not use ASCII half-width tilde");
+        assertEquals("MedPulse-HID", BleDeviceMatcher.APP_BRAND_NAME,
+                "v0.8 core brand name must use the canonical hyphenated spelling");
+        assertFalse(BleDeviceMatcher.APP_BRAND_NAME.contains("~") || BleDeviceMatcher.APP_BRAND_NAME.contains("～"),
+                "brand name must not use legacy tilde variants");
     }
 
     private static void testGattBindingPriorityAndSharedOnlyContract() throws IOException {
@@ -1318,7 +1318,7 @@ public final class Wave5Tests {
     }
 
     private static void testHonestSupportedHardwareCopy() throws IOException {
-        String expectedCopy = "兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机";
+        String expectedCopy = "兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 MedPulse-HID 硬件打字机";
         String settings = readRepoText(
                 "android-app/src/com/bletyper/app/ui/SettingsTabView.java",
                 "src/com/bletyper/app/ui/SettingsTabView.java");

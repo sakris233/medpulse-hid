@@ -23,7 +23,7 @@
 2. **安卓 APK 打包环境（独立于 conda，不依赖 Android Studio / Gradle）**：
    - 本机 Java：`JDK 25.0.1`（`javac --release 11` 编译字节码，`keytool` 位于 `%JAVA_HOME%\bin\keytool.exe`）
    - 精简 Android SDK：`ble-hid-typer/.android-sdk`（已安装 `platforms;android-34`、`build-tools;35.0.0`，注意：`34.0.0` 的 `d8` 与 JDK 25 不兼容，必须用 `35.0.0`！）
-   - **中文路径坑（已解决）**：`aapt2.exe` 不支持命令行绝对路径里的中文路径（如 `E:\<中文路径>\...`），`build_apk.ps1` 已通过 `Set-Location` + 相对路径彻底规避。
+   - **中文路径坑（已解决）**：`aapt2.exe` 不支持命令行绝对路径里的中文路径（例如绝对路径中含中文目录），`build_apk.ps1` 已通过 `Set-Location` + 相对路径彻底规避。
 
 ---
 

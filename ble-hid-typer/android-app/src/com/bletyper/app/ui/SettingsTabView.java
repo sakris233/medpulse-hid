@@ -5,7 +5,6 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -15,7 +14,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -29,7 +27,6 @@ import android.widget.TextView;
 
 import com.bletyper.app.AiMedicalClient;
 import com.bletyper.app.MainActivity;
-import com.bletyper.app.R;
 import com.bletyper.app.ai.AiProtocol;
 import com.bletyper.app.ble.BleDeviceMatcher;
 import com.bletyper.app.ble.BleSessionManager;
@@ -165,7 +162,7 @@ public final class SettingsTabView {
         col.addView(buildPrivacyAndBackupCard());
         col.addView(buildBleCard());
 
-        tvVersionFooter = theme.makeMutedLabel("medpulse～HID v0.7（v0.7.0） · 纯本地离线病历与蓝牙打字助手");
+        tvVersionFooter = theme.makeMutedLabel("MedPulse-HID v0.8（v0.8.0） · 纯本地离线病历与蓝牙打字助手");
         tvVersionFooter.setGravity(Gravity.CENTER);
         tvVersionFooter.setPadding(0, theme.dp(8), 0, theme.dp(8));
         theme.applyTabularNums(tvVersionFooter);
@@ -309,15 +306,9 @@ public final class SettingsTabView {
         String activeStyle = coordinator.getAppIconStyle();
         String[][] options = {
                 {MainActivity.ICON_STYLE_FORMAL,
-                        UiI18n.pick(lang, "正式临床版", "Clinical Formal"),
-                        UiI18n.pick(lang, "默认桌面图标", "Default Launcher Icon")},
+                        UiI18n.pick(lang, "正式临床版", "Clinical Formal")},
                 {MainActivity.ICON_STYLE_MAID,
-                        UiI18n.pick(lang, "累趴下的女仆", "Tired Maid"),
-                        UiI18n.pick(lang, "硬件同款趣味图标", "Matching Hardware Icon")}
-        };
-        int[] drawables = {
-                R.drawable.ic_icon_preview_formal,
-                R.drawable.ic_icon_preview_maid
+                        UiI18n.pick(lang, "累趴女仆版", "Weary Maid")}
         };
 
         for (int i = 0; i < options.length; i++) {
@@ -325,55 +316,32 @@ public final class SettingsTabView {
             final boolean selected = styleKey.equals(activeStyle);
 
             LinearLayout tile = new LinearLayout(context);
-            tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            tile.setOrientation(LinearLayout.HORIZONTAL);
+            tile.setGravity(Gravity.CENTER_VERTICAL);
             tile.setBackground(selected
-                    ? theme.rounded(UiTheme.COLOR_CARD, UiTheme.RADIUS_CONTROL, theme.accentColor(), 2)
-                    : theme.rounded(UiTheme.COLOR_CARD, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_BORDER_SUBTLE, 1));
-            tile.setPadding(theme.dp(12), theme.dp(12), theme.dp(12), theme.dp(12));
+                    ? theme.rounded(theme.accentSoftBg(), UiTheme.RADIUS_CONTROL, theme.accentColor(), 2)
+                    : theme.rounded(UiTheme.COLOR_SURFACE, UiTheme.RADIUS_CONTROL, UiTheme.COLOR_BORDER_SUBTLE, 1));
+            tile.setPadding(theme.dp(12), theme.dp(11), theme.dp(12), theme.dp(11));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) lp.leftMargin = theme.dp(8);
             tile.setLayoutParams(lp);
 
-            ImageView iv = new ImageView(context);
-            iv.setImageResource(drawables[i]);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setClipToOutline(true);
-            iv.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), theme.dp(12));
-                }
-            });
-            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(theme.dp(56), theme.dp(56));
-            ivLp.bottomMargin = theme.dp(8);
-            iv.setLayoutParams(ivLp);
-            tile.addView(iv);
+            View radioOuter = new View(context);
+            radioOuter.setBackground(selected
+                    ? theme.rounded(theme.accentColor(), 999)
+                    : theme.rounded(UiTheme.COLOR_CARD, 999, UiTheme.COLOR_BORDER_INPUT, 1));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(theme.dp(10), theme.dp(10));
+            rLp.rightMargin = theme.dp(8);
+            radioOuter.setLayoutParams(rLp);
+            tile.addView(radioOuter);
 
             TextView tvTitle = new TextView(context);
             tvTitle.setText(options[i][1]);
             tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvTitle.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tvTitle.setTextColor(selected ? theme.accentColor() : UiTheme.COLOR_TEXT_PRIMARY);
-            tvTitle.setGravity(Gravity.CENTER);
+            tvTitle.setSingleLine(true);
             tile.addView(tvTitle);
-
-            TextView tvSub = theme.makeMutedLabel(options[i][2]);
-            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            tvSub.setGravity(Gravity.CENTER);
-            tvSub.setPadding(0, theme.dp(2), 0, 0);
-            tile.addView(tvSub);
-
-            if (selected) {
-                TextView badge = theme.makeBadge(
-                        UiI18n.pick(lang, "当前使用", "Active"),
-                        theme.accentSoftBg(), theme.accentColor());
-                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                bLp.topMargin = theme.dp(6);
-                badge.setLayoutParams(bLp);
-                tile.addView(badge);
-            }
 
             tile.setOnClickListener(v -> coordinator.applyAppIconStyle(styleKey));
             iconPickerRow.addView(tile);
@@ -1059,7 +1027,7 @@ public final class SettingsTabView {
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        tvBleTitle = theme.makeSectionTitle("medpulse～HID 硬件打字机");
+        tvBleTitle = theme.makeSectionTitle("MedPulse-HID 硬件打字机");
         tvBleTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         head.addView(tvBleTitle);
 
@@ -1309,10 +1277,10 @@ public final class SettingsTabView {
         btnExportBackup.setText(UiI18n.t(lang, "export_backup"));
         btnImportBackup.setText(UiI18n.t(lang, "import_backup"));
 
-        tvBleTitle.setText(UiI18n.pick(lang, "medpulse～HID 硬件打字机", "medpulse～HID Hardware Typer"));
+        tvBleTitle.setText(UiI18n.pick(lang, "MedPulse-HID 硬件打字机", "MedPulse-HID Hardware Typer"));
         tvBleCompat.setText(UiI18n.pick(lang,
-                "兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 medpulse～HID 硬件打字机",
-                "Compatible with ESP32-S3 LCD / Headless Mini / XIAO ESP32S3 / OLED medpulse～HID boards"));
+                "兼容 ESP32-S3 彩屏 / 无屏迷你版 / XIAO ESP32S3 / OLED 等 MedPulse-HID 硬件打字机",
+                "Compatible with ESP32-S3 LCD / Headless Mini / XIAO ESP32S3 / OLED MedPulse-HID boards"));
         tvSpeedLabel.setText(UiI18n.pick(lang, "打字速度", "Speed"));
         speedPills[0].setText(UiI18n.pick(lang, "极速", "Fast"));
         speedPills[1].setText(UiI18n.pick(lang, "标准", "Normal"));
@@ -1324,8 +1292,8 @@ public final class SettingsTabView {
                 "屏幕名称（大写英文/数字，最多 12 位）", "LCD Name (A-Z / 0-9, max 12 chars)"));
         btnUpdateLcdName.setText(UiI18n.pick(lang, "更新屏幕名", "Update LCD"));
         tvVersionFooter.setText(UiI18n.pick(lang,
-                "medpulse～HID v0.7（v0.7.0） · 纯本地离线病历与蓝牙打字助手",
-                "medpulse～HID v0.7 (v0.7.0) · Local Clinical Documentation & BLE Typer"));
+                "MedPulse-HID v0.8（v0.8.0） · 纯本地离线病历与蓝牙打字助手",
+                "MedPulse-HID v0.8 (v0.8.0) · Local Clinical Documentation & BLE Typer"));
 
         renderAccentSwatches();
         renderLanguageSegmented();
@@ -1388,8 +1356,8 @@ public final class SettingsTabView {
                     + " · " + UiI18n.pick(lang, "单包 ", "MTU ") + coordinator.getBle().getChunkPayloadSize() + " B");
         } else if (connecting) {
             tvBleStatus.setText(UiI18n.pick(lang,
-                    "正在扫描附近 medpulse～HID 硬件打字机...",
-                    "Scanning for nearby medpulse～HID devices..."));
+                    "正在扫描附近 MedPulse-HID 硬件打字机...",
+                    "Scanning for nearby MedPulse-HID devices..."));
         } else {
             tvBleStatus.setText(UiI18n.pick(lang,
                     "未连接 · 点击右上角扫描兼容开发板",

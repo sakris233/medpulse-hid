@@ -460,11 +460,16 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
 
     @Override
     public void navigateToPatientDocType(String patientId, String docTypeId) {
+        navigateToPatientDocType(patientId, docTypeId, false);
+    }
+
+    @Override
+    public void navigateToPatientDocType(String patientId, String docTypeId, boolean fromHistoricalPending) {
         if (patientId != null && !patientId.trim().isEmpty()) {
             setActivePatientById(patientId);
         }
         if (docTab != null && docTypeId != null && !docTypeId.trim().isEmpty()) {
-            docTab.selectCourseDocType(docTypeId);
+            docTab.selectCourseDocType(docTypeId, fromHistoricalPending);
         }
         switchTab(TAB_DOC);
         refreshAllTabs();
@@ -610,8 +615,8 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
         if (!bleController.isConnected()) {
             switchTab(TAB_SETTINGS);
             toast(UiI18n.pick(lang,
-                    "请先在设置中连接 medpulse～HID 蓝牙打字机",
-                    "Connect your medpulse～HID Bluetooth typer in Settings first"));
+                    "请先在设置中连接 MedPulse-HID 蓝牙打字机",
+                    "Connect your MedPulse-HID Bluetooth typer in Settings first"));
             return;
         }
         if (text == null || text.trim().isEmpty()) {
@@ -780,16 +785,21 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         boolean granted = grantResults.length > 0;
         for (int r : grantResults) if (r != PackageManager.PERMISSION_GRANTED) granted = false;
+        String lang = getAppLanguage();
         if (requestCode == REQ_BLE_PERMS) {
             Runnable action = pendingBlePermAction;
             pendingBlePermAction = null;
             if (granted && action != null) action.run();
-            else toast("需要蓝牙权限才能连接 medpulse～HID 硬件打字机");
+            else toast(UiI18n.pick(lang,
+                    "需要蓝牙权限才能连接 MedPulse-HID 硬件打字机",
+                    "Bluetooth permission is required to connect MedPulse-HID typer"));
         } else if (requestCode == REQ_RECORD_AUDIO) {
             Runnable action = pendingAudioPermAction;
             pendingAudioPermAction = null;
             if (granted && action != null) action.run();
-            else toast("需要麦克风权限才能进行本机录音");
+            else toast(UiI18n.pick(lang,
+                    "需要麦克风权限才能进行本机录音",
+                    "Microphone permission is required for local recording"));
         }
     }
 
@@ -875,30 +885,31 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
     }
 
     private void exportBackupToUri(Uri uri) {
+        String lang = getAppLanguage();
         try {
             String json = store.exportBackupJson(System.currentTimeMillis());
             try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                if (os == null) throw new IllegalStateException("无法写入目标文件");
+                if (os == null) throw new IllegalStateException(UiI18n.pick(lang, "无法写入目标文件", "Unable to write target file"));
                 os.write(json.getBytes(StandardCharsets.UTF_8));
                 os.flush();
             }
-            toast("本地 JSON 备份导出完成");
+            toast(UiI18n.pick(lang, "本地 JSON 备份导出完成", "Local JSON backup exported"));
         } catch (Exception e) {
-            toast("导出失败：" + e.getMessage());
+            toast(UiI18n.pick(lang, "导出失败：", "Export failed: ") + e.getMessage());
         }
     }
 
     private void importBackupFromUri(Uri uri) {
+        String lang = getAppLanguage();
         StringBuilder sb = new StringBuilder();
         try (InputStream is = getContentResolver().openInputStream(uri);
              BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             String line;
             while ((line = br.readLine()) != null) sb.append(line).append('\n');
         } catch (Exception e) {
-            toast("读取备份文件失败：" + e.getMessage());
+            toast(UiI18n.pick(lang, "读取备份文件失败：", "Failed to read backup file: ") + e.getMessage());
             return;
         }
-        String lang = getAppLanguage();
         String json = sb.toString();
         new AlertDialog.Builder(this)
                 .setTitle(UiI18n.pick(lang, "选择备份导入方式", "Select Backup Import Mode"))
@@ -926,9 +937,13 @@ public class MainActivity extends Activity implements AppCoordinator, BleSession
             }
             updateBottomNavStyle();
             refreshAllTabs();
-            toast("导入完成：新增 " + res.addedPatients + " 位患者，更新 " + res.updatedPatients + " 位");
+            toast(UiI18n.pick(getAppLanguage(),
+                    "导入完成：新增 " + res.addedPatients + " 位患者，更新 " + res.updatedPatients + " 位",
+                    "Import complete: " + res.addedPatients + " added, " + res.updatedPatients + " updated"));
         } catch (Exception e) {
-            toast("导入失败（本地数据未被改动）：" + e.getMessage());
+            toast(UiI18n.pick(getAppLanguage(),
+                    "导入失败（本地数据未被改动）：",
+                    "Import failed (local data unchanged): ") + e.getMessage());
         }
     }
 }

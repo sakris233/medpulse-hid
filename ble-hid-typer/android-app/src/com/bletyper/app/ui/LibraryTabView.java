@@ -300,25 +300,30 @@ public final class LibraryTabView {
             }
             card.addView(head);
 
-            TextView t2 = theme.makeMutedLabel(dr.brief.isEmpty() ? "点击查看完整说明书" : dr.brief);
+            TextView t2 = theme.makeMutedLabel(dr.brief.isEmpty()
+                    ? UiI18n.pick(lang, "点击查看完整说明书", "Tap to view full monograph")
+                    : dr.brief);
             t2.setPadding(0, theme.dp(4), 0, 0);
             card.addView(t2);
 
             card.setOnClickListener(v -> new Thread(() -> {
                 OfflineDataRepo.DrugDetail detail = repo.loadDrugDetail(dr);
-                coordinator.runOnUi(() -> showDetailDialog(
-                        detail.name + (detail.type.isEmpty() ? "" : " · " + detail.type),
-                        detail.fullText,
-                        "复制用法", () -> {
-                            ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("drug", detail.dosageText));
-                            coordinator.toast("已复制用法用量");
-                        },
-                        "插入文书正文", () -> {
-                            coordinator.insertTextIntoDocBody(detail.dosageText, true);
-                            coordinator.switchTab(AppCoordinator.TAB_DOC);
-                            coordinator.toast("已插入药品用法用量");
-                        }));
+                coordinator.runOnUi(() -> {
+                    String curLang = coordinator.getAppLanguage();
+                    showDetailDialog(
+                            detail.name + (detail.type.isEmpty() ? "" : " · " + detail.type),
+                            detail.fullText,
+                            UiI18n.pick(curLang, "复制用法", "Copy Dosage"), () -> {
+                                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("drug", detail.dosageText));
+                                coordinator.toast(UiI18n.pick(curLang, "已复制用法用量", "Dosage copied"));
+                            },
+                            UiI18n.pick(curLang, "插入文书正文", "Insert into Note"), () -> {
+                                coordinator.insertTextIntoDocBody(detail.dosageText, true);
+                                coordinator.switchTab(AppCoordinator.TAB_DOC);
+                                coordinator.toast(UiI18n.pick(curLang, "已插入药品用法用量", "Drug dosage inserted"));
+                            });
+                });
             }, "LoadDrugDetail").start());
 
             drugListContainer.addView(card);
@@ -410,7 +415,9 @@ public final class LibraryTabView {
         }
 
         List<OfflineDataRepo.TemplateItem> items = repo.getTemplates(selectedFanwenCategory);
-        tvFanwenStat.setText(selectedFanwenCategory + " · 共 " + items.size() + " 份范文（全库 " + repo.getTemplateCount() + " 份）");
+        tvFanwenStat.setText(UiI18n.pick(lang,
+                selectedFanwenCategory + " · 共 " + items.size() + " 份范文（全库 " + repo.getTemplateCount() + " 份）",
+                selectedFanwenCategory + " · " + items.size() + " samples (" + repo.getTemplateCount() + " total)"));
 
         for (int i = 0; i < items.size(); i++) {
             final OfflineDataRepo.TemplateItem item = items.get(i);
@@ -440,15 +447,18 @@ public final class LibraryTabView {
             tvPreview.setPadding(0, theme.dp(6), 0, 0);
             card.addView(tvPreview);
 
-            card.setOnClickListener(v -> showDetailDialog(
-                    item.category + " · " + item.title,
-                    item.content,
-                    "关闭", () -> {},
-                    "套用至文书", () -> {
-                        coordinator.insertTextIntoDocBody(item.content, false);
-                        coordinator.switchTab(AppCoordinator.TAB_DOC);
-                        coordinator.toast("已套用范文：" + item.title);
-                    }));
+            card.setOnClickListener(v -> {
+                String curLang = coordinator.getAppLanguage();
+                showDetailDialog(
+                        item.category + " · " + item.title,
+                        item.content,
+                        UiI18n.t(curLang, "close"), () -> {},
+                        UiI18n.pick(curLang, "套用至文书", "Apply to Note"), () -> {
+                            coordinator.insertTextIntoDocBody(item.content, false);
+                            coordinator.switchTab(AppCoordinator.TAB_DOC);
+                            coordinator.toast(UiI18n.pick(curLang, "已套用范文：", "Sample applied: ") + item.title);
+                        });
+            });
             fanwenListContainer.addView(card);
         }
     }
@@ -552,15 +562,18 @@ public final class LibraryTabView {
             t2.setPadding(0, theme.dp(4), 0, 0);
             card.addView(t2);
 
-            card.setOnClickListener(v -> showDetailDialog(
-                    d.westernName + " · " + d.department,
-                    d.detailText,
-                    "关闭", () -> {},
-                    "带入文书要点", () -> {
-                        coordinator.insertNoteIntoDocNotes(d.detailText);
-                        coordinator.switchTab(AppCoordinator.TAB_DOC);
-                        coordinator.toast("已带入病种参考要点");
-                    }));
+            card.setOnClickListener(v -> {
+                String curLang = coordinator.getAppLanguage();
+                showDetailDialog(
+                        d.westernName + " · " + d.department,
+                        d.detailText,
+                        UiI18n.t(curLang, "close"), () -> {},
+                        UiI18n.pick(curLang, "带入文书要点", "Add to Notes"), () -> {
+                            coordinator.insertNoteIntoDocNotes(d.detailText);
+                            coordinator.switchTab(AppCoordinator.TAB_DOC);
+                            coordinator.toast(UiI18n.pick(curLang, "已带入病种参考要点", "Disease reference added to notes"));
+                        });
+            });
             diseaseListContainer.addView(card);
         }
     }
